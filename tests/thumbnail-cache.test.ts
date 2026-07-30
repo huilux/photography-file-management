@@ -1,0 +1,93 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, test } from 'vitest';
+import { createThumbnailCache, bucketFor } from '../src/main/services/thumbnail-cache';
+
+const dirs: string[] = [];
+async function tmp(): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'thumb-cache-'));
+  dirs.push(dir);
+  return dir;
+}
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((d) => fs.rm(d, { recursive: true, force: true })));
+});
+
+const stats = (mtimeMs: number) => ({ mtimeMs, size: 1234 });
+
+describe('bucketFor', () => {
+  test('rounds up to nearest bucket, clamps to max', () => {
+    expect(bucketFor(96)).toBe(256);
+    expect(bucketFor(184)).toBe(256);
+    expect(bucketFor(256)).toBe(256);
+    expect(bucketFor(520)).toBe(1024);
+    expect(bucketFor(1800)).toBe(2048);
+    expect(bucketFor(9999)).toBe(2048);
+  });
+});
+
+describe('thumbnail-cache', () => {
+  test('miss then hit on second read', async () => {
+    const cache = createThumbnailCache(await tmp());
+    const file = '/tmp/photo.jpg';
+
+    expect((await cache.read(file, 256, stats(1000))).kind).toBe('miss');
+    await cache.write(file, 256, { buffer: Buffer.from('jpg-bytes'), width: 256, height: 200 }, stats(1000));
+
+    const hit = await cache.read(file, 256, stats(1000));
+    expect(hit.kind).toBe('hit');
+    if (hit.kind === 'hit') {
+      expect(hit.width).toBe(256);
+      expect(hit.dataUrl).toContain('base64');
+    }
+  });
+
+  test('mtime change invalidates a hit into miss', async () => {
+    const cache = createThumbnailCache(await tmp());
+    const file = '/tmp/photo.jpg';
+    await cache.write(file, 256, { buffer: Buffer.from('x'), width: 1, height: 1 }, stats(1000));
+    expect((await cache.read(file, 256, stats(1000))).kind).toBe('hit');
+    expect((await cache.read(file, 256, stats(2000))).kind).toBe('miss');
+  });
+
+  test('returns upscale-source when only a larger bucket exists', async () => {
+    const cache = createThumbnailCache(await tmp());
+    const file = '/tmp/photo.jpg';
+    await cache.write(file, 1024, { buffer: Buffer.from('big'), width: 1024, height: 800 }, stats(1000));
+
+    const result = await cache.read(file, 256, stats(1000));
+    expect(result.kind).toBe('upscale-source');
+    if (result.kind === 'upscale-source') {
+      expect(result.buffer.toString()).toBe('big');
+      expect(result.width).toBe(1024);
+    }
+  });
+
+  test('upscale respects mtime', async () => {
+    const cache = createThumbnailCache(await tmp());
+    const file = '/tmp/photo.jpg';
+    await cache.write(file, 1024, { buffer: Buffer.from('big'), width: 1024, height: 800 }, stats(1000));
+    expect((await cache.read(file, 256, stats(2000))).kind).toBe('miss');
+  });
+
+  test('corrupt index self-heals into miss', async () => {
+    const dir = await tmp();
+    const cache = createThumbnailCache(dir);
+    const file = '/tmp/photo.jpg';
+    await cache.write(file, 256, { buffer: Buffer.from('x'), width: 1, height: 1 }, stats(1000));
+    // corrupt the index by finding the json file and overwriting it
+    const entries = await fs.readdir(dir);
+    const jsonFile = entries.find((e) => e.endsWith('.json'))!;
+    await fs.writeFile(path.join(dir, jsonFile), '{ not valid json');
+    expect((await cache.read(file, 256, stats(1000))).kind).toBe('miss');
+  });
+
+  test('fail record is honored while fresh, retried when mtime changes', async () => {
+    const cache = createThumbnailCache(await tmp());
+    const file = '/tmp/bad.jpg';
+    await cache.writeFail(file, 256, 'decode error', stats(1000));
+    expect((await cache.read(file, 256, stats(1000))).kind).toBe('fail');
+    expect((await cache.read(file, 256, stats(2000))).kind).toBe('miss');
+  });
+});
