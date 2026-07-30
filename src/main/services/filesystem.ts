@@ -1,0 +1,128 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { Stats } from 'node:fs';
+import type { FileDescriptor, FileIdentity, ScanWarning } from '../../shared/contracts';
+import {
+  DEFAULT_SIDECAR_EXTENSIONS,
+  extensionOf,
+  mediaKindForExtension,
+  stemOf,
+} from '../../shared/media-formats';
+
+export const naturalCollator = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+export function identityFromStats(stats: Stats): FileIdentity {
+  return {
+    size: stats.size,
+    mtimeMs: stats.mtimeMs,
+    ino: Number(stats.ino),
+    dev: Number(stats.dev),
+  };
+}
+
+export function descriptorFromStats(
+  filePath: string,
+  stats: Stats,
+  sidecarExtensions: readonly string[] = DEFAULT_SIDECAR_EXTENSIONS,
+): FileDescriptor {
+  const name = path.basename(filePath);
+  const extension = extensionOf(name);
+  return {
+    path: filePath,
+    name,
+    stem: stemOf(name),
+    extension,
+    size: stats.size,
+    mtimeMs: stats.mtimeMs,
+    kind: mediaKindForExtension(extension, sidecarExtensions),
+    identity: identityFromStats(stats),
+  };
+}
+
+export async function assertRealDirectory(directory: string): Promise<Stats> {
+  const stats = await fs.lstat(directory);
+  if (stats.isSymbolicLink() || !stats.isDirectory()) {
+    throw new Error(`不是可用的真实目录：${directory}`);
+  }
+  return stats;
+}
+
+export async function assertRealFile(filePath: string): Promise<Stats> {
+  const stats = await fs.lstat(filePath);
+  if (stats.isSymbolicLink() || !stats.isFile()) {
+    throw new Error(`不是可用的真实文件：${filePath}`);
+  }
+  return stats;
+}
+
+export async function readDirectFiles(
+  directory: string,
+  sidecarExtensions: readonly string[] = DEFAULT_SIDECAR_EXTENSIONS,
+): Promise<{ files: FileDescriptor[]; warnings: ScanWarning[] }> {
+  await assertRealDirectory(directory);
+  const entries = await fs.readdir(directory, { withFileTypes: true });
+  const files: FileDescriptor[] = [];
+  const warnings: ScanWarning[] = [];
+
+  await Promise.all(
+    entries.map(async (entry) => {
+      if (!entry.isFile()) {
+        return;
+      }
+      const filePath = path.join(directory, entry.name);
+      try {
+        const stats = await fs.lstat(filePath);
+        if (stats.isFile() && !stats.isSymbolicLink()) {
+          files.push(descriptorFromStats(filePath, stats, sidecarExtensions));
+        }
+      } catch (error) {
+        warnings.push({
+          path: filePath,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }),
+  );
+
+  files.sort((a, b) => naturalCollator.compare(a.name, b.name));
+  warnings.sort((a, b) => naturalCollator.compare(a.path, b.path));
+  return { files, warnings };
+}
+
+export async function pathExists(target: string): Promise<boolean> {
+  try {
+    await fs.lstat(target);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return false;
+    }
+    throw error;
+  }
+}
+
+export function isDirectChild(parent: string, child: string): boolean {
+  return path.dirname(path.resolve(child)) === path.resolve(parent);
+}
+
+export function identitiesEqual(left: FileIdentity, right: FileIdentity): boolean {
+  return (
+    left.size === right.size &&
+    left.mtimeMs === right.mtimeMs &&
+    left.ino === right.ino &&
+    left.dev === right.dev
+  );
+}
+
+export async function canWriteDirectory(directory: string): Promise<boolean> {
+  try {
+    await fs.access(directory, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+

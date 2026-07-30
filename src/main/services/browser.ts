@@ -1,0 +1,94 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { BrowserFile, DirectoryListing, ScanWarning } from '../../shared/contracts';
+import { comparisonKey, normalizeExtensionList } from '../../shared/media-formats';
+import {
+  assertRealDirectory,
+  descriptorFromStats,
+  naturalCollator,
+} from './filesystem';
+
+function sidecarOwnerKey(fileName: string, sidecarExtensions: Set<string>): string | null {
+  const lastDot = fileName.lastIndexOf('.');
+  if (lastDot <= 0) {
+    return null;
+  }
+  const extension = fileName.slice(lastDot + 1).toLocaleUpperCase('en-US');
+  if (!sidecarExtensions.has(extension)) {
+    return null;
+  }
+  return comparisonKey(fileName.slice(0, lastDot));
+}
+
+export async function listDirectory(
+  directory: string,
+  sidecarExtensions: readonly string[],
+): Promise<DirectoryListing> {
+  await assertRealDirectory(directory);
+  const entries = await fs.readdir(directory, { withFileTypes: true });
+  const directories: DirectoryListing['directories'] = [];
+  const files: BrowserFile[] = [];
+  const warnings: ScanWarning[] = [];
+  const sidecars = new Map<string, string[]>();
+  const sidecarSet = new Set(normalizeExtensionList(sidecarExtensions));
+
+  await Promise.all(
+    entries.map(async (entry) => {
+      const entryPath = path.join(directory, entry.name);
+      if (entry.isSymbolicLink()) {
+        return;
+      }
+      if (entry.isDirectory()) {
+        directories.push({ path: entryPath, name: entry.name });
+        return;
+      }
+      if (!entry.isFile()) {
+        return;
+      }
+
+      const sidecarKey = sidecarOwnerKey(entry.name, sidecarSet);
+      if (sidecarKey) {
+        const existing = sidecars.get(sidecarKey);
+        if (existing) {
+          existing.push(entryPath);
+        } else {
+          sidecars.set(sidecarKey, [entryPath]);
+        }
+        return;
+      }
+
+      try {
+        const stats = await fs.lstat(entryPath);
+        files.push({
+          ...descriptorFromStats(entryPath, stats, sidecarExtensions),
+          sidecars: [],
+        });
+      } catch (error) {
+        warnings.push({
+          path: entryPath,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }),
+  );
+
+  for (const file of files) {
+    const exact = sidecars.get(comparisonKey(file.name)) ?? [];
+    const stemOnly = sidecars.get(comparisonKey(file.stem)) ?? [];
+    file.sidecars = [...new Set([...exact, ...stemOnly])].sort(naturalCollator.compare);
+  }
+
+  directories.sort((a, b) => naturalCollator.compare(a.name, b.name));
+  files.sort((a, b) => naturalCollator.compare(a.name, b.name));
+
+  const resolved = path.resolve(directory);
+  const parentCandidate = path.dirname(resolved);
+  return {
+    directory: resolved,
+    parent: parentCandidate === resolved ? null : parentCandidate,
+    directories,
+    files,
+    warnings,
+  };
+}
+

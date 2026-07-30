@@ -1,0 +1,42 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { ClassificationProgress, PhotographyApi } from '../shared/contracts';
+import { IPC } from '../shared/ipc-channels';
+
+const api: PhotographyApi = {
+  getPreferences: () => ipcRenderer.invoke(IPC.preferencesGet),
+  updatePreferences: (patch) => ipcRenderer.invoke(IPC.preferencesUpdate, patch),
+  chooseDirectory: (title, defaultPath) =>
+    ipcRenderer.invoke(IPC.directoryChoose, { title, defaultPath }),
+  reconcile: (request) => ipcRenderer.invoke(IPC.reconcileRun, request),
+  listDirectory: (directory, sidecarExtensions) =>
+    ipcRenderer.invoke(IPC.browserList, { directory, sidecarExtensions }),
+  getThumbnail: (path, size = 480) =>
+    ipcRenderer.invoke(IPC.mediaThumbnail, { path, size }),
+  getMetadata: (path) => ipcRenderer.invoke(IPC.mediaMetadata, { path }),
+  detectExtensions: (request) => ipcRenderer.invoke(IPC.extensionsDetect, request),
+  scanDuplicates: (request) => ipcRenderer.invoke(IPC.duplicatesScan, request),
+  createClassificationPlan: (request) =>
+    ipcRenderer.invoke(IPC.classificationPlan, request),
+  executeClassification: (planId) =>
+    ipcRenderer.invoke(IPC.classificationExecute, planId),
+  stopClassification: () => ipcRenderer.invoke(IPC.classificationStop),
+  getUndoSummary: () => ipcRenderer.invoke(IPC.undoSummary),
+  undoLastClassification: () => ipcRenderer.invoke(IPC.undoExecute),
+  discardUndo: () => ipcRenderer.invoke(IPC.undoDiscard),
+  getRecoverySummary: () => ipcRenderer.invoke(IPC.recoverySummary),
+  rollbackRecovery: () => ipcRenderer.invoke(IPC.recoveryRollback),
+  discardRecovery: () => ipcRenderer.invoke(IPC.recoveryDiscard),
+  openPath: (path) => ipcRenderer.invoke(IPC.systemOpenPath, { path }),
+  showInFolder: (path) => ipcRenderer.invoke(IPC.systemShowInFolder, { path }),
+  copyPath: (path) => ipcRenderer.invoke(IPC.systemCopyPath, { path }),
+  onClassificationProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: ClassificationProgress) => {
+      listener(progress);
+    };
+    ipcRenderer.on(IPC.classificationProgress, handler);
+    return () => ipcRenderer.removeListener(IPC.classificationProgress, handler);
+  },
+};
+
+contextBridge.exposeInMainWorld('photography', Object.freeze(api));
+
