@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -89,5 +90,23 @@ describe('thumbnail-cache', () => {
     await cache.writeFail(file, 256, 'decode error', stats(1000));
     expect((await cache.read(file, 256, stats(1000))).kind).toBe('fail');
     expect((await cache.read(file, 256, stats(2000))).kind).toBe('miss');
+  });
+
+  test('write clears a prior fail so it is not shadowed', async () => {
+    const cache = createThumbnailCache(await tmp());
+    const file = '/tmp/photo.jpg';
+    await cache.writeFail(file, 256, 'transient', stats(1000));
+    expect((await cache.read(file, 256, stats(1000))).kind).toBe('fail');
+    await cache.write(file, 256, { buffer: Buffer.from('x'), width: 1, height: 1 }, stats(1000));
+    expect((await cache.read(file, 256, stats(1000))).kind).toBe('hit');
+  });
+
+  test('readJson size guard skips oversized json files without throwing', async () => {
+    const dir = await tmp();
+    const cache = createThumbnailCache(dir);
+    const file = '/tmp/photo.jpg';
+    const key = crypto.createHash('md5').update(path.resolve(file)).digest('hex');
+    await fs.writeFile(path.join(dir, `${key}_256.json`), 'x'.repeat(70000));
+    expect((await cache.read(file, 256, stats(1000))).kind).toBe('miss');
   });
 });
