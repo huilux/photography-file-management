@@ -84,7 +84,7 @@ export interface ThumbnailResult {
   dataUrl: string | null;
   width: number | null;
   height: number | null;
-  source: 'native' | 'embedded-preview' | 'video-poster' | 'unavailable';
+  source: 'native' | 'embedded-preview' | 'video-poster' | 'cache' | 'unavailable';
   message?: string;
 }
 
