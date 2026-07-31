@@ -77,11 +77,15 @@ describe('thumbnail service', () => {
     const render = vi.fn(renderThumbnail);
     const svc = service(dir, render);
 
-    await svc.getThumbnail(file, 1800); // writes bucket 2048
-    const small = await svc.getThumbnail(file, 184); // bucket 256 → upscale-source
+    await svc.getThumbnail(file, 1800); // miss → render original once, writes bucket 2048
+    const small = await svc.getThumbnail(file, 184); // bucket 256 → upscale-source: render(2048 buffer, 256)
 
     expect(small.dataUrl).toContain('base64');
-    expect(render.mock.calls.length).toBe(1); // 256 came from the 2048 buffer, not original
+    expect(render.mock.calls.length).toBe(2); // original once + upscale shrink once
+    // 256 was produced from the cached 2048 buffer, not by re-reading the original path
+    const lastCall = render.mock.calls.at(-1);
+    expect(lastCall).toBeDefined();
+    expect(Buffer.isBuffer(lastCall?.[0])).toBe(true);
   });
 
   test('missing file rejects', async () => {

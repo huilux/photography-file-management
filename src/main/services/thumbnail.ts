@@ -98,34 +98,34 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
       };
     }
 
-    // upscale-source: reuse the larger bucket's buffer directly — no re-render,
-    // no re-read of the original. Front-end scales visually.
-    if (lookup.kind === 'upscale-source') {
-      return {
-        dataUrl: `data:image/jpeg;base64,${lookup.buffer.toString('base64')}`,
-        width: lookup.width,
-        height: lookup.height,
-        source: 'cache',
-      };
-    }
-
-    // miss: generate
+    // miss or upscale-source: produce the target bucket by rendering, then
+    // cache and return the result for THIS bucket.
+    //   - miss → source is the original file / embedded preview / video poster
+    //   - upscale-source → source is the larger bucket's buffer; render shrinks
+    //     it DOWN to the target bucket (sharp uses withoutEnlargement), so small
+    //     cards get a small data URL and the bucket is cached for next time —
+    //     never return the oversized buffer directly.
     let source: string | Buffer | null = null;
     let semanticSource: ThumbnailResult['source'] = 'cache';
-    const ext = extensionOf(path.basename(filePath));
-    const kind = mediaKindForExtension(ext);
 
-    if (kind === 'image') {
-      source = filePath;
-    } else if (kind === 'raw') {
-      source = await embeddedRawPreview(filePath);
-      semanticSource = 'embedded-preview';
-    } else if (kind === 'video') {
-      try {
-        source = await ffmpegPoster(filePath, bucket);
-        semanticSource = 'video-poster';
-      } catch {
-        source = null;
+    if (lookup.kind === 'upscale-source') {
+      source = lookup.buffer;
+    } else {
+      const ext = extensionOf(path.basename(filePath));
+      const kind = mediaKindForExtension(ext);
+
+      if (kind === 'image') {
+        source = filePath;
+      } else if (kind === 'raw') {
+        source = await embeddedRawPreview(filePath);
+        semanticSource = 'embedded-preview';
+      } else if (kind === 'video') {
+        try {
+          source = await ffmpegPoster(filePath, bucket);
+          semanticSource = 'video-poster';
+        } catch {
+          source = null;
+        }
       }
     }
 
