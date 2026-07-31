@@ -1,4 +1,5 @@
-import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import path from 'node:path';
 import { z } from 'zod';
 import { IPC } from '../shared/ipc-channels';
 import type { PreferencesPatch } from '../shared/contracts';
@@ -9,7 +10,9 @@ import { detectExtensions } from './services/scan';
 import { getMediaMetadata } from './services/metadata';
 import { PreferencesStore } from './services/preferences';
 import { reconcileDirectories } from './services/reconcile';
-import { getThumbnail } from './services/thumbnail';
+import { createThumbnailCache } from './services/thumbnail-cache';
+import { createThumbnailQueue } from './services/thumbnail-queue';
+import { createThumbnailService, type ThumbnailService } from './services/thumbnail';
 import {
   browserListSchema,
   classificationPlanRequestSchema,
@@ -27,6 +30,18 @@ import {
 export interface IpcServices {
   preferences: PreferencesStore;
   classification: ClassificationService;
+}
+
+// TODO(task-6): wire createThumbnailService through IpcServices properly.
+let thumbnailService: ThumbnailService | null = null;
+function getThumbnailService(): ThumbnailService {
+  if (!thumbnailService) {
+    thumbnailService = createThumbnailService({
+      cache: createThumbnailCache(path.join(app.getPath('userData'), 'thumbnails')),
+      queue: createThumbnailQueue(2),
+    });
+  }
+  return thumbnailService;
 }
 
 export function registerIpcHandlers(
@@ -79,7 +94,7 @@ export function registerIpcHandlers(
   });
   ipcMain.handle(IPC.mediaThumbnail, async (_event, raw: unknown) => {
     const request = parseOrThrow(thumbnailRequestSchema, raw);
-    return getThumbnail(request.path, request.size);
+    return getThumbnailService().getThumbnail(request.path, request.size);
   });
   ipcMain.handle(IPC.mediaMetadata, async (_event, raw: unknown) => {
     const request = parseOrThrow(metadataRequestSchema, raw);
