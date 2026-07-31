@@ -1,8 +1,12 @@
 import path from 'node:path';
+import os from 'node:os';
 import { app, BrowserWindow, session } from 'electron';
 import { registerIpcHandlers } from './ipc';
 import { ClassificationService } from './services/classification';
 import { PreferencesStore } from './services/preferences';
+import { createThumbnailCache } from './services/thumbnail-cache';
+import { createThumbnailQueue } from './services/thumbnail-queue';
+import { createThumbnailService } from './services/thumbnail';
 
 app.enableSandbox();
 
@@ -51,11 +55,18 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler(() => false);
 
   const storageDirectory = app.getPath('userData');
+  const thumbnailQueue = createThumbnailQueue(
+    Math.max(2, Math.min(8, os.cpus().length - 1)),
+  );
+  const thumbnailCache = createThumbnailCache(
+    path.join(storageDirectory, 'thumbnail-cache'),
+  );
   registerIpcHandlers(
     () => mainWindow,
     {
       preferences: new PreferencesStore(storageDirectory),
       classification: new ClassificationService(storageDirectory),
+      thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
     },
   );
   createWindow();
