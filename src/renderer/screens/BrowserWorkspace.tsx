@@ -20,6 +20,7 @@ import {
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type SetStateAction,
@@ -221,6 +222,7 @@ export function BrowserWorkspace({
   const [previewPath, setPreviewPath] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const gridRef = useRef<HTMLDivElement>(null);
 
   async function loadDirectory(directory: string, saveRoot = false) {
     setLoading(true);
@@ -427,7 +429,11 @@ export function BrowserWorkspace({
           ) : visibleFiles.length === 0 ? (
             <div className="inline-empty"><File size={21} />当前筛选下没有素材</div>
           ) : (
-            <div className="media-grid" style={{ '--thumb-size': `${thumbSize}px` } as React.CSSProperties}>
+            <div
+              className="media-grid"
+              ref={gridRef}
+              style={{ '--thumb-size': `${thumbSize}px` } as React.CSSProperties}
+            >
               {visibleFiles.map((file) => (
                 <button
                   key={file.path}
@@ -436,7 +442,7 @@ export function BrowserWorkspace({
                   onDoubleClick={() => setPreviewPath(file.path)}
                 >
                   <div className="media-card__visual">
-                    <Thumbnail path={file.path} kind={file.kind} size={520} alt={file.name} />
+                    <Thumbnail path={file.path} kind={file.kind} size={520} alt={file.name} lazy root={gridRef} />
                     <span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span>
                     {file.sidecars.length > 0 ? (
                       <span className="sidecar-badge" title={`${file.sidecars.length} 个附属文件`}>
