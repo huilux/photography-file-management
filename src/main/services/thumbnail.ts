@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { ThumbnailResult } from '../../shared/contracts';
 import { extensionOf, mediaKindForExtension } from '../../shared/media-formats';
 import { assertRealFile } from './filesystem';
@@ -13,8 +12,6 @@ import {
 } from './thumbnail-cache';
 import type { ThumbnailQueue } from './thumbnail-queue';
 import { renderThumbnail, type RenderedThumbnail } from './thumbnail-render';
-
-const execFileAsync = promisify(execFile);
 
 export interface ThumbnailDeps {
   cache: ThumbnailCache;
@@ -49,7 +46,7 @@ function ffmpegPoster(filePath: string, size: number): Promise<Buffer> {
   });
 }
 
-async function embeddedRawPreview(filePath: string): Promise<string | null> {
+async function embeddedRawPreview(filePath: string): Promise<Buffer | null> {
   const temporaryDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'photo-manager-preview-'));
   try {
     await new Promise<void>((resolve, reject) => {
@@ -69,9 +66,13 @@ async function embeddedRawPreview(filePath: string): Promise<string | null> {
     );
     previews.sort((a, b) => b.stats.size - a.stats.size);
     if (previews.length === 0) return null;
-    return previews[0].path;
+    // Read the largest preview into memory so the temporary directory can be
+    // cleaned up safely below — returning a path would leak the dir per request.
+    return await fs.readFile(previews[0].path);
   } catch {
     return null;
+  } finally {
+    await fs.rm(temporaryDirectory, { recursive: true, force: true });
   }
 }
 
