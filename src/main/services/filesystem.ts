@@ -108,6 +108,15 @@ export function isDirectChild(parent: string, child: string): boolean {
   return path.dirname(path.resolve(child)) === path.resolve(parent);
 }
 
+export function isWithin(parent: string, child: string): boolean {
+  const resolvedParent = path.resolve(parent);
+  const resolvedChild = path.resolve(child);
+  return (
+    resolvedChild === resolvedParent ||
+    resolvedChild.startsWith(resolvedParent + path.sep)
+  );
+}
+
 export function identitiesEqual(left: FileIdentity, right: FileIdentity): boolean {
   return (
     left.size === right.size &&

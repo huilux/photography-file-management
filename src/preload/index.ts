@@ -14,6 +14,8 @@ const api: PhotographyApi = {
     ipcRenderer.invoke(IPC.mediaThumbnail, { path, size }),
   getMetadata: (path) => ipcRenderer.invoke(IPC.mediaMetadata, { path }),
   detectExtensions: (request) => ipcRenderer.invoke(IPC.extensionsDetect, request),
+  scanSourceFolders: (request) =>
+    ipcRenderer.invoke(IPC.classificationScanSourceFolders, request),
   scanDuplicates: (request) => ipcRenderer.invoke(IPC.duplicatesScan, request),
   createClassificationPlan: (request) =>
     ipcRenderer.invoke(IPC.classificationPlan, request),

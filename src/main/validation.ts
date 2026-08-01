@@ -125,6 +125,14 @@ export const classificationPlanRequestSchema = z
     rules: z.array(classificationRuleSchema).min(1).max(128),
     sidecarExtensions: nonEmptyExtensionListSchema,
     sidecarResolutions: z.record(absolutePathSchema, absolutePathSchema.nullable()).optional(),
+    sourceFolders: z.array(absolutePathSchema).max(1024).default([]),
+  })
+  .strict();
+
+export const scanSourceFoldersSchema = z
+  .object({
+    root: absolutePathSchema,
+    includeHidden: z.boolean().default(false),
   })
   .strict();
 
@@ -160,6 +168,8 @@ const classificationIssueSchema = z.object({
     'unreadable-source',
     'unwritable-target',
     'changed-since-plan',
+    'source-is-target',
+    'duplicate-target',
   ]),
   path: absolutePathSchema.optional(),
   message: z.string(),
@@ -172,6 +182,7 @@ export const classificationPlanSchema = z.object({
   createdAt: z.string().datetime(),
   rules: z.array(classificationRuleSchema),
   sidecarExtensions: extensionListSchema,
+  sourceFolders: z.array(absolutePathSchema),
   foldersToCreate: z.array(absolutePathSchema),
   moves: z.array(classificationMoveSchema),
   staying: z.array(absolutePathSchema),

@@ -123,6 +123,26 @@ export interface DetectExtensionsResult {
   warnings: ScanWarning[];
 }
 
+export interface SourceFolderNode {
+  path: string;
+  name: string;
+  fileCount: number;
+  extensions: ExtensionCount[];
+  children: SourceFolderNode[];
+}
+
+export interface ScanSourceFoldersRequest {
+  root: string;
+  includeHidden?: boolean;
+}
+
+export interface ScanSourceFoldersResult {
+  root: string;
+  rootExtensions: ExtensionCount[];
+  topLevelFolders: SourceFolderNode[];
+  warnings: ScanWarning[];
+}
+
 export interface DuplicateScanRequest {
   root: string;
   extensions: string[];
@@ -155,6 +175,7 @@ export interface ClassificationPlanRequest {
   rules: ClassificationRule[];
   sidecarExtensions: string[];
   sidecarResolutions?: Record<string, string | null>;
+  sourceFolders?: string[];
 }
 
 export interface ClassificationMove {
@@ -181,7 +202,9 @@ export interface ClassificationIssue {
     | 'cross-device'
     | 'unreadable-source'
     | 'unwritable-target'
-    | 'changed-since-plan';
+    | 'changed-since-plan'
+    | 'source-is-target'
+    | 'duplicate-target';
   path?: string;
   message: string;
   candidates?: string[];
@@ -193,6 +216,7 @@ export interface ClassificationPlan {
   createdAt: string;
   rules: ClassificationRule[];
   sidecarExtensions: string[];
+  sourceFolders: string[];
   foldersToCreate: string[];
   moves: ClassificationMove[];
   staying: string[];
@@ -277,6 +301,7 @@ export interface PhotographyApi {
   getThumbnail(path: string, size?: number): Promise<ThumbnailResult>;
   getMetadata(path: string): Promise<MediaMetadata>;
   detectExtensions(request: DetectExtensionsRequest): Promise<DetectExtensionsResult>;
+  scanSourceFolders(request: ScanSourceFoldersRequest): Promise<ScanSourceFoldersResult>;
   scanDuplicates(request: DuplicateScanRequest): Promise<DuplicateScanResult>;
   createClassificationPlan(
     request: ClassificationPlanRequest,

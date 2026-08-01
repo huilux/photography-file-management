@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { Stats } from 'node:fs';
 import { z } from 'zod';
 import type {
   ClassificationExecutionResult,
@@ -12,6 +13,7 @@ import type {
   ClassificationRule,
   FileDescriptor,
   RecoverySummary,
+  ScanWarning,
   UndoSummary,
 } from '../../shared/contracts';
 import {
@@ -24,6 +26,7 @@ import {
   identitiesEqual,
   identityFromStats,
   isDirectChild,
+  isWithin,
   pathExists,
   readDirectFiles,
 } from './filesystem';
@@ -223,90 +226,13 @@ export class ClassificationService {
       normalizedRules.push({ ...rule, extensions });
     }
 
-    const { files: allDirectFiles, warnings: readWarnings } = await readDirectFiles(
+    const sourceFolders = await this.resolveSourceFolders(
       request.root,
-      normalizedSidecars,
+      rootStats,
+      request.sourceFolders ?? [],
+      normalizedRules,
+      issues,
     );
-    for (const warning of readWarnings) {
-      issues.push(issue('blocking', 'unreadable-source', warning.reason, warning.path));
-    }
-    const visibleFiles = allDirectFiles.filter((file) => !file.name.startsWith('.'));
-    const sidecars = visibleFiles.filter((file) => sidecarSet.has(file.extension));
-    const mediaFiles = visibleFiles.filter((file) => !sidecarSet.has(file.extension));
-    const mediaByName = new Map<string, FileDescriptor[]>();
-    const mediaByStem = new Map<string, FileDescriptor[]>();
-
-    for (const file of mediaFiles) {
-      const nameKey = comparisonKey(file.name);
-      const stemKey = comparisonKey(file.stem);
-      mediaByName.set(nameKey, [...(mediaByName.get(nameKey) ?? []), file]);
-      mediaByStem.set(stemKey, [...(mediaByStem.get(stemKey) ?? []), file]);
-    }
-
-    const attached = new Map<string, FileDescriptor[]>();
-    const handledSidecars = new Set<string>();
-
-    for (const sidecar of sidecars) {
-      const manual = request.sidecarResolutions?.[sidecar.path];
-      if (manual === null) {
-        handledSidecars.add(sidecar.path);
-        continue;
-      }
-      if (manual) {
-        const selected = mediaFiles.find((candidate) => candidate.path === manual);
-        if (selected) {
-          attached.set(selected.path, [...(attached.get(selected.path) ?? []), sidecar]);
-          handledSidecars.add(sidecar.path);
-          continue;
-        }
-      }
-
-      const suffixLength = sidecar.extension.length + 1;
-      const sidecarBase = sidecar.name.slice(0, -suffixLength);
-      const exactCandidates = uniqueFiles([
-        ...(mediaByName.get(comparisonKey(sidecarBase)) ?? []),
-        ...mediaFiles.filter((candidate) => isDarktableVersionOf(sidecarBase, candidate)),
-      ]);
-      let candidates = exactCandidates;
-
-      if (candidates.length === 0) {
-        const stemCandidates = uniqueFiles(
-          mediaByStem.get(comparisonKey(sidecarBase)) ?? [],
-        );
-        const rawCandidates = stemCandidates.filter((candidate) => candidate.kind === 'raw');
-        candidates =
-          rawCandidates.length === 1
-            ? rawCandidates
-            : stemCandidates.length === 1
-              ? stemCandidates
-              : stemCandidates;
-      }
-
-      if (candidates.length === 1) {
-        const owner = candidates[0];
-        attached.set(owner.path, [...(attached.get(owner.path) ?? []), sidecar]);
-        handledSidecars.add(sidecar.path);
-      } else if (candidates.length === 0) {
-        issues.push(
-          issue(
-            'warning',
-            'orphan-sidecar',
-            `找不到 ${sidecar.name} 对应的主体素材，将保持原位`,
-            sidecar.path,
-          ),
-        );
-      } else {
-        issues.push(
-          issue(
-            'blocking',
-            'ambiguous-sidecar',
-            `${sidecar.name} 可以匹配多个主体素材，需要明确选择`,
-            sidecar.path,
-            candidates.map((candidate) => candidate.path),
-          ),
-        );
-      }
-    }
 
     const ruleByExtension = new Map<string, ClassificationRule>();
     for (const rule of normalizedRules) {
@@ -403,14 +329,237 @@ export class ClassificationService {
       checkedFolders.set(rule.id, { path: folderPath, exists, usable });
     }
 
+    for (const directory of [request.root, ...sourceFolders]) {
+      await this.collectSourcePlan(
+        directory,
+        {
+          root: request.root,
+          sidecarSet,
+          sidecarResolutions: request.sidecarResolutions,
+          ruleByExtension,
+          checkedFolders,
+        },
+        moves,
+        staying,
+        issues,
+      );
+    }
+
+    const movesByTarget = new Map<string, ClassificationMove[]>();
+    for (const move of moves) {
+      movesByTarget.set(move.target, [...(movesByTarget.get(move.target) ?? []), move]);
+    }
+    for (const [target, duplicates] of movesByTarget) {
+      if (duplicates.length > 1) {
+        issues.push(
+          issue('blocking', 'duplicate-target', `多个来源会产生相同目标路径：${target}`, target),
+        );
+      }
+    }
+
+    const partialPlan: Omit<ClassificationPlan, 'summary'> = {
+      id: randomUUID(),
+      root: request.root,
+      createdAt: new Date().toISOString(),
+      rules: normalizedRules,
+      sidecarExtensions: normalizedSidecars,
+      sourceFolders,
+      foldersToCreate: [...new Set(foldersToCreate)],
+      moves,
+      staying: [...new Set(staying)],
+      issues,
+    };
+    const plan: ClassificationPlan = {
+      ...partialPlan,
+      summary: makeSummary(partialPlan),
+    };
+    this.preparedPlans.clear();
+    this.preparedPlans.set(plan.id, plan);
+    return plan;
+  }
+
+  private async resolveSourceFolders(
+    root: string,
+    rootStats: Stats,
+    rawFolders: readonly string[],
+    rules: readonly ClassificationRule[],
+    issues: ClassificationIssue[],
+  ): Promise<string[]> {
+    const resolvedRoot = path.resolve(root);
+    const candidates = new Set<string>();
+    for (const raw of rawFolders) {
+      const folder = path.resolve(raw);
+      if (folder === resolvedRoot) {
+        continue; // 导入目录第一层散文件始终参与，无需显式列出
+      }
+      if (candidates.has(folder)) {
+        continue;
+      }
+      if (!isWithin(resolvedRoot, folder)) {
+        issues.push(
+          issue('blocking', 'unreadable-source', `来源文件夹不在导入目录内：${folder}`, folder),
+        );
+        continue;
+      }
+      candidates.add(folder);
+    }
+
+    const valid: string[] = [];
+    for (const folder of candidates) {
+      try {
+        const stats = await assertRealDirectory(folder);
+        if (Number(stats.dev) !== Number(rootStats.dev)) {
+          issues.push(
+            issue('blocking', 'cross-device', `来源文件夹与导入目录不在同一文件系统：${folder}`, folder),
+          );
+          continue;
+        }
+      } catch {
+        issues.push(
+          issue('blocking', 'unreadable-source', `来源文件夹不可用：${folder}`, folder),
+        );
+        continue;
+      }
+      let isTarget = false;
+      for (const rule of rules) {
+        if (validateFolderName(rule.folderName)) {
+          continue;
+        }
+        if (folder === path.join(resolvedRoot, rule.folderName)) {
+          isTarget = true;
+          break;
+        }
+      }
+      if (isTarget) {
+        issues.push(
+          issue('blocking', 'source-is-target', `来源文件夹与目标文件夹相同：${folder}`, folder),
+        );
+        continue;
+      }
+      valid.push(folder);
+    }
+    return valid;
+  }
+
+  private async collectSourcePlan(
+    directory: string,
+    params: {
+      root: string;
+      sidecarSet: Set<string>;
+      sidecarResolutions?: Record<string, string | null>;
+      ruleByExtension: Map<string, ClassificationRule>;
+      checkedFolders: Map<string, { path: string; exists: boolean; usable: boolean }>;
+    },
+    moves: ClassificationMove[],
+    staying: string[],
+    issues: ClassificationIssue[],
+  ): Promise<void> {
+    let allDirectFiles: FileDescriptor[];
+    let readWarnings: ScanWarning[];
+    try {
+      const result = await readDirectFiles(directory, [...params.sidecarSet]);
+      allDirectFiles = result.files;
+      readWarnings = result.warnings;
+    } catch (error) {
+      issues.push(
+        issue(
+          'blocking',
+          'unreadable-source',
+          `来源目录不可读：${error instanceof Error ? error.message : String(error)}`,
+          directory,
+        ),
+      );
+      return;
+    }
+    for (const warning of readWarnings) {
+      issues.push(issue('blocking', 'unreadable-source', warning.reason, warning.path));
+    }
+    const visibleFiles = allDirectFiles.filter((file) => !file.name.startsWith('.'));
+    const sidecars = visibleFiles.filter((file) => params.sidecarSet.has(file.extension));
+    const mediaFiles = visibleFiles.filter((file) => !params.sidecarSet.has(file.extension));
+    const mediaByName = new Map<string, FileDescriptor[]>();
+    const mediaByStem = new Map<string, FileDescriptor[]>();
+
+    for (const file of mediaFiles) {
+      const nameKey = comparisonKey(file.name);
+      const stemKey = comparisonKey(file.stem);
+      mediaByName.set(nameKey, [...(mediaByName.get(nameKey) ?? []), file]);
+      mediaByStem.set(stemKey, [...(mediaByStem.get(stemKey) ?? []), file]);
+    }
+
+    const attached = new Map<string, FileDescriptor[]>();
+    const handledSidecars = new Set<string>();
+
+    for (const sidecar of sidecars) {
+      const manual = params.sidecarResolutions?.[sidecar.path];
+      if (manual === null) {
+        handledSidecars.add(sidecar.path);
+        continue;
+      }
+      if (manual) {
+        const selected = mediaFiles.find((candidate) => candidate.path === manual);
+        if (selected) {
+          attached.set(selected.path, [...(attached.get(selected.path) ?? []), sidecar]);
+          handledSidecars.add(sidecar.path);
+          continue;
+        }
+      }
+
+      const suffixLength = sidecar.extension.length + 1;
+      const sidecarBase = sidecar.name.slice(0, -suffixLength);
+      const exactCandidates = uniqueFiles([
+        ...(mediaByName.get(comparisonKey(sidecarBase)) ?? []),
+        ...mediaFiles.filter((candidate) => isDarktableVersionOf(sidecarBase, candidate)),
+      ]);
+      let candidates = exactCandidates;
+
+      if (candidates.length === 0) {
+        const stemCandidates = uniqueFiles(
+          mediaByStem.get(comparisonKey(sidecarBase)) ?? [],
+        );
+        const rawCandidates = stemCandidates.filter((candidate) => candidate.kind === 'raw');
+        candidates =
+          rawCandidates.length === 1
+            ? rawCandidates
+            : stemCandidates.length === 1
+              ? stemCandidates
+              : stemCandidates;
+      }
+
+      if (candidates.length === 1) {
+        const owner = candidates[0];
+        attached.set(owner.path, [...(attached.get(owner.path) ?? []), sidecar]);
+        handledSidecars.add(sidecar.path);
+      } else if (candidates.length === 0) {
+        issues.push(
+          issue(
+            'warning',
+            'orphan-sidecar',
+            `找不到 ${sidecar.name} 对应的主体素材，将保持原位`,
+            sidecar.path,
+          ),
+        );
+      } else {
+        issues.push(
+          issue(
+            'blocking',
+            'ambiguous-sidecar',
+            `${sidecar.name} 可以匹配多个主体素材，需要明确选择`,
+            sidecar.path,
+            candidates.map((candidate) => candidate.path),
+          ),
+        );
+      }
+    }
+
     for (const media of mediaFiles) {
-      const rule = ruleByExtension.get(media.extension);
+      const rule = params.ruleByExtension.get(media.extension);
       const mediaSidecars = attached.get(media.path) ?? [];
       if (!rule) {
         staying.push(media.path, ...mediaSidecars.map((item) => item.path));
         continue;
       }
-      const folder = checkedFolders.get(rule.id);
+      const folder = params.checkedFolders.get(rule.id);
       if (!folder?.usable) {
         staying.push(media.path, ...mediaSidecars.map((item) => item.path));
         continue;
@@ -453,40 +602,34 @@ export class ClassificationService {
         staying.push(sidecar.path);
       }
     }
-
-    const partialPlan: Omit<ClassificationPlan, 'summary'> = {
-      id: randomUUID(),
-      root: request.root,
-      createdAt: new Date().toISOString(),
-      rules: normalizedRules,
-      sidecarExtensions: normalizedSidecars,
-      foldersToCreate: [...new Set(foldersToCreate)],
-      moves,
-      staying: [...new Set(staying)],
-      issues,
-    };
-    const plan: ClassificationPlan = {
-      ...partialPlan,
-      summary: makeSummary(partialPlan),
-    };
-    this.preparedPlans.clear();
-    this.preparedPlans.set(plan.id, plan);
-    return plan;
   }
 
   private async validateMoves(
     root: string,
     moves: ClassificationMove[],
     foldersToCreate: readonly string[],
+    sourceFolders: readonly string[],
+    operation: 'classify' | 'undo',
   ): Promise<ClassificationIssue[]> {
     const issues: ClassificationIssue[] = [];
     const rootStats = await assertRealDirectory(root);
     const plannedFolders = new Set(foldersToCreate);
 
     for (const folder of new Set(moves.map((move) => move.targetFolder))) {
-      if (folder !== root && !isDirectChild(root, folder)) {
+      const targetInScope =
+        operation === 'classify'
+          ? folder === root || isDirectChild(root, folder)
+          : folder === root || isWithin(root, folder);
+      if (!targetInScope) {
         issues.push(
-          issue('blocking', 'target-not-directory', '目标目录不在导入目录第一层', folder),
+          issue(
+            'blocking',
+            'target-not-directory',
+            operation === 'classify'
+              ? '目标目录不在导入目录第一层'
+              : '目标目录不在导入目录内',
+            folder,
+          ),
         );
         continue;
       }
@@ -509,11 +652,24 @@ export class ClassificationService {
       }
     }
 
+    const sourceScope = new Set([root, ...sourceFolders]);
+    for (const parent of new Set(moves.map((move) => path.dirname(move.source)))) {
+      try {
+        const parentStats = await fs.lstat(parent);
+        if (parentStats.isSymbolicLink() || !parentStats.isDirectory()) {
+          issues.push(issue('blocking', 'changed-since-plan', '来源文件夹不再是真实目录', parent));
+        }
+      } catch {
+        issues.push(issue('blocking', 'changed-since-plan', '来源文件夹已不存在', parent));
+      }
+    }
+
     for (const move of moves) {
       const sourceParent = path.dirname(move.source);
       const sourceInScope =
-        isDirectChild(root, move.source) ||
-        isDirectChild(root, sourceParent);
+        operation === 'classify'
+          ? sourceScope.has(sourceParent)
+          : sourceParent === root || isDirectChild(root, sourceParent);
       if (!sourceInScope) {
         issues.push(
           issue('blocking', 'changed-since-plan', '来源文件不在预期目录中', move.source),
@@ -535,6 +691,10 @@ export class ClassificationService {
         ) {
           issues.push(
             issue('blocking', 'changed-since-plan', '来源文件自生成计划后已经变化', move.source),
+          );
+        } else if (Number(sourceStats.dev) !== Number(rootStats.dev)) {
+          issues.push(
+            issue('blocking', 'cross-device', '来源文件与导入目录不在同一文件系统', move.source),
           );
         }
       } catch {
@@ -575,7 +735,14 @@ export class ClassificationService {
         message: '计划存在阻止项，未移动任何文件',
       };
     }
-    return this.executeMoves('classify', plan.root, plan.id, plan.moves, plan.foldersToCreate);
+    return this.executeMoves(
+      'classify',
+      plan.root,
+      plan.id,
+      plan.moves,
+      plan.foldersToCreate,
+      plan.sourceFolders,
+    );
   }
 
   private async executeMoves(
@@ -584,6 +751,7 @@ export class ClassificationService {
     planId: string,
     moves: ClassificationMove[],
     foldersToCreate: string[],
+    sourceFolders: readonly string[],
   ): Promise<ClassificationExecutionResult> {
     if (this.running) {
       return {
@@ -605,7 +773,13 @@ export class ClassificationService {
         completed: 0,
         total: moves.length,
       });
-      const validationIssues = await this.validateMoves(root, moves, foldersToCreate);
+      const validationIssues = await this.validateMoves(
+        root,
+        moves,
+        foldersToCreate,
+        sourceFolders,
+        operation,
+      );
       if (validationIssues.length > 0) {
         return {
           status: 'blocked',
@@ -774,11 +948,11 @@ export class ClassificationService {
         id: randomUUID(),
         source: original.target,
         target: original.source,
-        targetFolder: undo.root,
+        targetFolder: path.dirname(original.source),
         identity,
       });
     }
-    return this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, []);
+    return this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, [], []);
   }
 
   async discardUndo(): Promise<void> {

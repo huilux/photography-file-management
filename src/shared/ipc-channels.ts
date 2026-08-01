@@ -7,6 +7,7 @@ export const IPC = {
   mediaThumbnail: 'media:thumbnail',
   mediaMetadata: 'media:metadata',
   extensionsDetect: 'extensions:detect',
+  classificationScanSourceFolders: 'classification:scan-source-folders',
   duplicatesScan: 'duplicates:scan',
   classificationPlan: 'classification:plan',
   classificationExecute: 'classification:execute',

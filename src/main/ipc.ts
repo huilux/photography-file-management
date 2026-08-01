@@ -5,7 +5,7 @@ import type { PreferencesPatch } from '../shared/contracts';
 import { listDirectory } from './services/browser';
 import { ClassificationService } from './services/classification';
 import { scanDuplicates } from './services/duplicates';
-import { detectExtensions } from './services/scan';
+import { detectExtensions, scanSourceFolders } from './services/scan';
 import { getMediaMetadata } from './services/metadata';
 import { PreferencesStore } from './services/preferences';
 import { reconcileDirectories } from './services/reconcile';
@@ -20,6 +20,7 @@ import {
   parseOrThrow,
   preferencesPatchSchema,
   reconcileRequestSchema,
+  scanSourceFoldersSchema,
   systemPathSchema,
   thumbnailRequestSchema,
 } from './validation';
@@ -88,6 +89,9 @@ export function registerIpcHandlers(
   });
   ipcMain.handle(IPC.extensionsDetect, async (_event, raw: unknown) =>
     detectExtensions(parseOrThrow(detectExtensionsSchema, raw)),
+  );
+  ipcMain.handle(IPC.classificationScanSourceFolders, async (_event, raw: unknown) =>
+    scanSourceFolders(parseOrThrow(scanSourceFoldersSchema, raw)),
   );
   ipcMain.handle(IPC.duplicatesScan, async (_event, raw: unknown) =>
     scanDuplicates(parseOrThrow(duplicateScanSchema, raw)),
