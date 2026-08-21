@@ -1,5 +1,6 @@
-import { Paperclip, Plus, RotateCcw, Save, X } from 'lucide-react';
+import { Check, Paperclip, Plus, RotateCcw, Save, X } from 'lucide-react';
 import {
+  useMemo,
   useState,
   type Dispatch,
   type KeyboardEvent,
@@ -22,6 +23,10 @@ export function SettingsWorkspace({
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const dirty = useMemo(
+    () => [...extensions].sort().join('|') !== [...preferences.sidecarExtensions].sort().join('|'),
+    [extensions, preferences.sidecarExtensions],
+  );
 
   function addDraft() {
     const values = parseExtensionInput(draft);
@@ -93,7 +98,10 @@ export function SettingsWorkspace({
           <div className="tag-editor__input">
             <input
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setError('');
+              }}
               onKeyDown={handleKeyDown}
               placeholder="输入后缀，例如 COS"
             />
@@ -117,8 +125,9 @@ export function SettingsWorkspace({
           >
             <RotateCcw size={16} />恢复默认值
           </Button>
-          <Button tone="primary" disabled={saving} onClick={() => void save()}>
-            <Save size={16} />{saving ? '正在保存' : '保存设置'}
+          <Button tone={dirty ? 'primary' : 'quiet'} disabled={saving || !dirty} onClick={() => void save()}>
+            {dirty ? <Save size={16} /> : <Check size={16} />}
+            {saving ? '正在保存' : dirty ? '保存更改' : '已保存'}
           </Button>
         </div>
       </section>
@@ -141,4 +150,3 @@ export function SettingsWorkspace({
     </div>
   );
 }
-

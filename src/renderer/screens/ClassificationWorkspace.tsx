@@ -480,7 +480,9 @@ export function ClassificationWorkspace({
 
       {step === 1 ? (
         <div className="classification-stage classification-source">
-          <PathPicker label="相机导入目录" path={root} onChoose={() => void chooseRoot()} />
+          {root || detecting ? (
+            <PathPicker label="相机导入目录" path={root} onChoose={() => void chooseRoot()} />
+          ) : null}
           {detecting ? (
             <div className="classification-detecting"><Spinner label="正在扫描来源结构" /></div>
           ) : root ? (
@@ -760,4 +762,3 @@ export function ClassificationWorkspace({
     </>
   );
 }
-

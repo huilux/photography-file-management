@@ -193,9 +193,8 @@ export function DuplicatesWorkspace({
         <EmptyState
           icon={<Files />}
           title="查找内容完全相同的副本"
-          action={<Button tone="primary" disabled={!root || selectedExtensions.length === 0} onClick={() => void scan()}><ScanSearch size={17} />开始扫描</Button>}
         >
-          扫描会递归读取所选后缀。相同大小和哈希只用于缩小范围，最终仍会逐字节复核；结果页不提供删除操作。
+          在上方确认扫描目录和参与后缀后开始扫描。相同大小和哈希只用于缩小范围，最终仍会逐字节复核；结果页不提供删除操作。
         </EmptyState>
       ) : (
         <div className="duplicates-results">

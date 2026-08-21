@@ -6,7 +6,7 @@ import {
   PanelsTopLeft,
   Settings,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AppPreferences,
   RecoverySummary,
@@ -25,13 +25,50 @@ const navigation: Array<{
   id: WorkspaceId;
   label: string;
   hint: string;
+  description: string;
+  shortcut: string;
   icon: typeof PanelsTopLeft;
 }> = [
-  { id: 'reconcile', label: '目录对账', hint: '双栏配对', icon: PanelsTopLeft },
-  { id: 'browser', label: '素材浏览', hint: '预览与元数据', icon: Images },
-  { id: 'classify', label: '导入归类', hint: '按后缀移动', icon: FolderInput },
-  { id: 'duplicates', label: '重复检查', hint: '逐字节复核', icon: Files },
-  { id: 'settings', label: '设置', hint: '附属文件', icon: Settings },
+  {
+    id: 'reconcile',
+    label: '目录对账',
+    hint: '双栏配对',
+    description: '对齐两处目录，集中检查缺失项与命名冲突。',
+    shortcut: 'Alt 1',
+    icon: PanelsTopLeft,
+  },
+  {
+    id: 'browser',
+    label: '素材浏览',
+    hint: '预览与元数据',
+    description: '按文件夹浏览素材，并在同一视图完成预览与参数检查。',
+    shortcut: 'Alt 2',
+    icon: Images,
+  },
+  {
+    id: 'classify',
+    label: '导入归类',
+    hint: '移动前先检查',
+    description: '先生成移动计划，确认无冲突后再整理新导入的素材。',
+    shortcut: 'Alt 3',
+    icon: FolderInput,
+  },
+  {
+    id: 'duplicates',
+    label: '重复检查',
+    hint: '逐字节复核',
+    description: '递归识别内容完全相同的文件，不自动删除任何副本。',
+    shortcut: 'Alt 4',
+    icon: Files,
+  },
+  {
+    id: 'settings',
+    label: '设置',
+    hint: '附属文件规则',
+    description: '调整附属文件识别规则，不改变磁盘上的素材。',
+    shortcut: 'Alt 5',
+    icon: Settings,
+  },
 ];
 
 export function App() {
@@ -63,8 +100,9 @@ export function App() {
     () => navigation.find((item) => item.id === activeWorkspace) ?? navigation[0],
     [activeWorkspace],
   );
+  const ActiveWorkspaceIcon = activeNavigation.icon;
 
-  async function switchWorkspace(workspace: WorkspaceId) {
+  const switchWorkspace = useCallback(async (workspace: WorkspaceId) => {
     if (!preferences || workspace === preferences.lastWorkspace) return;
     const optimistic = { ...preferences, lastWorkspace: workspace };
     setPreferences(optimistic);
@@ -76,7 +114,20 @@ export function App() {
     } catch {
       setPreferences(preferences);
     }
-  }
+  }, [preferences]);
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const index = Number(event.key) - 1;
+      const target = navigation[index];
+      if (!target) return;
+      event.preventDefault();
+      void switchWorkspace(target.id);
+    };
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, [switchWorkspace]);
 
   if (startupError) {
     return (
@@ -113,12 +164,13 @@ export function App() {
             <span />
           </div>
           <div>
-            <strong>素材台</strong>
+            <strong>摄影素材台</strong>
             <span>FRAME / FILE</span>
           </div>
         </div>
 
         <nav className="sidebar__nav" aria-label="主要工作区">
+          <span className="sidebar__label">工作区</span>
           {navigation.map((item, index) => {
             const Icon = item.icon;
             const active = item.id === activeWorkspace;
@@ -130,13 +182,16 @@ export function App() {
                 }`}
                 onClick={() => void switchWorkspace(item.id)}
                 aria-current={active ? 'page' : undefined}
+                aria-keyshortcuts={`Alt+${index + 1}`}
               >
-                <span className="nav-item__index">{String(index + 1).padStart(2, '0')}</span>
-                <Icon size={19} strokeWidth={1.7} />
-                <span>
+                <span className="nav-item__icon">
+                  <Icon size={18} strokeWidth={1.8} />
+                </span>
+                <span className="nav-item__copy">
                   <strong>{item.label}</strong>
                   <small>{item.hint}</small>
                 </span>
+                <kbd>{item.shortcut}</kbd>
               </button>
             );
           })}
@@ -144,31 +199,46 @@ export function App() {
 
         <div className="sidebar__footer">
           <span className="read-only-dot" />
-          本地工作 · Linux
+          <span>
+            <strong>本地工作</strong>
+            <small>素材不离开此设备</small>
+          </span>
         </div>
       </aside>
 
       <main className="workspace-shell">
-        <header className="workspace-heading">
-          <div>
-            <span className="eyebrow">工作区 / {activeNavigation.hint}</span>
-            <h1>{activeNavigation.label}</h1>
+        <header className={`workspace-heading workspace-heading--${activeWorkspace}`}>
+          <div className="workspace-heading__identity">
+            <span className="workspace-heading__mark" aria-hidden="true">
+              <ActiveWorkspaceIcon size={20} strokeWidth={1.7} />
+            </span>
+            <div>
+              <span className="eyebrow">{activeNavigation.hint}</span>
+              <div className="workspace-heading__title">
+                <h1>{activeNavigation.label}</h1>
+                <p>{activeNavigation.description}</p>
+              </div>
+            </div>
           </div>
-          <div className="workspace-heading__safety">
+          <div
+            className={`workspace-heading__safety workspace-heading__safety--${
+              activeWorkspace === 'classify' ? 'write' : 'safe'
+            }`}
+          >
             {activeWorkspace === 'classify' ? (
               <>
                 <FolderInput size={16} />
-                此工作区会移动文件
+                <span><small>操作模式</small><strong>确认后移动文件</strong></span>
               </>
             ) : activeWorkspace === 'settings' ? (
               <>
                 <Settings size={16} />
-                只保存应用设置
+                <span><small>操作模式</small><strong>仅保存应用设置</strong></span>
               </>
             ) : (
               <>
                 <span className="read-only-dot" />
-                只读检查
+                <span><small>操作模式</small><strong>只读检查</strong></span>
               </>
             )}
           </div>
@@ -207,4 +277,3 @@ export function App() {
     </div>
   );
 }
-

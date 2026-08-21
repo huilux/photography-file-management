@@ -338,6 +338,11 @@ export function BrowserWorkspace({
     });
   }, [captureTimes, kindFilter, listing, search, sortDirection, sortField]);
 
+  useEffect(() => {
+    if (visibleFiles.some((file) => file.path === selectedPath)) return;
+    setSelectedPath(visibleFiles[0]?.path ?? '');
+  }, [selectedPath, visibleFiles]);
+
   const selected = listing?.files.find((file) => file.path === selectedPath);
 
   if (!root && !listing) {
@@ -511,4 +516,3 @@ export function BrowserWorkspace({
     </>
   );
 }
-

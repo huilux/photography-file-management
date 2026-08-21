@@ -552,13 +552,8 @@ export function ReconcileWorkspace({
         <EmptyState
           icon={<Columns2 />}
           title="把两份素材放上对账台"
-          action={
-            <Button tone="primary" disabled={!directoryA || !directoryB} onClick={() => void runReconcile()}>
-              开始对账
-            </Button>
-          }
         >
-          选择两个地位相同的目录。应用只比较当前文件名主体，不保存历史，也不会删除或移动任何文件。
+          在上方选择两个地位相同的目录并设置参与后缀，然后开始对账。应用只比较当前文件名主体，不保存历史，也不会删除或移动任何文件。
         </EmptyState>
       ) : (
         <div className="reconcile-results">
