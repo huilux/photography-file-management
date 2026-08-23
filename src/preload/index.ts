@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   ClassificationProgress,
+  ImportProgress,
   ImportScanEvent,
   PhotographyApi,
 } from '../shared/contracts';
@@ -24,6 +25,11 @@ const api: PhotographyApi = {
   startImportScan: (request) => ipcRenderer.invoke(IPC.importScanStart, request),
   cancelImportScan: (scanId) => ipcRenderer.invoke(IPC.importScanCancel, scanId),
   createImportPlan: (request) => ipcRenderer.invoke(IPC.importPlan, request),
+  executeImport: (planId) => ipcRenderer.invoke(IPC.importExecute, planId),
+  stopImport: () => ipcRenderer.invoke(IPC.importStop),
+  getImportRecoverySummary: () => ipcRenderer.invoke(IPC.importRecoverySummary),
+  recoverImport: () => ipcRenderer.invoke(IPC.importRecoveryCleanup),
+  discardImportRecovery: () => ipcRenderer.invoke(IPC.importRecoveryDiscard),
   createClassificationPlan: (request) =>
     ipcRenderer.invoke(IPC.classificationPlan, request),
   executeClassification: (planId) =>
@@ -44,6 +50,13 @@ const api: PhotographyApi = {
     };
     ipcRenderer.on(IPC.importScanEvent, handler);
     return () => ipcRenderer.removeListener(IPC.importScanEvent, handler);
+  },
+  onImportProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: ImportProgress) => {
+      listener(progress);
+    };
+    ipcRenderer.on(IPC.importProgress, handler);
+    return () => ipcRenderer.removeListener(IPC.importProgress, handler);
   },
   onClassificationProgress: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, progress: ClassificationProgress) => {

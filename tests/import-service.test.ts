@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ImportPlanRequest, ImportScanEvent } from '../src/shared/contracts';
 import { FileOperationLock } from '../src/main/services/file-operation-lock';
+import { ImportExecutor } from '../src/main/services/import-executor';
 import { buildImportPlan } from '../src/main/services/import-plan';
 import { ImportService } from '../src/main/services/import-service';
 import type { ImportSourceSnapshot } from '../src/main/services/import-scanner';
@@ -173,5 +174,60 @@ describe('ImportService', () => {
 
     await expect(planning).rejects.toThrow(/过期/u);
     expect(Reflect.get(service, 'plan')).toBeNull();
+  });
+
+  it('executes only its current prepared plan and clears that scan after completion', async () => {
+    const { storage, source, destination } = await makeFixture();
+    const service = new ImportService(storage, new FileOperationLock());
+    const scanId = crypto.randomUUID();
+    service.startScan({ scanId, sourceRoot: source, includeHidden: false });
+    await service.waitForScanForTests(scanId);
+    const plan = await service.createPlan({
+      scanId,
+      destinationRoot: destination,
+      selectedFileIds: ['A/photo.JPG'],
+    });
+
+    const result = await service.executePlan(plan.id);
+
+    expect(result).toMatchObject({ status: 'completed', copied: 1 });
+    await expect(fs.readFile(path.join(destination, 'A', 'photo.JPG'), 'utf8'))
+      .resolves.toBe('image');
+    expect(Reflect.get(service, 'plan')).toBeNull();
+    expect(Reflect.get(service, 'snapshot')).toBeNull();
+    await expect(service.executePlan(plan.id)).resolves.toMatchObject({
+      status: 'blocked',
+      copied: 0,
+    });
+  });
+
+  it('delegates stop to the active executor and clears prepared state after cleanup', async () => {
+    const { storage, source, destination } = await makeFixture();
+    const largePath = path.join(source, 'A', 'large.BIN');
+    await fs.writeFile(largePath, Buffer.alloc(1024 * 1024 + 64, 3));
+    const lock = new FileOperationLock();
+    let service!: ImportService;
+    const executor = new ImportExecutor(storage, lock, {
+      afterChunk: async (entry) => {
+        if (entry.relativePath === 'A/large.BIN') service.requestStop();
+      },
+    });
+    service = new ImportService(storage, lock, { buildPlan: buildImportPlan, executor });
+    const scanId = crypto.randomUUID();
+    service.startScan({ scanId, sourceRoot: source, includeHidden: false });
+    await service.waitForScanForTests(scanId);
+    const plan = await service.createPlan({
+      scanId,
+      destinationRoot: destination,
+      selectedFileIds: ['A/large.BIN'],
+    });
+
+    const result = await service.executePlan(plan.id);
+
+    expect(result).toMatchObject({ status: 'stopped', copied: 0 });
+    expect(service.isRunning).toBe(false);
+    expect(Reflect.get(service, 'plan')).toBeNull();
+    await expect(fs.stat(path.join(destination, 'A', 'large.BIN')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
   });
 });

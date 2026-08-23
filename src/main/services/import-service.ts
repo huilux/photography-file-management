@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type {
+  ImportExecutionResult,
   ImportPlan,
   ImportPlanRequest,
+  ImportProgress,
+  ImportRecoveryResult,
+  ImportRecoverySummary,
   ImportScanEvent,
   ImportScanStarted,
   ImportScanStartRequest,
 } from '../../shared/contracts';
 import type { FileOperationLock } from './file-operation-lock';
+import { ImportExecutor } from './import-executor';
 import { buildImportPlan } from './import-plan';
 import { scanImportSource, type ImportSourceSnapshot } from './import-scanner';
 
@@ -16,6 +21,7 @@ export interface ImportServiceDependencies {
     snapshot: ImportSourceSnapshot,
     request: ImportPlanRequest,
   ): Promise<ImportPlan>;
+  executor?: ImportExecutor;
 }
 
 const nodeDependencies: ImportServiceDependencies = {
@@ -30,15 +36,27 @@ export class ImportService {
   private plan: ImportPlan | null = null;
   private planRequestToken = 0;
   private scanListener: ((event: ImportScanEvent) => void) | null = null;
+  private readonly executor: ImportExecutor;
 
   constructor(
     private readonly storageDirectory: string,
     private readonly operationLock: FileOperationLock,
     private readonly dependencies: ImportServiceDependencies = nodeDependencies,
-  ) {}
+  ) {
+    this.executor = dependencies.executor
+      ?? new ImportExecutor(storageDirectory, operationLock);
+  }
+
+  get isRunning(): boolean {
+    return this.executor.isRunning;
+  }
 
   setScanListener(listener: ((event: ImportScanEvent) => void) | null): void {
     this.scanListener = listener;
+  }
+
+  setProgressListener(listener: ((progress: ImportProgress) => void) | null): void {
+    this.executor.setProgressListener(listener);
   }
 
   startScan(request: ImportScanStartRequest): ImportScanStarted {
@@ -107,6 +125,50 @@ export class ImportService {
     }
     this.plan = plan;
     return plan;
+  }
+
+  async executePlan(planId: string): Promise<ImportExecutionResult> {
+    const preparedPlan = this.plan;
+    if (!preparedPlan || preparedPlan.id !== planId || !Object.isFrozen(preparedPlan)) {
+      return {
+        status: 'blocked',
+        copied: 0,
+        skipped: 0,
+        failed: 0,
+        issues: [{
+          id: randomUUID(),
+          severity: 'blocking',
+          code: 'changed-since-plan',
+          message: '素材导入计划已过期，请重新生成',
+        }],
+        message: '素材导入计划已过期，请重新生成',
+        destinationRoot: preparedPlan?.destinationRoot ?? '',
+      };
+    }
+    const result = await this.executor.execute(preparedPlan);
+    if (
+      this.plan === preparedPlan
+      && (result.status === 'completed' || result.status === 'stopped')
+    ) {
+      this.clearPreparedState();
+    }
+    return result;
+  }
+
+  requestStop(): void {
+    this.executor.requestStop();
+  }
+
+  getRecoverySummary(): Promise<ImportRecoverySummary> {
+    return this.executor.getRecoverySummary();
+  }
+
+  recover(): Promise<ImportRecoveryResult> {
+    return this.executor.recover();
+  }
+
+  discardRecovery(): Promise<void> {
+    return this.executor.discardRecovery();
   }
 
   clearPreparedState(): void {

@@ -1,0 +1,274 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, test } from 'vitest';
+import type { ImportPlan, ImportProgress } from '../src/shared/contracts';
+import { FileOperationLock } from '../src/main/services/file-operation-lock';
+import {
+  ImportExecutor,
+  createProgressThrottler,
+  writeFully,
+} from '../src/main/services/import-executor';
+import { buildImportPlan } from '../src/main/services/import-plan';
+import { scanImportSource } from '../src/main/services/import-scanner';
+
+const roots: string[] = [];
+
+async function makePlan(
+  files: Readonly<Record<string, string | Buffer>>,
+): Promise<{
+  storage: string;
+  source: string;
+  destination: string;
+  plan: ImportPlan;
+}> {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'photography-import-executor-'));
+  roots.push(root);
+  const storage = path.join(root, 'storage');
+  const source = path.join(root, 'source');
+  const destination = path.join(root, 'destination');
+  await fs.mkdir(storage);
+  await fs.mkdir(source);
+  await fs.mkdir(destination);
+  for (const [relativePath, contents] of Object.entries(files)) {
+    const sourcePath = path.join(source, ...relativePath.split('/'));
+    await fs.mkdir(path.dirname(sourcePath), { recursive: true });
+    await fs.writeFile(sourcePath, contents);
+  }
+  const scanId = crypto.randomUUID();
+  const snapshot = await scanImportSource(
+    { scanId, sourceRoot: source, includeHidden: false },
+    () => undefined,
+    new AbortController().signal,
+  );
+  const plan = await buildImportPlan(snapshot, {
+    scanId,
+    destinationRoot: destination,
+    selectedFileIds: Object.keys(files),
+  });
+  return { storage, source, destination, plan };
+}
+
+async function namesRecursively(directory: string): Promise<string[]> {
+  const names: string[] = [];
+  async function visit(current: string): Promise<void> {
+    for (const entry of await fs.readdir(current, { withFileTypes: true })) {
+      const fullPath = path.join(current, entry.name);
+      names.push(fullPath);
+      if (entry.isDirectory()) await visit(fullPath);
+    }
+  }
+  await visit(directory);
+  return names;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
+});
+
+describe('ImportExecutor', () => {
+  test('streams a prepared nested copy without mutating its source', async () => {
+    const fixture = await makePlan({ 'TIMELAPSE/0001.PNG': 'frame' });
+    const sourceFile = path.join(fixture.source, 'TIMELAPSE', '0001.PNG');
+    const sourceBefore = await fs.lstat(sourceFile);
+    const progress: ImportProgress[] = [];
+    const executor = new ImportExecutor(
+      fixture.storage,
+      new FileOperationLock(),
+      {
+        now: () => '2026-08-24T00:00:00.000Z',
+        nowMs: () => 0,
+        uuid: () => 'successful-copy',
+      },
+    );
+    executor.setProgressListener((event) => progress.push(event));
+
+    const result = await executor.execute(fixture.plan);
+
+    const target = path.join(fixture.destination, 'TIMELAPSE', '0001.PNG');
+    expect(result).toMatchObject({ status: 'completed', copied: 1, skipped: 0, failed: 0 });
+    await expect(fs.readFile(target, 'utf8')).resolves.toBe('frame');
+    await expect(fs.readFile(sourceFile, 'utf8')).resolves.toBe('frame');
+    const sourceAfter = await fs.lstat(sourceFile);
+    expect({
+      size: sourceAfter.size,
+      mtimeMs: sourceAfter.mtimeMs,
+      ino: sourceAfter.ino,
+      dev: sourceAfter.dev,
+    }).toEqual({
+      size: sourceBefore.size,
+      mtimeMs: sourceBefore.mtimeMs,
+      ino: sourceBefore.ino,
+      dev: sourceBefore.dev,
+    });
+    expect(Math.abs((await fs.lstat(target)).mtimeMs - sourceBefore.mtimeMs)).toBeLessThan(2_000);
+    expect((await namesRecursively(fixture.destination)).some((name) => name.endsWith('.partial')))
+      .toBe(false);
+    await expect(fs.stat(path.join(fixture.storage, 'import-recovery-plan.json')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.stat(path.join(fixture.storage, 'import-recovery-checkpoint.json')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+    expect(progress.filter((event) => event.phase === 'complete')).toEqual([
+      expect.objectContaining({ completedFiles: 1, totalFiles: 1, copiedBytes: 5 }),
+    ]);
+  });
+
+  test('keeps completed targets and removes only the current partial when stopped', async () => {
+    const large = Buffer.alloc(1024 * 1024 + 64, 7);
+    const fixture = await makePlan({
+      'A/0001.BIN': 'first',
+      'A/0002.BIN': large,
+    });
+    const progress: ImportProgress[] = [];
+    let executor!: ImportExecutor;
+    executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+      now: () => '2026-08-24T00:00:00.000Z',
+      nowMs: () => 0,
+      uuid: () => 'stopped-copy',
+      afterChunk: async (entry) => {
+        if (entry.relativePath === 'A/0002.BIN') executor.requestStop();
+      },
+    });
+    executor.setProgressListener((event) => progress.push(event));
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result).toMatchObject({ status: 'stopped', copied: 1, failed: 0 });
+    await expect(fs.readFile(path.join(fixture.destination, 'A', '0001.BIN'), 'utf8'))
+      .resolves.toBe('first');
+    await expect(fs.stat(path.join(fixture.destination, 'A', '0002.BIN')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await namesRecursively(fixture.destination)).some((name) => name.endsWith('.partial')))
+      .toBe(false);
+    await expect(fs.readFile(path.join(fixture.source, 'A', '0002.BIN'))).resolves.toEqual(large);
+    expect(progress.filter((event) => event.phase === 'stopping')).toEqual([
+      expect.objectContaining({ completedFiles: 1, totalFiles: 2, copiedBytes: 5 }),
+    ]);
+  });
+
+  test('retains earlier targets and removes the current partial after a write failure', async () => {
+    const fixture = await makePlan({
+      'A/0001.BIN': 'first',
+      'A/0002.BIN': 'second',
+    });
+    let writes = 0;
+    const lock = new FileOperationLock();
+    const executor = new ImportExecutor(fixture.storage, lock, {
+      now: () => '2026-08-24T00:00:00.000Z',
+      nowMs: () => 0,
+      uuid: () => 'failed-copy',
+      writeChunk: async (handle, buffer) => {
+        writes += 1;
+        if (writes === 2) {
+          const error = new Error('disk full') as NodeJS.ErrnoException;
+          error.code = 'ENOSPC';
+          throw error;
+        }
+        await writeFully(handle, buffer);
+      },
+    });
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result).toMatchObject({ status: 'failed', copied: 1, failed: 1 });
+    await expect(fs.readFile(path.join(fixture.destination, 'A', '0001.BIN'), 'utf8'))
+      .resolves.toBe('first');
+    await expect(fs.stat(path.join(fixture.destination, 'A', '0002.BIN')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await namesRecursively(fixture.destination)).some((name) => name.endsWith('.partial')))
+      .toBe(false);
+    await expect(fs.readFile(path.join(fixture.source, 'A', '0002.BIN'), 'utf8'))
+      .resolves.toBe('second');
+    expect(lock.acquire('classification')).toBeTypeOf('function');
+  });
+
+  test('removes its live temporary but never a target created by a publication race', async () => {
+    const fixture = await makePlan({ 'RACE/0001.JPG': 'source' });
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+      afterChunk: async (entry) => {
+        await fs.writeFile(entry.target, 'racer');
+        throw new Error('publication race');
+      },
+    });
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result).toMatchObject({ status: 'failed', copied: 0 });
+    await expect(fs.readFile(path.join(fixture.destination, 'RACE', '0001.JPG'), 'utf8'))
+      .resolves.toBe('racer');
+    expect((await namesRecursively(fixture.destination)).some((name) => name.endsWith('.partial')))
+      .toBe(false);
+    await expect(fs.stat(path.join(fixture.storage, 'import-recovery-plan.json')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.stat(path.join(fixture.storage, 'import-recovery-checkpoint.json')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test('is blocked by the global lock before creating planned directories', async () => {
+    const fixture = await makePlan({ 'LOCKED/0001.JPG': 'image' });
+    const lock = new FileOperationLock();
+    const release = lock.acquire('classification');
+    const executor = new ImportExecutor(fixture.storage, lock);
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result).toMatchObject({ status: 'blocked', copied: 0 });
+    await expect(fs.stat(path.join(fixture.destination, 'LOCKED')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+    release?.();
+  });
+
+  test('revalidates the prepared plan and creates nothing after the source changes', async () => {
+    const fixture = await makePlan({ 'CHANGED/0001.JPG': 'before' });
+    await fs.writeFile(path.join(fixture.source, 'CHANGED', '0001.JPG'), 'after-change');
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock());
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result).toMatchObject({ status: 'blocked', copied: 0 });
+    expect(result.issues).toEqual([
+      expect.objectContaining({ code: 'changed-since-plan' }),
+    ]);
+    await expect(fs.stat(path.join(fixture.destination, 'CHANGED')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+  });
+});
+
+test('writeFully retries short writes until the entire buffer is persisted', async () => {
+  const writes: Buffer[] = [];
+  const handle = {
+    write: async (buffer: Buffer, offset: number, length: number) => {
+      const bytesWritten = Math.min(2, length);
+      writes.push(Buffer.from(buffer.subarray(offset, offset + bytesWritten)));
+      return { bytesWritten, buffer };
+    },
+  };
+
+  await writeFully(handle as never, Buffer.from('abcdefg'));
+
+  expect(Buffer.concat(writes).toString('utf8')).toBe('abcdefg');
+  expect(writes).toHaveLength(4);
+});
+
+test('writeFully rejects a stalled zero-byte write', async () => {
+  const handle = {
+    write: async (buffer: Buffer) => ({ bytesWritten: 0, buffer }),
+  };
+
+  await expect(writeFully(handle as never, Buffer.from('x'))).rejects.toThrow('目标文件写入停滞');
+});
+
+test('createProgressThrottler emits at most once per interval', () => {
+  let current = 0;
+  const emitted: number[] = [];
+  const throttle = createProgressThrottler(100, () => current, (bytes) => emitted.push(bytes));
+
+  throttle(10);
+  current = 99;
+  throttle(20);
+  current = 100;
+  throttle(30);
+
+  expect(emitted).toEqual([10, 30]);
+});

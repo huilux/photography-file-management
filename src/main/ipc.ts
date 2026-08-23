@@ -18,6 +18,7 @@ import {
   directoryChoiceSchema,
   duplicateScanSchema,
   importPlanRequestSchema,
+  importPlanIdSchema,
   importScanCancelSchema,
   importScanStartSchema,
   metadataRequestSchema,
@@ -50,6 +51,12 @@ export function registerIpcHandlers(
     const window = getWindow();
     if (window && !window.isDestroyed()) {
       window.webContents.send(IPC.importScanEvent, event);
+    }
+  });
+  services.importer.setProgressListener((progress) => {
+    const window = getWindow();
+    if (window && !window.isDestroyed()) {
+      window.webContents.send(IPC.importProgress, progress);
     }
   });
 
@@ -116,6 +123,17 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.importPlan, async (_event, raw: unknown) =>
     services.importer.createPlan(parseOrThrow(importPlanRequestSchema, raw)),
   );
+  ipcMain.handle(IPC.importExecute, async (_event, raw: unknown) =>
+    services.importer.executePlan(parseOrThrow(importPlanIdSchema, raw)),
+  );
+  ipcMain.handle(IPC.importStop, async () => {
+    services.importer.requestStop();
+  });
+  ipcMain.handle(IPC.importRecoverySummary, async () =>
+    services.importer.getRecoverySummary(),
+  );
+  ipcMain.handle(IPC.importRecoveryCleanup, async () => services.importer.recover());
+  ipcMain.handle(IPC.importRecoveryDiscard, async () => services.importer.discardRecovery());
   ipcMain.handle(IPC.classificationPlan, async (_event, raw: unknown) =>
     services.classification.createPlan(
       parseOrThrow(classificationPlanRequestSchema, raw),

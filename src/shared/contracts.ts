@@ -460,6 +460,11 @@ export interface PhotographyApi {
   startImportScan(request: ImportScanStartRequest): Promise<ImportScanStarted>;
   cancelImportScan(scanId: string): Promise<void>;
   createImportPlan(request: ImportPlanRequest): Promise<ImportPlan>;
+  executeImport(planId: string): Promise<ImportExecutionResult>;
+  stopImport(): Promise<void>;
+  getImportRecoverySummary(): Promise<ImportRecoverySummary>;
+  recoverImport(): Promise<ImportRecoveryResult>;
+  discardImportRecovery(): Promise<void>;
   createClassificationPlan(
     request: ClassificationPlanRequest,
   ): Promise<ClassificationPlan>;
@@ -475,5 +480,6 @@ export interface PhotographyApi {
   showInFolder(path: string): Promise<void>;
   copyPath(path: string): Promise<void>;
   onImportScanEvent(listener: (event: ImportScanEvent) => void): () => void;
+  onImportProgress(listener: (progress: ImportProgress) => void): () => void;
   onClassificationProgress(listener: (progress: ClassificationProgress) => void): () => void;
 }
