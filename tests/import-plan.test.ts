@@ -106,14 +106,29 @@ describe('buildImportPlan', () => {
       const root = await fixtureRoot();
       const physical = path.join(root, 'physical');
       const alias = path.join(root, 'alias');
-      const physicalSource = path.join(physical, 'source');
+      const physicalSource = kind === 'source-through-alias'
+        ? path.join(physical, 'destination', 'source')
+        : path.join(physical, 'source');
       const source = kind === 'source-through-alias' ? path.join(alias, 'source') : physicalSource;
       const destination = kind === 'source-through-alias'
-        ? path.join(physicalSource, 'destination')
+        ? path.join(physical, 'destination')
         : path.join(alias, 'source', 'destination');
       await writeFixture(physicalSource, '100_PANA/P1001.RW2', 'raw');
-      await fs.mkdir(path.join(physicalSource, 'destination'), { recursive: true });
-      await fs.symlink(physical, alias, 'dir');
+      await fs.mkdir(
+        kind === 'source-through-alias' ? destination : path.join(physicalSource, 'destination'),
+        { recursive: true },
+      );
+      await fs.symlink(
+        kind === 'source-through-alias' ? destination : physical,
+        alias,
+        'dir',
+      );
+      expect(await fs.realpath(source)).toBe(physicalSource);
+      expect(await fs.realpath(destination)).toBe(
+        kind === 'source-through-alias'
+          ? destination
+          : path.join(physicalSource, 'destination'),
+      );
       const snapshot = await snapshotFor(source);
 
       const plan = await buildImportPlan(snapshot, {
