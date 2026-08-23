@@ -176,6 +176,32 @@ describe('scanImportSource', () => {
     ]);
   });
 
+  test('emits cancelled rather than complete when root metadata fails after aborting', async () => {
+    const sourceRoot = '/virtual/aborted-unreadable-source';
+    const controller = new AbortController();
+    const events: ImportScanEvent[] = [];
+    let rejectRootLstat: (error: Error) => void = () => undefined;
+    const scan = scanImportSource(
+      { scanId: 'abort-before-root-failure', sourceRoot, includeHidden: false },
+      (event) => events.push(event),
+      controller.signal,
+      {
+        lstat: () => new Promise<Stats>((_resolve, reject) => {
+          rejectRootLstat = reject;
+        }),
+        readdir: async () => [],
+        access: async () => undefined,
+      },
+    );
+
+    controller.abort();
+    rejectRootLstat(new Error('permission denied'));
+    const snapshot = await scan;
+
+    expect(events).toEqual([{ type: 'cancelled', scanId: 'abort-before-root-failure' }]);
+    expect(snapshot.summary).toEqual({ files: 0, bytes: 0, blocking: 0 });
+  });
+
   test('emits natural-order batches of 250 files and stops before completion after cancellation', async () => {
     const controller = new AbortController();
     const cancelledEvents: ImportScanEvent[] = [];

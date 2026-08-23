@@ -154,6 +154,7 @@ export async function scanImportSource(
   try {
     rootStats = await scannerFs.lstat(sourceRoot);
   } catch (error) {
+    if (isCancelled()) return makeSnapshot(emptyIdentity(), []);
     issues.push(scanIssue('blocking', 'unreadable-source', errorMessage(error), sourceRoot));
     const snapshot = makeSnapshot(emptyIdentity(), []);
     emit({
