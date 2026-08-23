@@ -5,7 +5,7 @@ import type { AppPreferences, PreferencesPatch } from '../../shared/contracts';
 import { DEFAULT_SIDECAR_EXTENSIONS, normalizeExtensionList } from '../../shared/media-formats';
 
 const preferencesSchema: z.ZodType<AppPreferences> = z.object({
-  lastWorkspace: z.enum(['reconcile', 'browser', 'classify', 'duplicates', 'settings']),
+  lastWorkspace: z.enum(['reconcile', 'browser', 'classify', 'import', 'duplicates', 'settings']),
   reconcile: z.object({
     extensionsA: z.array(z.string()),
     extensionsB: z.array(z.string()),
@@ -22,6 +22,11 @@ const preferencesSchema: z.ZodType<AppPreferences> = z.object({
     extensions: z.array(z.string()),
     includeHidden: z.boolean(),
   }),
+  importer: z.object({
+    sourceRoot: z.string().optional(),
+    destinationParent: z.string().optional(),
+    includeHidden: z.boolean(),
+  }).default({ includeHidden: false }),
   sidecarExtensions: z.array(z.string()),
 });
 
@@ -37,6 +42,9 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   },
   duplicates: {
     extensions: ['JPG', 'JPEG', 'RW2'],
+    includeHidden: false,
+  },
+  importer: {
     includeHidden: false,
   },
   sidecarExtensions: DEFAULT_SIDECAR_EXTENSIONS,
@@ -87,6 +95,7 @@ export class PreferencesStore {
       reconcile: { ...DEFAULT_PREFERENCES.reconcile, ...stored.reconcile },
       browser: { ...DEFAULT_PREFERENCES.browser, ...stored.browser },
       duplicates: { ...DEFAULT_PREFERENCES.duplicates, ...stored.duplicates },
+      importer: { ...DEFAULT_PREFERENCES.importer, ...stored.importer },
       sidecarExtensions: normalizeExtensionList(stored.sidecarExtensions),
     };
   }
@@ -99,6 +108,7 @@ export class PreferencesStore {
       reconcile: { ...current.reconcile, ...patch.reconcile },
       browser: { ...current.browser, ...patch.browser },
       duplicates: { ...current.duplicates, ...patch.duplicates },
+      importer: { ...current.importer, ...patch.importer },
       sidecarExtensions: patch.sidecarExtensions
         ? normalizeExtensionList(patch.sidecarExtensions)
         : current.sidecarExtensions,
@@ -107,4 +117,3 @@ export class PreferencesStore {
     return next;
   }
 }
-

@@ -32,6 +32,7 @@ export const workspaceSchema = z.enum([
   'reconcile',
   'browser',
   'classify',
+  'import',
   'duplicates',
   'settings',
 ]);
@@ -58,6 +59,13 @@ export const preferencesPatchSchema = z
       .object({
         root: absolutePathSchema.optional(),
         extensions: extensionListSchema.optional(),
+        includeHidden: z.boolean().optional(),
+      })
+      .optional(),
+    importer: z
+      .object({
+        sourceRoot: absolutePathSchema.optional(),
+        destinationParent: absolutePathSchema.optional(),
         includeHidden: z.boolean().optional(),
       })
       .optional(),
@@ -135,6 +143,28 @@ export const scanSourceFoldersSchema = z
     includeHidden: z.boolean().default(false),
   })
   .strict();
+
+const importFileIdSchema = z.string().min(1).max(32_768).refine(
+  (value) => !path.isAbsolute(value) && !value.split(/[\\/]/u).includes('..'),
+  '文件标识必须是安全的相对路径',
+);
+
+export const importScanStartSchema = z.object({
+  scanId: z.string().uuid(),
+  sourceRoot: absolutePathSchema,
+  includeHidden: z.boolean(),
+}).strict();
+
+export const importScanCancelSchema = z.string().uuid();
+
+export const importPlanRequestSchema = z.object({
+  scanId: z.string().uuid(),
+  destinationRoot: absolutePathSchema,
+  selectedFileIds: z.array(importFileIdSchema).min(1).max(20_000)
+    .transform((values) => [...new Set(values)]),
+}).strict();
+
+export const importPlanIdSchema = z.string().uuid();
 
 const identitySchema = z.object({
   size: z.number().nonnegative(),

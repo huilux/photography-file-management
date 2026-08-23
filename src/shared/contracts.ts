@@ -2,6 +2,7 @@ export type WorkspaceId =
   | 'reconcile'
   | 'browser'
   | 'classify'
+  | 'import'
   | 'duplicates'
   | 'settings';
 
@@ -110,6 +111,153 @@ export interface ScanWarning {
 export interface ExtensionCount {
   extension: string;
   count: number;
+}
+
+export type ImportIssueSeverity = 'notice' | 'blocking';
+export type ImportIssueCode =
+  | 'symlink-skipped'
+  | 'special-file-skipped'
+  | 'unreadable-source'
+  | 'invalid-path'
+  | 'invalid-selection'
+  | 'changed-since-scan'
+  | 'changed-since-plan'
+  | 'target-conflict'
+  | 'unwritable-target'
+  | 'insufficient-space'
+  | 'hardlink-unsupported';
+
+export interface ImportIssue {
+  id: string;
+  severity: ImportIssueSeverity;
+  code: ImportIssueCode;
+  message: string;
+  path?: string;
+}
+
+export interface ImportSourceFile extends FileDescriptor {
+  id: string;
+  relativePath: string;
+  folderRelativePath: string;
+}
+
+export interface ImportSourceFolderNode {
+  id: string;
+  path: string;
+  relativePath: string;
+  name: string;
+  directFileIds: string[];
+  totalFileCount: number;
+  totalBytes: number;
+  extensions: ExtensionCount[];
+  children: ImportSourceFolderNode[];
+}
+
+export interface ImportScanStartRequest {
+  scanId: string;
+  sourceRoot: string;
+  includeHidden: boolean;
+}
+
+export interface ImportScanStarted {
+  scanId: string;
+  sourceRoot: string;
+}
+
+export type ImportScanEvent =
+  | {
+    type: 'progress';
+    scanId: string;
+    files: ImportSourceFile[];
+    scannedFiles: number;
+    scannedBytes: number;
+    currentPath?: string;
+  }
+  | {
+    type: 'complete';
+    scanId: string;
+    sourceRoot: string;
+    folders: ImportSourceFolderNode[];
+    extensions: ExtensionCount[];
+    issues: ImportIssue[];
+    summary: { files: number; bytes: number; blocking: number };
+  }
+  | { type: 'cancelled'; scanId: string }
+  | { type: 'failed'; scanId: string; issue: ImportIssue };
+
+export interface ImportPlanRequest {
+  scanId: string;
+  destinationRoot: string;
+  selectedFileIds: string[];
+}
+
+export interface ImportPlanEntry {
+  id: string;
+  fileId: string;
+  source: string;
+  relativePath: string;
+  target: string;
+  action: 'copy' | 'skip-identical' | 'conflict' | 'blocked';
+  identity: FileIdentity;
+  targetIdentity?: FileIdentity;
+}
+
+export interface ImportPlan {
+  id: string;
+  scanId: string;
+  sourceRoot: string;
+  destinationRoot: string;
+  createdAt: string;
+  entries: ImportPlanEntry[];
+  foldersToCreate: string[];
+  issues: ImportIssue[];
+  summary: {
+    selected: number;
+    copy: number;
+    skipped: number;
+    conflicts: number;
+    blocking: number;
+    selectedBytes: number;
+    copyBytes: number;
+    sourceFolders: number;
+  };
+}
+
+export interface ImportProgress {
+  phase: 'validating' | 'copying' | 'stopping' | 'complete';
+  completedFiles: number;
+  totalFiles: number;
+  copiedBytes: number;
+  totalBytes: number;
+  currentRelativePath?: string;
+  bytesPerSecond?: number;
+}
+
+export interface ImportExecutionResult {
+  status: 'completed' | 'stopped' | 'blocked' | 'failed';
+  copied: number;
+  skipped: number;
+  failed: number;
+  issues: ImportIssue[];
+  message: string;
+  destinationRoot: string;
+}
+
+export interface ImportRecoverySummary {
+  required: boolean;
+  sourceRoot?: string;
+  destinationRoot?: string;
+  completedFiles?: number;
+  totalFiles?: number;
+  updatedAt?: string;
+  needsAttention?: boolean;
+  paths?: string[];
+}
+
+export interface ImportRecoveryResult {
+  status: 'cleared' | 'needs-attention';
+  message: string;
+  summary: ImportRecoverySummary;
 }
 
 export interface DetectExtensionsRequest {
@@ -281,6 +429,11 @@ export interface AppPreferences {
     extensions: string[];
     includeHidden: boolean;
   };
+  importer: {
+    sourceRoot?: string;
+    destinationParent?: string;
+    includeHidden: boolean;
+  };
   sidecarExtensions: string[];
 }
 
@@ -289,6 +442,7 @@ export interface PreferencesPatch {
   reconcile?: Partial<AppPreferences['reconcile']>;
   browser?: Partial<AppPreferences['browser']>;
   duplicates?: Partial<AppPreferences['duplicates']>;
+  importer?: Partial<AppPreferences['importer']>;
   sidecarExtensions?: string[];
 }
 
