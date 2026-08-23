@@ -150,7 +150,23 @@ export async function scanImportSource(
 
   if (isCancelled()) return makeSnapshot(emptyIdentity(), []);
 
-  const rootStats = await scannerFs.lstat(sourceRoot);
+  let rootStats: Stats;
+  try {
+    rootStats = await scannerFs.lstat(sourceRoot);
+  } catch (error) {
+    issues.push(scanIssue('blocking', 'unreadable-source', errorMessage(error), sourceRoot));
+    const snapshot = makeSnapshot(emptyIdentity(), []);
+    emit({
+      type: 'complete',
+      scanId: request.scanId,
+      sourceRoot,
+      folders: snapshot.folders,
+      extensions: snapshot.extensions,
+      issues: snapshot.issues,
+      summary: snapshot.summary,
+    });
+    return snapshot;
+  }
   if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) {
     throw new Error(`不是可用的真实目录：${sourceRoot}`);
   }

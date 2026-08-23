@@ -143,6 +143,39 @@ describe('scanImportSource', () => {
     expect(snapshot.summary).toEqual({ files: 0, bytes: 0, blocking: 0 });
   });
 
+  test('records an unreadable source root as a blocking completed snapshot', async () => {
+    const sourceRoot = '/virtual/unreadable-source';
+    const events: ImportScanEvent[] = [];
+
+    const snapshot = await scanImportSource(
+      { scanId: 'unreadable-root', sourceRoot, includeHidden: false },
+      (event) => events.push(event),
+      new AbortController().signal,
+      {
+        lstat: async () => Promise.reject(new Error('permission denied')),
+        readdir: async () => [],
+        access: async () => undefined,
+      },
+    );
+
+    expect(snapshot.summary).toEqual({ files: 0, bytes: 0, blocking: 1 });
+    expect(snapshot.issues).toEqual([
+      expect.objectContaining({
+        code: 'unreadable-source',
+        severity: 'blocking',
+        path: sourceRoot,
+      }),
+    ]);
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: 'complete',
+        scanId: 'unreadable-root',
+        sourceRoot,
+        summary: { files: 0, bytes: 0, blocking: 1 },
+      }),
+    ]);
+  });
+
   test('emits natural-order batches of 250 files and stops before completion after cancellation', async () => {
     const controller = new AbortController();
     const cancelledEvents: ImportScanEvent[] = [];
