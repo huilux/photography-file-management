@@ -30,6 +30,7 @@ import {
   pathExists,
   readDirectFiles,
 } from './filesystem';
+import { FileOperationLock } from './file-operation-lock';
 import { readJson, writeJsonAtomic } from './preferences';
 
 interface RecoveryRecord {
@@ -152,7 +153,10 @@ export class ClassificationService {
   private stopRequested = false;
   private progressListener: ((progress: ClassificationProgress) => void) | null = null;
 
-  constructor(storageDirectory: string) {
+  constructor(
+    storageDirectory: string,
+    private readonly operationLock: FileOperationLock = new FileOperationLock(),
+  ) {
     this.recoveryPath = path.join(storageDirectory, 'classification-recovery.json');
     this.undoPath = path.join(storageDirectory, 'classification-undo.json');
   }
@@ -763,6 +767,17 @@ export class ClassificationService {
         message: '已有操作正在执行',
       };
     }
+    const releaseOperationLock = this.operationLock.acquire('classification');
+    if (!releaseOperationLock) {
+      return {
+        status: 'blocked',
+        moved: 0,
+        issues: [
+          issue('blocking', 'changed-since-plan', '已有文件操作正在执行'),
+        ],
+        message: '已有文件操作正在执行',
+      };
+    }
     this.running = true;
     this.stopRequested = false;
 
@@ -869,6 +884,7 @@ export class ClassificationService {
     } finally {
       this.running = false;
       this.stopRequested = false;
+      releaseOperationLock();
     }
   }
 
