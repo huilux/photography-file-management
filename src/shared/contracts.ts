@@ -457,6 +457,9 @@ export interface PhotographyApi {
   detectExtensions(request: DetectExtensionsRequest): Promise<DetectExtensionsResult>;
   scanSourceFolders(request: ScanSourceFoldersRequest): Promise<ScanSourceFoldersResult>;
   scanDuplicates(request: DuplicateScanRequest): Promise<DuplicateScanResult>;
+  startImportScan(request: ImportScanStartRequest): Promise<ImportScanStarted>;
+  cancelImportScan(scanId: string): Promise<void>;
+  createImportPlan(request: ImportPlanRequest): Promise<ImportPlan>;
   createClassificationPlan(
     request: ClassificationPlanRequest,
   ): Promise<ClassificationPlan>;
@@ -471,5 +474,6 @@ export interface PhotographyApi {
   openPath(path: string): Promise<string>;
   showInFolder(path: string): Promise<void>;
   copyPath(path: string): Promise<void>;
+  onImportScanEvent(listener: (event: ImportScanEvent) => void): () => void;
   onClassificationProgress(listener: (progress: ClassificationProgress) => void): () => void;
 }

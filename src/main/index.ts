@@ -3,6 +3,8 @@ import os from 'node:os';
 import { app, BrowserWindow, session } from 'electron';
 import { registerIpcHandlers } from './ipc';
 import { ClassificationService } from './services/classification';
+import { FileOperationLock } from './services/file-operation-lock';
+import { ImportService } from './services/import-service';
 import { PreferencesStore } from './services/preferences';
 import { createThumbnailCache } from './services/thumbnail-cache';
 import { createThumbnailQueue } from './services/thumbnail-queue';
@@ -55,6 +57,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler(() => false);
 
   const storageDirectory = app.getPath('userData');
+  const fileOperationLock = new FileOperationLock();
   const thumbnailQueue = createThumbnailQueue(
     Math.max(2, Math.min(8, os.cpus().length - 1)),
   );
@@ -65,7 +68,8 @@ app.whenReady().then(() => {
     () => mainWindow,
     {
       preferences: new PreferencesStore(storageDirectory),
-      classification: new ClassificationService(storageDirectory),
+      classification: new ClassificationService(storageDirectory, fileOperationLock),
+      importer: new ImportService(storageDirectory, fileOperationLock),
       thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
     },
   );
@@ -83,4 +87,3 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
-

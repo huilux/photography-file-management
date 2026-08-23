@@ -4,6 +4,7 @@ import { IPC } from '../shared/ipc-channels';
 import type { PreferencesPatch } from '../shared/contracts';
 import { listDirectory } from './services/browser';
 import { ClassificationService } from './services/classification';
+import { ImportService } from './services/import-service';
 import { scanDuplicates } from './services/duplicates';
 import { detectExtensions, scanSourceFolders } from './services/scan';
 import { getMediaMetadata } from './services/metadata';
@@ -16,6 +17,9 @@ import {
   detectExtensionsSchema,
   directoryChoiceSchema,
   duplicateScanSchema,
+  importPlanRequestSchema,
+  importScanCancelSchema,
+  importScanStartSchema,
   metadataRequestSchema,
   parseOrThrow,
   preferencesPatchSchema,
@@ -28,6 +32,7 @@ import {
 export interface IpcServices {
   preferences: PreferencesStore;
   classification: ClassificationService;
+  importer: ImportService;
   thumbnail: ThumbnailService;
 }
 
@@ -39,6 +44,12 @@ export function registerIpcHandlers(
     const window = getWindow();
     if (window && !window.isDestroyed()) {
       window.webContents.send(IPC.classificationProgress, progress);
+    }
+  });
+  services.importer.setScanListener((event) => {
+    const window = getWindow();
+    if (window && !window.isDestroyed()) {
+      window.webContents.send(IPC.importScanEvent, event);
     }
   });
 
@@ -95,6 +106,15 @@ export function registerIpcHandlers(
   );
   ipcMain.handle(IPC.duplicatesScan, async (_event, raw: unknown) =>
     scanDuplicates(parseOrThrow(duplicateScanSchema, raw)),
+  );
+  ipcMain.handle(IPC.importScanStart, async (_event, raw: unknown) =>
+    services.importer.startScan(parseOrThrow(importScanStartSchema, raw)),
+  );
+  ipcMain.handle(IPC.importScanCancel, async (_event, raw: unknown) => {
+    services.importer.cancelScan(parseOrThrow(importScanCancelSchema, raw));
+  });
+  ipcMain.handle(IPC.importPlan, async (_event, raw: unknown) =>
+    services.importer.createPlan(parseOrThrow(importPlanRequestSchema, raw)),
   );
   ipcMain.handle(IPC.classificationPlan, async (_event, raw: unknown) =>
     services.classification.createPlan(

@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { ClassificationProgress, PhotographyApi } from '../shared/contracts';
+import type {
+  ClassificationProgress,
+  ImportScanEvent,
+  PhotographyApi,
+} from '../shared/contracts';
 import { IPC } from '../shared/ipc-channels';
 
 const api: PhotographyApi = {
@@ -17,6 +21,9 @@ const api: PhotographyApi = {
   scanSourceFolders: (request) =>
     ipcRenderer.invoke(IPC.classificationScanSourceFolders, request),
   scanDuplicates: (request) => ipcRenderer.invoke(IPC.duplicatesScan, request),
+  startImportScan: (request) => ipcRenderer.invoke(IPC.importScanStart, request),
+  cancelImportScan: (scanId) => ipcRenderer.invoke(IPC.importScanCancel, scanId),
+  createImportPlan: (request) => ipcRenderer.invoke(IPC.importPlan, request),
   createClassificationPlan: (request) =>
     ipcRenderer.invoke(IPC.classificationPlan, request),
   executeClassification: (planId) =>
@@ -31,6 +38,13 @@ const api: PhotographyApi = {
   openPath: (path) => ipcRenderer.invoke(IPC.systemOpenPath, { path }),
   showInFolder: (path) => ipcRenderer.invoke(IPC.systemShowInFolder, { path }),
   copyPath: (path) => ipcRenderer.invoke(IPC.systemCopyPath, { path }),
+  onImportScanEvent: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, scanEvent: ImportScanEvent) => {
+      listener(scanEvent);
+    };
+    ipcRenderer.on(IPC.importScanEvent, handler);
+    return () => ipcRenderer.removeListener(IPC.importScanEvent, handler);
+  },
   onClassificationProgress: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, progress: ClassificationProgress) => {
       listener(progress);
@@ -41,4 +55,3 @@ const api: PhotographyApi = {
 };
 
 contextBridge.exposeInMainWorld('photography', Object.freeze(api));
-
