@@ -103,6 +103,17 @@ async function realDirectory(directory: string): Promise<Stats | null> {
   }
 }
 
+async function resolvedRealDirectory(directory: string): Promise<{ path: string; stats: Stats } | null> {
+  if (!await realDirectory(directory)) return null;
+  try {
+    const resolved = await fs.realpath(directory);
+    const stats = await realDirectory(resolved);
+    return stats ? { path: resolved, stats } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function regularFile(filePath: string): Promise<Stats | null> {
   try {
     const stats = await fs.lstat(filePath);
@@ -112,21 +123,29 @@ async function regularFile(filePath: string): Promise<Stats | null> {
   }
 }
 
-function selectedFileIsSafe(sourceRoot: string, file: ImportSourceFile): boolean {
+async function selectedFileIsSafe(sourceRoot: string, file: ImportSourceFile): Promise<boolean> {
   if (!safeRelativePath(file.id) || file.id !== file.relativePath || !safeRelativePath(file.relativePath)) {
     return false;
   }
   const expected = targetFor(sourceRoot, file.relativePath);
-  return path.resolve(file.path) === expected && isWithin(sourceRoot, expected);
+  try {
+    return await fs.realpath(file.path) === expected && isWithin(sourceRoot, expected);
+  } catch {
+    return false;
+  }
 }
 
-function plannedFolders(destinationRoot: string, entries: readonly ImportPlanEntry[]): string[] {
+async function plannedFolders(destinationRoot: string, entries: readonly ImportPlanEntry[]): Promise<string[]> {
   const folders = new Set<string>();
   for (const entry of entries) {
     if (entry.action !== 'copy') continue;
     let folder = path.dirname(entry.target);
     while (folder !== destinationRoot) {
-      folders.add(folder);
+      try {
+        await fs.lstat(folder);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') folders.add(folder);
+      }
       const parent = path.dirname(folder);
       if (parent === folder || !isWithin(destinationRoot, parent)) break;
       folder = parent;
@@ -161,10 +180,19 @@ export async function buildImportPlan(
   const sourceRootIsAbsolute = typeof snapshot.sourceRoot === 'string' && path.isAbsolute(snapshot.sourceRoot);
   const destinationRootIsAbsolute = typeof request.destinationRoot === 'string'
     && path.isAbsolute(request.destinationRoot);
-  const sourceRoot = sourceRootIsAbsolute ? path.resolve(snapshot.sourceRoot) : '';
-  const destinationRoot = destinationRootIsAbsolute ? path.resolve(request.destinationRoot) : '';
-  const sourceStats = sourceRootIsAbsolute ? await realDirectory(sourceRoot) : null;
-  const destinationStats = destinationRootIsAbsolute ? await realDirectory(destinationRoot) : null;
+  const sourceInput = sourceRootIsAbsolute ? path.resolve(snapshot.sourceRoot) : '';
+  const destinationInput = destinationRootIsAbsolute ? path.resolve(request.destinationRoot) : '';
+  const sourceDirectory = sourceRootIsAbsolute ? await resolvedRealDirectory(sourceInput) : null;
+  const destinationDirectory = destinationRootIsAbsolute
+    ? await resolvedRealDirectory(destinationInput)
+    : null;
+  const sourceRoot = sourceDirectory?.path ?? sourceInput;
+  const destinationRoot = destinationDirectory?.path ?? destinationInput;
+  const sourceStats = sourceDirectory?.stats ?? null;
+  const destinationStats = destinationDirectory?.stats ?? null;
+  const snapshotHasBlockingIssues = snapshot.summary.blocking > 0
+    || snapshot.issues.some((item) => item.severity === 'blocking');
+  issues.push(...snapshot.issues.map((item) => ({ ...item })));
 
   if (!sourceStats) issues.push(issue('invalid-path', '来源目录不是可用的绝对真实目录', sourceRoot));
   if (!destinationStats) issues.push(issue('invalid-path', '目标目录不是可用的绝对真实目录', destinationRoot));
@@ -186,7 +214,7 @@ export async function buildImportPlan(
       continue;
     }
     const file = snapshot.files.get(fileId);
-    if (!file || !selectedFileIsSafe(sourceRoot, file)) {
+    if (!file || !await selectedFileIsSafe(sourceRoot, file)) {
       issues.push(issue('invalid-selection', '选择不属于扫描快照', fileId));
       continue;
     }
@@ -194,13 +222,14 @@ export async function buildImportPlan(
     const target = targetFor(destinationRoot, file.relativePath);
     let action: ImportPlanEntry['action'] = 'blocked';
     let targetIdentity: FileIdentity | undefined;
-    const sourceFileStats = await regularFile(file.path);
-    if (!await hasOnlyRealDirectoryComponents(sourceRoot, path.dirname(file.path))
+    const source = targetFor(sourceRoot, file.relativePath);
+    const sourceFileStats = await regularFile(source);
+    if (!await hasOnlyRealDirectoryComponents(sourceRoot, path.dirname(source))
       || !sourceFileStats || !identitiesEqual(identityFromStats(sourceFileStats), file.identity)) {
-      issues.push(issue('changed-since-scan', '来源文件自扫描后已经变化', file.path));
+      issues.push(issue('changed-since-scan', '来源文件自扫描后已经变化', source));
     } else if (!sourceStats || !destinationStats || !sourceRootIsAbsolute || !destinationRootIsAbsolute
       || isWithin(sourceRoot, destinationRoot) || isWithin(destinationRoot, sourceRoot)
-      || request.scanId !== snapshot.id) {
+      || request.scanId !== snapshot.id || snapshotHasBlockingIssues) {
       // A blocking root or request failure makes the entry deliberately non-executable.
     } else if (!await hasOnlyRealDirectoryComponents(destinationRoot, path.dirname(target))) {
       issues.push(issue('invalid-path', '目标父目录包含符号链接或非目录项目', path.dirname(target)));
@@ -221,7 +250,7 @@ export async function buildImportPlan(
           issues.push(issue('target-conflict', '目标文件大小不同，不能覆盖', target));
         } else {
           const [sourceHash, targetHash] = await Promise.all([
-            deps.hashFile(file.path),
+            deps.hashFile(source),
             deps.hashFile(target),
           ]);
           if (sourceHash === targetHash) {
@@ -236,7 +265,7 @@ export async function buildImportPlan(
     entries.push({
       id: deps.uuid(),
       fileId: file.id,
-      source: file.path,
+      source,
       relativePath: file.relativePath,
       target,
       action,
@@ -246,16 +275,20 @@ export async function buildImportPlan(
   }
 
   entries.sort((left, right) => naturalCollator.compare(left.relativePath, right.relativePath));
-  const copyBytes = entries
-    .filter((entry) => entry.action === 'copy')
+  const copyEntries = entries.filter((entry) => entry.action === 'copy');
+  const copyBytes = copyEntries
     .reduce((total, entry) => total + entry.identity.size, 0);
-  if (copyBytes > 0 && destinationStats) {
-    if (await deps.freeBytes(destinationRoot) < copyBytes) {
+  if (copyEntries.length > 0 && destinationStats) {
+    if (copyBytes > 0 && await deps.freeBytes(destinationRoot) < copyBytes) {
       issues.push(issue('insufficient-space', '目标文件系统可用空间不足', destinationRoot));
     }
     if (!await deps.probeHardLinks(destinationRoot)) {
       issues.push(issue('hardlink-unsupported', '目标文件系统不支持所需的硬链接操作', destinationRoot));
     }
+  }
+  const finalDestinationStats = destinationStats ? await realDirectory(destinationRoot) : null;
+  if (destinationStats && !finalDestinationStats) {
+    issues.push(issue('invalid-path', '目标目录在计划检查期间已经变化', destinationRoot));
   }
 
   const plan = freezePlan({
@@ -265,14 +298,14 @@ export async function buildImportPlan(
     destinationRoot,
     createdAt: deps.now(),
     entries,
-    foldersToCreate: plannedFolders(destinationRoot, entries),
+    foldersToCreate: await plannedFolders(destinationRoot, entries),
     issues,
     summary: summaryFor(entries, issues),
   });
-  if (sourceStats && destinationStats) {
+  if (sourceStats && finalDestinationStats) {
     rootIdentities.set(plan, {
       source: identityFromStats(sourceStats),
-      destination: identityFromStats(destinationStats),
+      destination: identityFromStats(finalDestinationStats),
     });
   }
   return plan;
@@ -297,11 +330,15 @@ async function hasOnlyRealDirectoryComponents(root: string, target: string): Pro
 
 export async function validateImportPlan(plan: ImportPlan): Promise<ImportIssue[]> {
   const issues: ImportIssue[] = [];
-  const sourceRoot = path.resolve(plan.sourceRoot);
-  const destinationRoot = path.resolve(plan.destinationRoot);
+  const sourceInput = path.resolve(plan.sourceRoot);
+  const destinationInput = path.resolve(plan.destinationRoot);
+  const sourceDirectory = await resolvedRealDirectory(sourceInput);
+  const destinationDirectory = await resolvedRealDirectory(destinationInput);
+  const sourceRoot = sourceDirectory?.path ?? sourceInput;
+  const destinationRoot = destinationDirectory?.path ?? destinationInput;
   const expectedRoots = rootIdentities.get(plan);
-  const sourceRootStats = await realDirectory(sourceRoot);
-  const destinationRootStats = await realDirectory(destinationRoot);
+  const sourceRootStats = sourceDirectory?.stats ?? null;
+  const destinationRootStats = destinationDirectory?.stats ?? null;
   if (!sourceRootStats || !destinationRootStats
     || !expectedRoots
     || !identitiesEqual(identityFromStats(sourceRootStats), expectedRoots.source)

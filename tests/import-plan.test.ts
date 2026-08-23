@@ -100,6 +100,35 @@ describe('buildImportPlan', () => {
     },
   );
 
+  test.each(['destination-through-alias', 'source-through-alias'])(
+    'blocks physical root containment when the %s uses an intermediate symlink',
+    async (kind) => {
+      const root = await fixtureRoot();
+      const physical = path.join(root, 'physical');
+      const alias = path.join(root, 'alias');
+      const physicalSource = path.join(physical, 'source');
+      const source = kind === 'source-through-alias' ? path.join(alias, 'source') : physicalSource;
+      const destination = kind === 'source-through-alias'
+        ? path.join(physicalSource, 'destination')
+        : path.join(alias, 'source', 'destination');
+      await writeFixture(physicalSource, '100_PANA/P1001.RW2', 'raw');
+      await fs.mkdir(path.join(physicalSource, 'destination'), { recursive: true });
+      await fs.symlink(physical, alias, 'dir');
+      const snapshot = await snapshotFor(source);
+
+      const plan = await buildImportPlan(snapshot, {
+        scanId: snapshot.id,
+        destinationRoot: destination,
+        selectedFileIds: ['100_PANA/P1001.RW2'],
+      }, dependencies());
+
+      expect(plan.entries[0]?.action).toBe('blocked');
+      expect(plan.issues).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'invalid-path' }),
+      ]));
+    },
+  );
+
   test('blocks an unknown or unsafe selected snapshot identity', async () => {
     const root = await fixtureRoot();
     const source = path.join(root, 'source');
@@ -218,9 +247,92 @@ describe('buildImportPlan', () => {
       expect.objectContaining({ code: 'hardlink-unsupported', severity: 'blocking' }),
     ]));
   });
+
+  test('probes hardlink support for a zero-byte copy even though capacity is zero', async () => {
+    const root = await fixtureRoot();
+    const source = path.join(root, 'source');
+    const destination = path.join(root, 'destination');
+    await writeFixture(source, '100_PANA/P1001.RW2', '');
+    await fs.mkdir(destination);
+    const snapshot = await snapshotFor(source);
+    const probeHardLinks = vi.fn(async () => false);
+
+    const plan = await buildImportPlan(snapshot, {
+      scanId: snapshot.id,
+      destinationRoot: destination,
+      selectedFileIds: ['100_PANA/P1001.RW2'],
+    }, dependencies({ probeHardLinks }));
+
+    expect(probeHardLinks).toHaveBeenCalledWith(destination);
+    expect(plan.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'hardlink-unsupported', severity: 'blocking' }),
+    ]));
+  });
+
+  test('carries blocking scan issues and makes the plan non-executable', async () => {
+    const root = await fixtureRoot();
+    const source = path.join(root, 'source');
+    const destination = path.join(root, 'destination');
+    await writeFixture(source, '100_PANA/P1001.RW2', 'raw');
+    await fs.mkdir(destination);
+    const snapshot = await snapshotFor(source);
+    snapshot.issues.push({
+      id: 'unreadable-source',
+      severity: 'blocking',
+      code: 'unreadable-source',
+      message: 'permission denied',
+      path: source,
+    });
+
+    const plan = await buildImportPlan(snapshot, {
+      scanId: snapshot.id,
+      destinationRoot: destination,
+      selectedFileIds: ['100_PANA/P1001.RW2'],
+    }, dependencies());
+
+    expect(plan.entries[0]?.action).toBe('blocked');
+    expect(plan.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'unreadable-source', severity: 'blocking' }),
+    ]));
+  });
+
+  test('lists only absent target folders, not an existing target parent', async () => {
+    const root = await fixtureRoot();
+    const source = path.join(root, 'source');
+    const destination = path.join(root, 'destination');
+    await writeFixture(source, '100_PANA/P1001.RW2', 'raw');
+    await fs.mkdir(path.join(destination, '100_PANA'), { recursive: true });
+    const snapshot = await snapshotFor(source);
+
+    const plan = await buildImportPlan(snapshot, {
+      scanId: snapshot.id,
+      destinationRoot: destination,
+      selectedFileIds: ['100_PANA/P1001.RW2'],
+    }, dependencies());
+
+    expect(plan.entries[0]?.action).toBe('copy');
+    expect(plan.foldersToCreate).toEqual([]);
+  });
 });
 
 describe('validateImportPlan', () => {
+  test('immediately validates a plan built with the real hardlink probe', async () => {
+    const root = await fixtureRoot();
+    const source = path.join(root, 'source');
+    const destination = path.join(root, 'destination');
+    await writeFixture(source, '100_PANA/P1001.RW2', 'raw');
+    await fs.mkdir(destination);
+    const snapshot = await snapshotFor(source);
+
+    const plan = await buildImportPlan(snapshot, {
+      scanId: snapshot.id,
+      destinationRoot: destination,
+      selectedFileIds: ['100_PANA/P1001.RW2'],
+    });
+
+    await expect(validateImportPlan(plan)).resolves.toEqual([]);
+  });
+
   test('returns changed-since-plan issues when a source or planned target changes', async () => {
     const root = await fixtureRoot();
     const source = path.join(root, 'source');
