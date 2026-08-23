@@ -77,3 +77,65 @@ test('releases the lock when classification execution throws', async () => {
   expect(lock.currentOwner).toBeNull();
   expect(lock.acquire('import')).toBeTypeOf('function');
 });
+
+test('blocks recovery rollback while an import operation owns the lock', async () => {
+  const root = await makeTemporaryDirectory('locked-recovery');
+  const storage = await makeTemporaryDirectory('locked-recovery-state');
+  const source = path.join(root, 'PANA0003.JPG');
+  const targetFolder = path.join(root, 'JPG');
+  const target = path.join(targetFolder, 'PANA0003.JPG');
+  await fs.mkdir(targetFolder);
+  await fs.writeFile(target, 'image');
+  const targetStats = await fs.stat(target);
+  const lock = new FileOperationLock();
+  const service = new ClassificationService(storage, lock);
+  await fs.writeFile(
+    service.recoveryPath,
+    JSON.stringify({
+      version: 1,
+      operation: 'classify',
+      root,
+      planId: 'recovery-plan',
+      createdAt: '2026-08-24T00:00:00.000Z',
+      updatedAt: '2026-08-24T00:00:00.000Z',
+      moves: [
+        {
+          id: 'recovery-move',
+          source,
+          target,
+          targetFolder,
+          kind: 'media',
+          groupId: 'recovery-group',
+          identity: {
+            size: targetStats.size,
+            mtimeMs: targetStats.mtimeMs,
+            ino: targetStats.ino,
+            dev: targetStats.dev,
+          },
+        },
+      ],
+      completedMoveIds: ['recovery-move'],
+      createdFolders: [],
+      phase: 'moving',
+    }),
+  );
+  const releaseImport = lock.acquire('import');
+
+  const result = await service.rollbackRecovery();
+
+  expect(result).toMatchObject({ status: 'blocked', moved: 0 });
+  await expect(fs.stat(source)).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(fs.readFile(target, 'utf8')).resolves.toBe('image');
+  releaseImport?.();
+});
+
+test('releases the lock when recovery loading throws', async () => {
+  const storage = await makeTemporaryDirectory('failed-recovery-state');
+  const lock = new FileOperationLock();
+  const service = new ClassificationService(storage, lock);
+  await fs.writeFile(service.recoveryPath, 'not valid json');
+
+  await expect(service.rollbackRecovery()).rejects.toThrow();
+  expect(lock.currentOwner).toBeNull();
+  expect(lock.acquire('import')).toBeTypeOf('function');
+});

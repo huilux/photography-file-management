@@ -999,17 +999,26 @@ export class ClassificationService {
         message: '已有文件移动操作正在执行',
       };
     }
-    const recovery = await readJson(this.recoveryPath, recoverySchema);
-    if (!recovery) {
+    const releaseOperationLock = this.operationLock.acquire('classification');
+    if (!releaseOperationLock) {
       return {
-        status: 'completed',
+        status: 'blocked',
         moved: 0,
         issues: [],
-        message: '没有需要恢复的操作',
+        message: '已有文件操作正在执行',
       };
     }
     this.running = true;
     try {
+      const recovery = await readJson(this.recoveryPath, recoverySchema);
+      if (!recovery) {
+        return {
+          status: 'completed',
+          moved: 0,
+          issues: [],
+          message: '没有需要恢复的操作',
+        };
+      }
       const moved = recovery.completedMoveIds.length;
       const succeeded = await this.rollbackRecord(recovery);
       return {
@@ -1022,6 +1031,7 @@ export class ClassificationService {
       };
     } finally {
       this.running = false;
+      releaseOperationLock();
     }
   }
 
