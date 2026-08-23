@@ -3,9 +3,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ImportScanEvent } from '../src/shared/contracts';
+import type { ImportPlanRequest, ImportScanEvent } from '../src/shared/contracts';
 import { FileOperationLock } from '../src/main/services/file-operation-lock';
+import { buildImportPlan } from '../src/main/services/import-plan';
 import { ImportService } from '../src/main/services/import-service';
+import type { ImportSourceSnapshot } from '../src/main/services/import-scanner';
 
 const temporaryDirectories: string[] = [];
 
@@ -106,5 +108,70 @@ describe('ImportService', () => {
       destinationRoot: destination,
       selectedFileIds: ['A/photo.JPG'],
     })).rejects.toThrow(/完成/u);
+  });
+
+  it('keeps the newer prepared plan when an older request finishes later', async () => {
+    const { storage, source, destination } = await makeFixture();
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let buildCount = 0;
+    const service = new ImportService(storage, new FileOperationLock(), {
+      buildPlan: async (
+        snapshot: ImportSourceSnapshot,
+        request: ImportPlanRequest,
+      ) => {
+        buildCount += 1;
+        if (buildCount === 2) await firstGate;
+        return buildImportPlan(snapshot, request);
+      },
+    });
+    const scanId = crypto.randomUUID();
+    service.startScan({ scanId, sourceRoot: source, includeHidden: false });
+    await service.waitForScanForTests(scanId);
+    const request = {
+      scanId,
+      destinationRoot: destination,
+      selectedFileIds: ['A/photo.JPG'],
+    };
+
+    const initial = await service.createPlan(request);
+    expect(Reflect.get(service, 'plan')).toBe(initial);
+    const older = service.createPlan(request);
+    expect(Reflect.get(service, 'plan')).toBeNull();
+    const newer = await service.createPlan(request);
+    releaseFirst();
+
+    await expect(older).rejects.toThrow(/过期/u);
+    expect(Reflect.get(service, 'plan')).toBe(newer);
+  });
+
+  it('invalidates an in-flight plan request when the current scan is cancelled', async () => {
+    const { storage, source, destination } = await makeFixture();
+    let releasePlan!: () => void;
+    const planGate = new Promise<void>((resolve) => {
+      releasePlan = resolve;
+    });
+    const service = new ImportService(storage, new FileOperationLock(), {
+      buildPlan: async (snapshot, request) => {
+        await planGate;
+        return buildImportPlan(snapshot, request);
+      },
+    });
+    const scanId = crypto.randomUUID();
+    service.startScan({ scanId, sourceRoot: source, includeHidden: false });
+    await service.waitForScanForTests(scanId);
+
+    const planning = service.createPlan({
+      scanId,
+      destinationRoot: destination,
+      selectedFileIds: ['A/photo.JPG'],
+    });
+    service.cancelScan(scanId);
+    releasePlan();
+
+    await expect(planning).rejects.toThrow(/过期/u);
+    expect(Reflect.get(service, 'plan')).toBeNull();
   });
 });

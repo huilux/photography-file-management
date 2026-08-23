@@ -11,17 +11,30 @@ import type { FileOperationLock } from './file-operation-lock';
 import { buildImportPlan } from './import-plan';
 import { scanImportSource, type ImportSourceSnapshot } from './import-scanner';
 
+export interface ImportServiceDependencies {
+  buildPlan(
+    snapshot: ImportSourceSnapshot,
+    request: ImportPlanRequest,
+  ): Promise<ImportPlan>;
+}
+
+const nodeDependencies: ImportServiceDependencies = {
+  buildPlan: buildImportPlan,
+};
+
 export class ImportService {
   private scanController: AbortController | null = null;
   private scanPromise: Promise<void> | null = null;
   private scanId: string | null = null;
   private snapshot: ImportSourceSnapshot | null = null;
   private plan: ImportPlan | null = null;
+  private planRequestToken = 0;
   private scanListener: ((event: ImportScanEvent) => void) | null = null;
 
   constructor(
     private readonly storageDirectory: string,
     private readonly operationLock: FileOperationLock,
+    private readonly dependencies: ImportServiceDependencies = nodeDependencies,
   ) {}
 
   setScanListener(listener: ((event: ImportScanEvent) => void) | null): void {
@@ -31,7 +44,7 @@ export class ImportService {
   startScan(request: ImportScanStartRequest): ImportScanStarted {
     this.cancelActiveScan();
     this.snapshot = null;
-    this.plan = null;
+    this.invalidatePreparedPlan();
     this.scanId = request.scanId;
     const controller = new AbortController();
     this.scanController = controller;
@@ -64,10 +77,10 @@ export class ImportService {
   }
 
   cancelScan(scanId: string): void {
-    if (this.scanId !== scanId || !this.scanController) return;
-    this.scanController.abort();
+    if (this.scanId !== scanId) return;
+    this.scanController?.abort();
     this.snapshot = null;
-    this.plan = null;
+    this.invalidatePreparedPlan();
   }
 
   async createPlan(request: ImportPlanRequest): Promise<ImportPlan> {
@@ -82,8 +95,14 @@ export class ImportService {
       throw new Error('扫描快照已过期，请重新扫描');
     }
 
-    const plan = await buildImportPlan(snapshot, request);
-    if (this.scanId !== request.scanId || this.snapshot !== snapshot) {
+    const planRequestToken = ++this.planRequestToken;
+    this.plan = null;
+    const plan = await this.dependencies.buildPlan(snapshot, request);
+    if (
+      this.scanId !== request.scanId
+      || this.snapshot !== snapshot
+      || this.planRequestToken !== planRequestToken
+    ) {
       throw new Error('扫描结果已过期，请重新扫描');
     }
     this.plan = plan;
@@ -96,7 +115,7 @@ export class ImportService {
     this.scanPromise = null;
     this.scanId = null;
     this.snapshot = null;
-    this.plan = null;
+    this.invalidatePreparedPlan();
   }
 
   waitForScanForTests(scanId: string): Promise<void> {
@@ -108,5 +127,10 @@ export class ImportService {
 
   private cancelActiveScan(): void {
     this.scanController?.abort();
+  }
+
+  private invalidatePreparedPlan(): void {
+    this.planRequestToken += 1;
+    this.plan = null;
   }
 }
