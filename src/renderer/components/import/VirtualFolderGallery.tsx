@@ -7,27 +7,26 @@ import {
   type CSSProperties,
   type RefObject,
 } from 'react';
-import type { ImportSourceFile, ImportSourceFolderNode } from '../../../shared/contracts';
+import type { ImportSourceFile } from '../../../shared/contracts';
 import {
   buildGalleryRows,
   visibleGalleryRows,
 } from '../../lib/import-gallery';
+import type { ImportProjectionIndex } from '../../lib/import-selection';
 import { formatBytes } from '../../lib/format';
 import { Thumbnail } from '../Thumbnail';
 
 const CARD_WIDTH = 184;
 
 export function VirtualFolderGallery({
-  filesById,
-  folders,
+  projection,
   selected,
   focusedFolderId,
   folderNavigationActivation,
   onFileSelectionChange,
   onOpenPreview,
 }: {
-  filesById: ReadonlyMap<string, ImportSourceFile>;
-  folders: readonly ImportSourceFolderNode[];
+  projection: ImportProjectionIndex;
   selected: ReadonlySet<string>;
   focusedFolderId: string | null;
   folderNavigationActivation: number;
@@ -40,8 +39,8 @@ export function VirtualFolderGallery({
   const [viewportHeight, setViewportHeight] = useState(640);
   const columns = Math.max(1, Math.floor(Math.max(CARD_WIDTH, width - 24) / CARD_WIDTH));
   const rows = useMemo(
-    () => buildGalleryRows(filesById, folders, columns),
-    [columns, filesById, folders],
+    () => buildGalleryRows(projection, columns),
+    [columns, projection],
   );
   const totalHeight = rows.at(-1)
     ? (rows.at(-1)?.top ?? 0) + (rows.at(-1)?.height ?? 0)

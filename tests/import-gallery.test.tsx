@@ -7,6 +7,7 @@ import {
   buildGalleryRows,
   visibleGalleryRows,
 } from '../src/renderer/lib/import-gallery';
+import { createImportProjectionIndex } from '../src/renderer/lib/import-selection';
 
 function file(id: string): ImportSourceFile {
   const slash = id.lastIndexOf('/');
@@ -47,11 +48,12 @@ describe('virtual import gallery rows', () => {
       ...Array.from({ length: 4 }, (_, index) => [`B/${index + 1}.MOV`, file(`B/${index + 1}.MOV`)] as const),
       ...Array.from({ length: 1 }, (_, index) => [`C/${index + 1}.PNG`, file(`C/${index + 1}.PNG`)] as const),
     ]);
-    const rows = buildGalleryRows(files, [
+    const projection = createImportProjectionIndex(files, [
       folder('C', ['C/1.PNG']),
       folder('A', ['A/1.JPG', 'A/2.JPG', 'A/3.JPG', 'A/4.JPG', 'A/5.JPG']),
       folder('B', ['B/1.MOV', 'B/2.MOV', 'B/3.MOV', 'B/4.MOV']),
-    ], 4);
+    ]);
+    const rows = buildGalleryRows(projection, 4);
 
     expect(rows.map((row) => row.kind)).toEqual([
       'folder-header', 'file-row', 'file-row', 'group-gap',
@@ -87,7 +89,8 @@ describe('virtual import gallery rows', () => {
       const id = `A/${index + 1}.JPG`;
       return [id, file(id)] as const;
     }));
-    const rows = buildGalleryRows(files, [folder('A', [...files.keys()])], 4);
+    const projection = createImportProjectionIndex(files, [folder('A', [...files.keys()])]);
+    const rows = buildGalleryRows(projection, 4);
     const visible = visibleGalleryRows(rows, 500, 600, 100);
 
     expect(visible.length).toBeLessThan(rows.length);

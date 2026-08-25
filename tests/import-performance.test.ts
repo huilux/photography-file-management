@@ -18,7 +18,10 @@ import {
   buildGalleryRows,
   visibleGalleryRows,
 } from '../src/renderer/lib/import-gallery';
-import { createImportSelectionIndex } from '../src/renderer/lib/import-selection';
+import {
+  createImportProjectionIndex,
+  createImportSelectionIndex,
+} from '../src/renderer/lib/import-selection';
 
 const FOLDER_COUNT = 100;
 const FILES_PER_FOLDER = 200;
@@ -86,14 +89,17 @@ function syntheticEventModel(): {
   for (let folderIndex = 0; folderIndex < FOLDER_COUNT; folderIndex += 1) {
     const folder = folderName(folderIndex);
     const directFileIds: string[] = [];
+    const childFileIds: string[] = [];
     for (let fileIndex = 0; fileIndex < FILES_PER_FOLDER; fileIndex += 1) {
       const name = fileName(fileIndex);
-      const id = `${folder}/${name}`;
-      directFileIds.push(id);
+      const nested = fileIndex >= FILES_PER_FOLDER / 2;
+      const owner = nested ? `${folder}/NESTED` : folder;
+      const id = `${owner}/${name}`;
+      (nested ? childFileIds : directFileIds).push(id);
       files.set(id, {
         id,
         relativePath: id,
-        folderRelativePath: folder,
+        folderRelativePath: owner,
         path: `${SOURCE_ROOT}/${id}`,
         name,
         stem: name.slice(0, -4),
@@ -118,7 +124,17 @@ function syntheticEventModel(): {
       totalFileCount: FILES_PER_FOLDER,
       totalBytes: FILES_PER_FOLDER * FILE_SIZE,
       extensions: [{ extension: 'JPG', count: FILES_PER_FOLDER }],
-      children: [],
+      children: [{
+        id: `${folder}/NESTED`,
+        path: `${SOURCE_ROOT}/${folder}/NESTED`,
+        relativePath: `${folder}/NESTED`,
+        name: 'NESTED',
+        directFileIds: childFileIds,
+        totalFileCount: childFileIds.length,
+        totalBytes: childFileIds.length * FILE_SIZE,
+        extensions: [{ extension: 'JPG', count: childFileIds.length }],
+        children: [],
+      }],
     });
   }
   return { files, folders };
@@ -158,18 +174,34 @@ describe('20,000-file import performance safeguards', () => {
 
   test('indexes 20,000 selections and exposes only virtualized gallery rows', () => {
     const { files, folders } = syntheticEventModel();
-    const index = createImportSelectionIndex(files, folders);
+    const projectionStartedAt = performance.now();
+    const projection = createImportProjectionIndex(files, folders);
+    const projectionElapsedMs = performance.now() - projectionStartedAt;
+    const selectionStartedAt = performance.now();
+    const index = createImportSelectionIndex(projection);
+    const selectionElapsedMs = performance.now() - selectionStartedAt;
 
     expect(index.byExtension.get('JPG')).toHaveLength(FILE_COUNT);
     expect(index.byFolderSubtree.get('F042')).toEqual(
-      Array.from({ length: FILES_PER_FOLDER }, (_, fileIndex) => `F042/${fileName(fileIndex)}`),
+      [
+        ...Array.from(
+          { length: FILES_PER_FOLDER / 2 },
+          (_, fileIndex) => `F042/${fileName(fileIndex)}`,
+        ),
+        ...Array.from(
+          { length: FILES_PER_FOLDER / 2 },
+          (_, fileIndex) => `F042/NESTED/${fileName(fileIndex + FILES_PER_FOLDER / 2)}`,
+        ),
+      ],
     );
 
     const startedAt = performance.now();
-    const rows = buildGalleryRows(files, folders, 5);
+    const rows = buildGalleryRows(projection, 5);
     const elapsedMs = performance.now() - startedAt;
     const mountedRows = visibleGalleryRows(rows, 20_000, 900, 1_800);
 
+    expect(projectionElapsedMs).toBeLessThan(1_000);
+    expect(selectionElapsedMs).toBeLessThan(250);
     expect(elapsedMs).toBeLessThan(1_000);
     expect(rows.length).toBeGreaterThan(4_000);
     expect(mountedRows.length).toBeLessThan(100);

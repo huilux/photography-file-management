@@ -7,6 +7,7 @@ import type {
   ImportSourceFolderNode,
 } from '../../../shared/contracts';
 import {
+  createImportProjectionIndex,
   createImportSelectionIndex,
   selectionState,
   selectionSummary,
@@ -129,19 +130,20 @@ export function ImportSelectionStep({
     };
   }, [extensions, filesById, folders, sourceRoot]);
   const sourceFolders = useMemo(() => [rootFolder], [rootFolder]);
-  const index = useMemo(
-    () => createImportSelectionIndex(filesById, sourceFolders),
+  const projection = useMemo(
+    () => createImportProjectionIndex(filesById, sourceFolders),
     [filesById, sourceFolders],
   );
+  const index = useMemo(() => createImportSelectionIndex(projection), [projection]);
   const summary = useMemo(
     () => selectionSummary(selected, index.filesById),
     [index.filesById, selected],
   );
   const orderedFileIds = useMemo(
-    () => buildGalleryRows(filesById, sourceFolders, 1).flatMap((row) =>
+    () => buildGalleryRows(projection, 1).flatMap((row) =>
       row.kind === 'file-row' ? row.files.map((file) => file.id) : []
     ),
-    [filesById, sourceFolders],
+    [projection],
   );
   const changeMany = (ids: readonly string[], checked: boolean) => {
     onSelectedChange(setSelected(selected, ids, checked));
@@ -203,8 +205,7 @@ export function ImportSelectionStep({
         </aside>
 
         <VirtualFolderGallery
-          filesById={filesById}
-          folders={sourceFolders}
+          projection={projection}
           selected={selected}
           focusedFolderId={folderNavigation.id}
           folderNavigationActivation={folderNavigation.activation}

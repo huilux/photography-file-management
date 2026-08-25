@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { ImportSourceFile, ImportSourceFolderNode } from '../src/shared/contracts';
 import {
+  createImportProjectionIndex,
   createImportSelectionIndex,
   selectionState,
   selectionSummary,
@@ -58,7 +59,7 @@ describe('import selection model', () => {
       folder('A', ['A/one.MP4'], [folder('A/sub', ['A/sub/one.RW2', 'A/sub/one.JPG'])]),
     ];
 
-    const index = createImportSelectionIndex(files, folders);
+    const index = createImportSelectionIndex(createImportProjectionIndex(files, folders));
 
     expect(index.byExtension.get('MP4')).toEqual(['A/one.MP4', 'B/two.MP4']);
     expect(index.byExtension.get('PNG')).toEqual(['B/three.PNG']);
@@ -81,7 +82,7 @@ describe('import selection model', () => {
       folder('A', ['A/one.MP4'], [folder('A/sub', ['A/sub/one.RW2', 'A/sub/one.JPG'])]),
       folder('B', ['B/two.MP4']),
     ];
-    const index = createImportSelectionIndex(files, folders);
+    const index = createImportSelectionIndex(createImportProjectionIndex(files, folders));
     const empty = new Set<string>();
 
     let selected = setSelected(empty, index.byExtension.get('MP4') ?? [], true);
@@ -103,7 +104,10 @@ describe('import selection model', () => {
       ['A/one.MOV', file('A/one.MOV', 12)],
       ['A/README', file('A/README', 3)],
     ]);
-    const index = createImportSelectionIndex(files, [folder('A', ['A/one.MOV', 'A/README'])]);
+    const index = createImportSelectionIndex(createImportProjectionIndex(
+      files,
+      [folder('A', ['A/one.MOV', 'A/README'])],
+    ));
 
     expect(selectionState(new Set(), [])).toBe('none');
     expect(index.byExtension.get('（无后缀）')).toEqual(['A/README']);
