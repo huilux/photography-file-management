@@ -289,7 +289,10 @@ export async function scanImportSource(
       const extension = file.extension || EMPTY_EXTENSION;
       addCount(extensionCounts, extension);
       addCount(globalExtensions, extension);
-      if (batch.length === SCAN_BATCH_SIZE) flushBatch(file.path);
+      if (batch.length === SCAN_BATCH_SIZE) {
+        flushBatch(file.path);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
       if (isCancelled()) return null;
     }
 
