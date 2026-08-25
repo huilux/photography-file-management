@@ -4726,6 +4726,17 @@ button.diff-file:hover {
   font-size: 0.69rem;
 }
 
+.import-result__accept--blocked {
+  border-color: var(--red-soft);
+  background: rgb(116 59 55 / 12%);
+}
+
+.import-result__accept--blocked p strong {
+  display: block;
+  margin-bottom: 3px;
+  color: #ffc1bb;
+}
+
 .import-result footer {
   display: flex;
   justify-content: flex-end;

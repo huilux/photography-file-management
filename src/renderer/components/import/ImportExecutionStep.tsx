@@ -99,7 +99,8 @@ export function ImportExecutionStep({
   }
 
   const unstarted = Math.max(0, plan.summary.copy - result.copied - result.failed);
-  const canHandoff = Boolean(result.destinationRoot) && (
+  const attention = recoverySummary?.needsAttention === true;
+  const canHandoff = !attention && Boolean(result.destinationRoot) && (
     result.status === 'completed'
       || ((result.status === 'stopped' || result.status === 'failed') && accepted)
   );
@@ -110,8 +111,6 @@ export function ImportExecutionStep({
       : result.status === 'failed'
         ? OctagonX
         : AlertTriangle;
-  const attention = recoverySummary?.needsAttention === true;
-
   return (
     <section
       ref={resultRef}
@@ -142,7 +141,12 @@ export function ImportExecutionStep({
           <code key={`${index}:${recoveryPath}`} className="import-result__recovery-path">{recoveryPath}</code>
         ))}
       </Notice>
-      {(result.status === 'stopped' || result.status === 'failed') && !accepted ? (
+      {(result.status === 'stopped' || result.status === 'failed') && attention ? (
+        <div className="import-result__accept import-result__accept--blocked">
+          <p><strong>请先处理恢复状态</strong>列出的路径仍需人工核对；恢复状态解决前，不能接受结果或进入导入归类。</p>
+        </div>
+      ) : null}
+      {(result.status === 'stopped' || result.status === 'failed') && !attention && !accepted ? (
         <div className="import-result__accept">
           <p>先核对上方统计与批次目录；接受当前结果后，才能把已复制内容交给归类工作区。</p>
           <Button tone="secondary" onClick={() => setAccepted(true)}><CopyCheck size={17} />接受当前结果</Button>

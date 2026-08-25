@@ -566,7 +566,7 @@ describe('mounted-media import workspace', () => {
     expect(button('最终确认').disabled).toBe(true);
   });
 
-  test('locks selection during copy, stops with completed counts intact, and requires acceptance before classification handoff', async () => {
+  test('locks selection during copy and blocks acceptance while stopped-copy recovery needs attention', async () => {
     const api = window.photography as unknown as {
       chooseDirectory: ReturnType<typeof vi.fn>;
       createImportPlan: ReturnType<typeof vi.fn>;
@@ -666,10 +666,62 @@ describe('mounted-media import workspace', () => {
     expect(document.body.textContent).not.toContain('前往导入归类');
     await click(button('打开批次目录'));
     expect(api.openPath).toHaveBeenCalledWith('/photos/recovered-batch');
+    expect(document.body.textContent).toContain('请先处理恢复状态');
+    expect(document.body.textContent).not.toContain('接受当前结果');
+    expect(document.body.textContent).not.toContain('前往导入归类');
+    expect(openClassification).not.toHaveBeenCalled();
+  });
+
+  test('allows a safe incomplete result to be accepted before classification handoff', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      createImportPlan: ReturnType<typeof vi.fn>;
+      executeImport: ReturnType<typeof vi.fn>;
+      getImportRecoverySummary: ReturnType<typeof vi.fn>;
+    };
+    const safePlan = importPlan({
+      entries: Object.freeze([importPlan().entries[0]]),
+      summary: Object.freeze({
+        selected: 2,
+        copy: 2,
+        skipped: 0,
+        conflicts: 0,
+        blocking: 0,
+        selectedBytes: 200,
+        copyBytes: 200,
+        sourceFolders: 1,
+      }),
+    });
+    api.createImportPlan.mockResolvedValueOnce(safePlan);
+    api.executeImport.mockResolvedValueOnce({
+      status: 'stopped',
+      copied: 1,
+      skipped: 0,
+      failed: 0,
+      issues: [],
+      message: '素材复制已停止；已完成文件保留，当前半成品已清理',
+      destinationRoot: '/photos/safe-incomplete',
+    });
+    api.getImportRecoverySummary.mockResolvedValueOnce({
+      required: false,
+      destinationRoot: '/photos/safe-incomplete',
+      needsAttention: false,
+      paths: [],
+    });
+
+    await choosePathsAndScan(api);
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(button('检查复制计划'));
+    await click(button('最终确认'));
+    await click(button('复制 2 个文件'));
+
+    expect(document.body.textContent).not.toContain('前往导入归类');
     await click(button('接受当前结果'));
     await click(button('前往导入归类'));
     expect(openClassification).toHaveBeenCalledTimes(1);
-    expect(openClassification).toHaveBeenCalledWith('/photos/recovered-batch');
+    expect(openClassification).toHaveBeenCalledWith('/photos/safe-incomplete');
   });
 
   test('completed copy focuses and announces the result, then hands off its authoritative destination exactly once', async () => {
