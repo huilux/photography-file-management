@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { AppPreferences, PreferencesPatch } from '../../shared/contracts';
@@ -50,16 +51,46 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   sidecarExtensions: DEFAULT_SIDECAR_EXTENSIONS,
 };
 
-export async function writeJsonAtomic(filePath: string, value: unknown): Promise<void> {
+export interface AtomicWriteAdapter {
+  syncFile(handle: FileHandle, filePath: string): Promise<void>;
+  rename(source: string, target: string): Promise<void>;
+  syncDirectory(directory: string): Promise<void>;
+}
+
+export async function syncDirectory(directory: string): Promise<void> {
+  const handle = await fs.open(directory, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+const atomicWriteAdapter: AtomicWriteAdapter = {
+  syncFile: async (handle) => handle.sync(),
+  rename: async (source, target) => fs.rename(source, target),
+  syncDirectory,
+};
+
+export async function writeJsonAtomic(
+  filePath: string,
+  value: unknown,
+  overrides: Partial<AtomicWriteAdapter> = {},
+): Promise<void> {
+  const adapter = { ...atomicWriteAdapter, ...overrides };
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   const temporary = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  let handle: FileHandle | null = null;
   try {
-    await fs.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-    await fs.rename(temporary, filePath);
+    handle = await fs.open(temporary, 'wx', 0o600);
+    await handle.writeFile(`${JSON.stringify(value, null, 2)}\n`, 'utf8');
+    await adapter.syncFile(handle, temporary);
+    await handle.close();
+    handle = null;
+    await adapter.rename(temporary, filePath);
+    await adapter.syncDirectory(path.dirname(filePath));
   } catch (error) {
+    await handle?.close().catch(() => undefined);
     await fs.rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }

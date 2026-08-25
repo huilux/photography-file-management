@@ -12,6 +12,8 @@ import {
 } from '../src/main/services/import-recovery';
 import { buildImportPlan } from '../src/main/services/import-plan';
 import { scanImportSource } from '../src/main/services/import-scanner';
+import { writeJsonAtomic } from '../src/main/services/preferences';
+import { identityFromStats } from '../src/main/services/filesystem';
 
 const roots: string[] = [];
 const NOW = '2026-08-24T00:00:00.000Z';
@@ -61,6 +63,7 @@ function currentFor(
     copyIndex,
     entryId: entry.id,
     temporaryPath: path.join(path.dirname(entry.target), `.photography-import-crash-${copyIndex}.partial`),
+    temporaryIdentity: null,
     target: entry.target,
   };
 }
@@ -78,10 +81,29 @@ async function prepareCurrent(
   const current = currentFor(fixture, copyIndex);
   const folder = path.dirname(current.target);
   await fs.mkdir(folder, { recursive: true });
-  checkpoint.createdFolders.push(folder);
+  await store.recordCreatedFolder(
+    checkpoint,
+    fixture.plan.foldersToCreate.indexOf(folder),
+    folder,
+    identityFromStats(await fs.lstat(folder)),
+  );
   checkpoint.current = current;
   await store.writeCheckpoint(checkpoint);
+  await fs.writeFile(current.temporaryPath, 'partial');
+  current.temporaryIdentity = identityFromStats(await fs.lstat(current.temporaryPath));
+  await store.writeCheckpoint(checkpoint);
   return { store, checkpoint, current };
+}
+
+async function replaceRecordedTemporary(
+  store: ImportRecoveryStore,
+  checkpoint: ImportRecoveryCheckpoint,
+  current: NonNullable<ImportRecoveryCheckpoint['current']>,
+  contents: string,
+): Promise<void> {
+  await fs.writeFile(current.temporaryPath, contents);
+  current.temporaryIdentity = identityFromStats(await fs.lstat(current.temporaryPath));
+  await store.writeCheckpoint(checkpoint);
 }
 
 function executorFor(storage: string): ImportExecutor {
@@ -100,7 +122,6 @@ describe('import recovery cleanup', () => {
   test('removes a recorded temporary-only crash state and its now-empty created folder', async () => {
     const fixture = await makePlan();
     const { current } = await prepareCurrent(fixture);
-    await fs.writeFile(current.temporaryPath, 'partial');
 
     const result = await executorFor(fixture.storage).recover();
 
@@ -117,8 +138,8 @@ describe('import recovery cleanup', () => {
 
   test('recognizes a published hardlink, removes only its temporary name, and keeps the target', async () => {
     const fixture = await makePlan();
-    const { current } = await prepareCurrent(fixture);
-    await fs.writeFile(current.temporaryPath, 'source:A/0001.JPG');
+    const { store, checkpoint, current } = await prepareCurrent(fixture);
+    await replaceRecordedTemporary(store, checkpoint, current, 'source:A/0001.JPG');
     await fs.link(current.temporaryPath, current.target);
 
     const result = await executorFor(fixture.storage).recover();
@@ -133,7 +154,6 @@ describe('import recovery cleanup', () => {
   test('does not require the removable source to clean a recorded temporary', async () => {
     const fixture = await makePlan();
     const { current } = await prepareCurrent(fixture);
-    await fs.writeFile(current.temporaryPath, 'partial');
     await fs.rm(fixture.source, { recursive: true });
 
     const result = await executorFor(fixture.storage).recover();
@@ -145,7 +165,6 @@ describe('import recovery cleanup', () => {
   test('reports attention and preserves both names when temporary and target identities differ', async () => {
     const fixture = await makePlan();
     const { current } = await prepareCurrent(fixture);
-    await fs.writeFile(current.temporaryPath, 'partial');
     await fs.writeFile(current.target, 'unrelated');
 
     const result = await executorFor(fixture.storage).recover();
@@ -184,8 +203,12 @@ describe('import recovery cleanup', () => {
     const fixture = await makePlan();
     const store = new ImportRecoveryStore(fixture.storage, () => NOW);
     const checkpoint = await store.start(fixture.plan);
-    checkpoint.createdFolders.push(fixture.destination);
-    await store.writeCheckpoint(checkpoint);
+    await store.recordCreatedFolder(
+      checkpoint,
+      0,
+      fixture.destination,
+      identityFromStats(await fs.lstat(fixture.destination)),
+    );
 
     const result = await executorFor(fixture.storage).recover();
 
@@ -196,10 +219,63 @@ describe('import recovery cleanup', () => {
     await expect(fs.stat(fixture.destination)).resolves.toMatchObject({});
   });
 
+  test('does not clean through a replacement destination root', async () => {
+    const fixture = await makePlan();
+    const { current } = await prepareCurrent(fixture);
+    const originalDestination = `${fixture.destination}-original`;
+    await fs.rename(fixture.destination, originalDestination);
+    await fs.mkdir(fixture.destination);
+
+    const result = await executorFor(fixture.storage).recover();
+
+    expect(result).toMatchObject({
+      status: 'needs-attention',
+      summary: { paths: expect.arrayContaining([fixture.destination]) },
+    });
+    await expect(fs.readFile(path.join(originalDestination, 'A', path.basename(current.temporaryPath)), 'utf8'))
+      .resolves.toBe('partial');
+  });
+
+  test('does not unlink through a recreated target ancestor', async () => {
+    const fixture = await makePlan();
+    const { current } = await prepareCurrent(fixture);
+    const originalFolder = `${path.dirname(current.target)}-original`;
+    await fs.rename(path.dirname(current.target), originalFolder);
+    await fs.mkdir(path.dirname(current.target));
+    await fs.writeFile(current.temporaryPath, 'replacement-file');
+
+    const result = await executorFor(fixture.storage).recover();
+
+    expect(result).toMatchObject({ status: 'needs-attention' });
+    await expect(fs.readFile(current.temporaryPath, 'utf8')).resolves.toBe('replacement-file');
+    await expect(fs.readFile(path.join(originalFolder, path.basename(current.temporaryPath)), 'utf8'))
+      .resolves.toBe('partial');
+  });
+
+  test('does not remove a job-created folder that was deleted and recreated', async () => {
+    const fixture = await makePlan();
+    const store = new ImportRecoveryStore(fixture.storage, () => NOW);
+    const checkpoint = await store.start(fixture.plan);
+    const folder = fixture.plan.foldersToCreate[0];
+    await fs.mkdir(folder);
+    await store.recordCreatedFolder(
+      checkpoint,
+      0,
+      folder,
+      identityFromStats(await fs.lstat(folder)),
+    );
+    await fs.rmdir(folder);
+    await fs.mkdir(folder);
+
+    const result = await executorFor(fixture.storage).recover();
+
+    expect(result).toMatchObject({ status: 'needs-attention' });
+    await expect(fs.stat(folder)).resolves.toMatchObject({});
+  });
+
   test('returns attention instead of throwing when a verified temporary cannot be unlinked', async () => {
     const fixture = await makePlan();
     const { current } = await prepareCurrent(fixture);
-    await fs.writeFile(current.temporaryPath, 'partial');
     const folder = path.dirname(current.temporaryPath);
     await fs.chmod(folder, 0o500);
     try {
@@ -218,7 +294,6 @@ describe('import recovery cleanup', () => {
   test('returns attention when cleaned material records cannot be removed', async () => {
     const fixture = await makePlan();
     const { store, current } = await prepareCurrent(fixture);
-    await fs.writeFile(current.temporaryPath, 'partial');
     await fs.chmod(fixture.storage, 0o500);
     let result;
     try {
@@ -237,17 +312,80 @@ describe('import recovery cleanup', () => {
     await expect(fs.stat(current.temporaryPath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  test('returns structured attention when ambiguity cannot be persisted', async () => {
+    const fixture = await makePlan();
+    const { store, current } = await prepareCurrent(fixture);
+    await fs.writeFile(current.target, 'different');
+    await fs.chmod(fixture.storage, 0o500);
+    let result;
+    try {
+      result = await executorFor(fixture.storage).recover();
+    } finally {
+      await fs.chmod(fixture.storage, 0o700);
+    }
+
+    expect(result).toMatchObject({
+      status: 'needs-attention',
+      summary: {
+        paths: expect.arrayContaining([
+          current.temporaryPath,
+          current.target,
+          store.planPath,
+          store.checkpointPath,
+        ]),
+      },
+    });
+    await expect(fs.readFile(current.temporaryPath, 'utf8')).resolves.toBe('partial');
+    await expect(fs.readFile(current.target, 'utf8')).resolves.toBe('different');
+  });
+
+  test.each([
+    ['missing', async (_target: string) => undefined],
+    ['wrong-size', async (target: string) => fs.writeFile(target, 'wrong')],
+    ['wrong-mtime', async (target: string, fixture: Awaited<ReturnType<typeof makePlan>>) => {
+      await fs.writeFile(target, 'source:A/0001.JPG');
+      await fs.utimes(target, new Date(0), new Date(0));
+    }],
+    ['symlink', async (target: string, fixture: Awaited<ReturnType<typeof makePlan>>) => {
+      const outside = path.join(fixture.root, 'outside-target');
+      await fs.writeFile(outside, 'source:A/0001.JPG');
+      await fs.symlink(outside, target);
+    }],
+  ])('requires attention for a %s completed target', async (_label, createTarget) => {
+    const fixture = await makePlan();
+    const store = new ImportRecoveryStore(fixture.storage, () => NOW);
+    const checkpoint = await store.start(fixture.plan);
+    const entry = fixture.plan.entries.find((item) => item.action === 'copy')!;
+    await fs.mkdir(path.dirname(entry.target));
+    await store.recordCreatedFolder(
+      checkpoint,
+      0,
+      path.dirname(entry.target),
+      identityFromStats(await fs.lstat(path.dirname(entry.target))),
+    );
+    checkpoint.completedCopyCount = 1;
+    await createTarget(entry.target, fixture);
+    await store.writeCheckpoint(checkpoint);
+
+    const result = await executorFor(fixture.storage).recover();
+
+    expect(result).toMatchObject({
+      status: 'needs-attention',
+      summary: { paths: expect.arrayContaining([entry.target]) },
+    });
+    if (_label !== 'missing') await expect(fs.lstat(entry.target)).resolves.toMatchObject({});
+  });
+
   test('discard removes only records and leaves temporary and final material untouched', async () => {
     const fixture = await makePlan();
     const { store, current } = await prepareCurrent(fixture);
-    await fs.writeFile(current.temporaryPath, 'temporary');
     await fs.writeFile(current.target, 'final');
 
     await executorFor(fixture.storage).discardRecovery();
 
     await expect(fs.stat(store.planPath)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.stat(store.checkpointPath)).rejects.toMatchObject({ code: 'ENOENT' });
-    await expect(fs.readFile(current.temporaryPath, 'utf8')).resolves.toBe('temporary');
+    await expect(fs.readFile(current.temporaryPath, 'utf8')).resolves.toBe('partial');
     await expect(fs.readFile(current.target, 'utf8')).resolves.toBe('final');
   });
 
@@ -258,18 +396,31 @@ describe('import recovery cleanup', () => {
     const copyEntries = fixture.plan.entries.filter((entry) => entry.action === 'copy');
     await fs.mkdir(path.dirname(copyEntries[0].target), { recursive: true });
     await fs.mkdir(path.dirname(copyEntries[1].target), { recursive: true });
-    await fs.writeFile(copyEntries[0].target, 'completed');
+    await fs.writeFile(copyEntries[0].target, 'source:A/0001.JPG');
+    await fs.utimes(copyEntries[0].target, new Date(), new Date(copyEntries[0].identity.mtimeMs));
     const current = currentFor(fixture, 1);
     await fs.writeFile(current.temporaryPath, 'partial');
+    current.temporaryIdentity = identityFromStats(await fs.lstat(current.temporaryPath));
     checkpoint.completedCopyCount = 1;
-    checkpoint.createdFolders.push(path.dirname(copyEntries[0].target), path.dirname(copyEntries[1].target));
+    await store.recordCreatedFolder(
+      checkpoint,
+      0,
+      path.dirname(copyEntries[0].target),
+      identityFromStats(await fs.lstat(path.dirname(copyEntries[0].target))),
+    );
+    await store.recordCreatedFolder(
+      checkpoint,
+      1,
+      path.dirname(copyEntries[1].target),
+      identityFromStats(await fs.lstat(path.dirname(copyEntries[1].target))),
+    );
     checkpoint.current = current;
     await store.writeCheckpoint(checkpoint);
 
     const result = await executorFor(fixture.storage).recover();
 
     expect(result.status).toBe('cleared');
-    await expect(fs.readFile(copyEntries[0].target, 'utf8')).resolves.toBe('completed');
+    await expect(fs.readFile(copyEntries[0].target, 'utf8')).resolves.toBe('source:A/0001.JPG');
     await expect(fs.stat(current.temporaryPath)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.stat(path.dirname(current.target))).rejects.toMatchObject({ code: 'ENOENT' });
   });
@@ -288,4 +439,111 @@ describe('import recovery cleanup', () => {
       '"completedCopyCount": 1',
     );
   });
+
+  test('keeps the checkpoint bounded for a 20000-folder immutable plan', async () => {
+    const fixture = await makePlan();
+    const foldersToCreate = Array.from(
+      { length: 20_000 },
+      (_, index) => path.join(fixture.destination, `folder-${index}`),
+    );
+    const plan = { ...fixture.plan, foldersToCreate };
+    const store = new ImportRecoveryStore(fixture.storage, () => NOW);
+    const checkpoint = await store.start(plan);
+    checkpoint.createdFolderCount = foldersToCreate.length;
+
+    await store.writeCheckpoint(checkpoint);
+
+    expect((await fs.stat(store.checkpointPath)).size).toBeLessThan(2_048);
+  });
+
+  test('ignores a synced trailing folder journal record when its checkpoint count was not advanced', async () => {
+    const fixture = await makePlan();
+    const store = new ImportRecoveryStore(fixture.storage, () => NOW);
+    const checkpoint = await store.start(fixture.plan);
+    const folder = fixture.plan.foldersToCreate[0];
+    await fs.mkdir(folder);
+    await store.recordCreatedFolder(
+      checkpoint,
+      0,
+      folder,
+      identityFromStats(await fs.lstat(folder)),
+    );
+    checkpoint.createdFolderCount = 0;
+    await store.writeCheckpoint(checkpoint);
+
+    const result = await executorFor(fixture.storage).recover();
+
+    expect(result.status).toBe('cleared');
+    await expect(fs.stat(folder)).resolves.toMatchObject({});
+  });
+
+  test('reports an incomplete folder journal when the checkpoint prefix is not durable', async () => {
+    const fixture = await makePlan();
+    const store = new ImportRecoveryStore(fixture.storage, () => NOW);
+    const checkpoint = await store.start(fixture.plan);
+    const folder = fixture.plan.foldersToCreate[0];
+    await fs.mkdir(folder);
+    await store.recordCreatedFolder(
+      checkpoint,
+      0,
+      folder,
+      identityFromStats(await fs.lstat(folder)),
+    );
+    await fs.truncate(store.folderJournalPath, 0);
+
+    await expect(store.getSummary()).resolves.toMatchObject({
+      required: true,
+      needsAttention: true,
+      paths: expect.arrayContaining([store.folderJournalPath]),
+    });
+  });
+
+  test('syncs the storage directory only after all recovery records are deleted', async () => {
+    const fixture = await makePlan();
+    const deletedAtSync: boolean[] = [];
+    const store = new ImportRecoveryStore(fixture.storage, () => NOW, {
+      syncDirectory: async () => {
+        const paths = [store.planPath, store.checkpointPath, store.folderJournalPath];
+        const present = await Promise.all(paths.map(async (filePath) => {
+          try {
+            await fs.lstat(filePath);
+            return true;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+            throw error;
+          }
+        }));
+        deletedAtSync.push(present.every((item) => !item));
+      },
+    });
+    await store.start(fixture.plan);
+    deletedAtSync.length = 0;
+
+    await store.clear();
+
+    expect(deletedAtSync).toEqual([true]);
+  });
+});
+
+test('writeJsonAtomic syncs the temporary file before rename and the parent after', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'photography-atomic-json-'));
+  roots.push(root);
+  const filePath = path.join(root, 'record.json');
+  const trace: string[] = [];
+
+  await writeJsonAtomic(filePath, { version: 1 }, {
+    syncFile: async (handle) => {
+      trace.push('sync-file');
+      await handle.sync();
+    },
+    rename: async (source, target) => {
+      trace.push('rename');
+      await fs.rename(source, target);
+    },
+    syncDirectory: async () => {
+      trace.push('sync-directory');
+    },
+  });
+
+  expect(trace).toEqual(['sync-file', 'rename', 'sync-directory']);
 });

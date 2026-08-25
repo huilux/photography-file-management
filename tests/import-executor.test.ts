@@ -205,6 +205,41 @@ describe('ImportExecutor', () => {
       .rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  test('durably syncs copied data and the target directory around publication', async () => {
+    const fixture = await makePlan({ 'DURABLE/0001.JPG': 'source' });
+    const trace: string[] = [];
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+      syncFile: async (handle, filePath) => {
+        if (filePath.endsWith('.partial')) trace.push('sync-data');
+        await handle.sync();
+      },
+      link: async (source, target) => {
+        trace.push('link');
+        await fs.link(source, target);
+      },
+      unlink: async (filePath) => {
+        if (filePath.endsWith('.partial')) trace.push('unlink-partial');
+        await fs.unlink(filePath);
+      },
+      syncDirectory: async (directory) => {
+        if (directory === path.join(fixture.destination, 'DURABLE')) {
+          trace.push('sync-target-directory');
+        }
+      },
+    });
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result.status).toBe('completed');
+    expect(trace).toEqual([
+      'sync-data',
+      'link',
+      'sync-target-directory',
+      'unlink-partial',
+      'sync-target-directory',
+    ]);
+  });
+
   test('is blocked by the global lock before creating planned directories', async () => {
     const fixture = await makePlan({ 'LOCKED/0001.JPG': 'image' });
     const lock = new FileOperationLock();
@@ -231,6 +266,129 @@ describe('ImportExecutor', () => {
       expect.objectContaining({ code: 'changed-since-plan' }),
     ]);
     await expect(fs.stat(path.join(fixture.destination, 'CHANGED')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test('rejects a same-content source replacement immediately before its queued copy', async () => {
+    const fixture = await makePlan({
+      'QUEUE/0001.JPG': 'first',
+      'QUEUE/0002.JPG': 'second',
+    });
+    let replaced = false;
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+      afterChunk: async (entry) => {
+        if (entry.relativePath !== 'QUEUE/0001.JPG' || replaced) return;
+        replaced = true;
+        const second = path.join(fixture.source, 'QUEUE', '0002.JPG');
+        await fs.unlink(second);
+        await fs.writeFile(second, 'second');
+      },
+    });
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result).toMatchObject({ status: 'failed', copied: 1 });
+    await expect(fs.readFile(path.join(fixture.destination, 'QUEUE', '0001.JPG'), 'utf8'))
+      .resolves.toBe('first');
+    await expect(fs.stat(path.join(fixture.destination, 'QUEUE', '0002.JPG')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test('does not follow a source symlink introduced after initial validation', async () => {
+    const fixture = await makePlan({
+      'QUEUE/0001.JPG': 'first',
+      'QUEUE/0002.JPG': 'second',
+    });
+    const outside = path.join(path.dirname(fixture.source), 'outside.JPG');
+    await fs.writeFile(outside, 'second');
+    let replaced = false;
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+      afterChunk: async (entry) => {
+        if (entry.relativePath !== 'QUEUE/0001.JPG' || replaced) return;
+        replaced = true;
+        const second = path.join(fixture.source, 'QUEUE', '0002.JPG');
+        await fs.unlink(second);
+        await fs.symlink(outside, second);
+      },
+    });
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result).toMatchObject({ status: 'failed', copied: 1 });
+    await expect(fs.stat(path.join(fixture.destination, 'QUEUE', '0002.JPG')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.lstat(path.join(fixture.source, 'QUEUE', '0002.JPG')))
+      .resolves.toMatchObject({});
+  });
+
+  test('rejects a source ancestor symlink introduced before a queued copy', async () => {
+    const fixture = await makePlan({
+      'A/0001.JPG': 'first',
+      'B/0002.JPG': 'second',
+    });
+    const outside = path.join(path.dirname(fixture.source), 'outside-source');
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(outside, '0002.JPG'), 'second');
+    let replaced = false;
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+      afterChunk: async (entry) => {
+        if (entry.relativePath !== 'A/0001.JPG' || replaced) return;
+        replaced = true;
+        await fs.rename(path.join(fixture.source, 'B'), path.join(fixture.source, 'B-original'));
+        await fs.symlink(outside, path.join(fixture.source, 'B'));
+      },
+    });
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result).toMatchObject({ status: 'failed', copied: 1 });
+    await expect(fs.stat(path.join(fixture.destination, 'B', '0002.JPG')))
+      .rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  test('rechecks target absence immediately before exclusive publication', async () => {
+    const fixture = await makePlan({ 'RACE/0001.JPG': 'source' });
+    let raced = false;
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+      afterChunk: async (entry) => {
+        if (raced) return;
+        raced = true;
+        await fs.writeFile(entry.target, 'racer');
+      },
+    });
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result).toMatchObject({ status: 'failed', copied: 0 });
+    await expect(fs.readFile(path.join(fixture.destination, 'RACE', '0001.JPG'), 'utf8'))
+      .resolves.toBe('racer');
+    expect((await namesRecursively(fixture.destination)).some((name) => name.endsWith('.partial')))
+      .toBe(false);
+  });
+
+  test('rejects a target ancestor symlink introduced between queued files', async () => {
+    const fixture = await makePlan({
+      'A/0001.JPG': 'first',
+      'B/0002.JPG': 'second',
+    });
+    const attacker = path.join(path.dirname(fixture.destination), 'attacker');
+    await fs.mkdir(attacker);
+    let replaced = false;
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+      afterChunk: async (entry) => {
+        if (entry.relativePath !== 'A/0001.JPG' || replaced) return;
+        replaced = true;
+        await fs.rmdir(path.join(fixture.destination, 'B'));
+        await fs.symlink(attacker, path.join(fixture.destination, 'B'));
+      },
+    });
+
+    const result = await executor.execute(fixture.plan);
+
+    expect(result).toMatchObject({ status: 'failed', copied: 1 });
+    await expect(fs.readFile(path.join(fixture.destination, 'A', '0001.JPG'), 'utf8'))
+      .resolves.toBe('first');
+    await expect(fs.stat(path.join(attacker, '0002.JPG')))
       .rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
@@ -271,4 +429,28 @@ test('createProgressThrottler emits at most once per interval', () => {
   throttle(30);
 
   expect(emitted).toEqual([10, 30]);
+});
+
+test('byte progress throttling is operation-scoped across many small files', async () => {
+  const files = Object.fromEntries(
+    Array.from({ length: 20 }, (_, index) => [
+      `SMALL/${String(index).padStart(4, '0')}.JPG`,
+      'x',
+    ]),
+  );
+  const fixture = await makePlan(files);
+  const progress: ImportProgress[] = [];
+  let current = 0;
+  const executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+    nowMs: () => current,
+    afterChunk: async () => {
+      current += 10;
+    },
+  });
+  executor.setProgressListener((event) => progress.push(event));
+
+  const result = await executor.execute(fixture.plan);
+
+  expect(result.status).toBe('completed');
+  expect(progress.filter((event) => event.phase === 'copying')).toHaveLength(22);
 });
