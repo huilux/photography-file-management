@@ -6,10 +6,16 @@ import {
   FolderOpen,
   FolderTree,
   OctagonX,
+  RefreshCw,
   Square,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import type { ImportExecutionResult, ImportPlan, ImportProgress } from '../../../shared/contracts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  ImportExecutionResult,
+  ImportPlan,
+  ImportProgress,
+  ImportRecoverySummary,
+} from '../../../shared/contracts';
 import { formatBytes } from '../../lib/format';
 import { Button, Notice, Spinner } from '../Ui';
 
@@ -31,24 +37,30 @@ export function ImportExecutionStep({
   plan,
   progress,
   result,
+  recoverySummary,
   stopping,
   onStop,
   onOpenDestination,
   onOpenClassification,
+  onReplan,
 }: {
   plan: ImportPlan;
   progress: ImportProgress | null;
   result: ImportExecutionResult | null;
+  recoverySummary: ImportRecoverySummary | null;
   stopping: boolean;
   onStop: () => void;
-  onOpenDestination: () => void;
-  onOpenClassification: () => void;
+  onOpenDestination: (destinationRoot: string) => void;
+  onOpenClassification: (destinationRoot: string) => void;
+  onReplan: () => void;
 }) {
   const [accepted, setAccepted] = useState(false);
   const [handedOff, setHandedOff] = useState(false);
+  const resultRef = useRef<HTMLElement>(null);
   useEffect(() => {
     setAccepted(false);
     setHandedOff(false);
+    if (result) resultRef.current?.focus();
   }, [result]);
   const eta = useMemo(() => {
     if (!progress?.bytesPerSecond || progress.bytesPerSecond <= 0) return '计算中';
@@ -87,8 +99,10 @@ export function ImportExecutionStep({
   }
 
   const unstarted = Math.max(0, plan.summary.copy - result.copied - result.failed);
-  const canHandoff = result.status === 'completed'
-    || ((result.status === 'stopped' || result.status === 'failed') && accepted);
+  const canHandoff = Boolean(result.destinationRoot) && (
+    result.status === 'completed'
+      || ((result.status === 'stopped' || result.status === 'failed') && accepted)
+  );
   const ResultIcon = result.status === 'completed'
     ? CheckCircle2
     : result.status === 'blocked'
@@ -96,12 +110,17 @@ export function ImportExecutionStep({
       : result.status === 'failed'
         ? OctagonX
         : AlertTriangle;
-  const attention = result.issues.length > 0
-    || result.message.includes('人工检查')
-    || result.message.includes('需要');
+  const attention = recoverySummary?.needsAttention === true;
 
   return (
-    <section className={`import-result import-result--${result.status}`} aria-label="素材复制结果">
+    <section
+      ref={resultRef}
+      className={`import-result import-result--${result.status}`}
+      aria-label="素材复制结果"
+      aria-live="polite"
+      role="status"
+      tabIndex={-1}
+    >
       <header>
         <span className="import-result__mark"><ResultIcon size={30} /></span>
         <div><span className="eyebrow">COPY RESULT</span><h2>{resultTitle[result.status]}</h2><p>{result.message}</p></div>
@@ -112,9 +131,16 @@ export function ImportExecutionStep({
         <span className={result.failed ? 'is-danger' : ''}><small>失败</small><strong>{result.failed}</strong></span>
         <span><small>未开始</small><strong>{unstarted}</strong></span>
       </div>
+      <div className="import-result__destination">
+        <small>本次结果的批次目录</small>
+        <code>{result.destinationRoot || '未生成批次目录'}</code>
+      </div>
       <Notice tone={attention ? 'danger' : result.status === 'completed' ? 'success' : 'warning'} title={attention ? '需要人工检查恢复状态' : '来源未被移动'}>
         源文件仍在原处；批次目录只包含已完成且安全发布的副本。
         {result.issues.map((issue) => <span key={issue.id} className="import-result__issue">{issue.message}{issue.path ? <code>{issue.path}</code> : null}</span>)}
+        {recoverySummary?.paths?.map((recoveryPath, index) => (
+          <code key={`${index}:${recoveryPath}`} className="import-result__recovery-path">{recoveryPath}</code>
+        ))}
       </Notice>
       {(result.status === 'stopped' || result.status === 'failed') && !accepted ? (
         <div className="import-result__accept">
@@ -123,7 +149,12 @@ export function ImportExecutionStep({
         </div>
       ) : null}
       <footer>
-        <Button tone="quiet" onClick={onOpenDestination}><FolderOpen size={17} />打开批次目录</Button>
+        {result.status === 'blocked' ? (
+          <Button tone="secondary" onClick={onReplan}><RefreshCw size={17} />返回挑选并重新检查</Button>
+        ) : null}
+        {result.destinationRoot ? (
+          <Button tone="quiet" onClick={() => onOpenDestination(result.destinationRoot)}><FolderOpen size={17} />打开批次目录</Button>
+        ) : null}
         {canHandoff ? (
           <Button
             tone="primary"
@@ -131,7 +162,7 @@ export function ImportExecutionStep({
             onClick={() => {
               if (handedOff) return;
               setHandedOff(true);
-              onOpenClassification();
+              onOpenClassification(result.destinationRoot);
             }}
           >
             <FolderTree size={17} />前往导入归类

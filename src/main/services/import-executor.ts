@@ -224,6 +224,7 @@ function uniquePaths(paths: readonly string[]): string[] {
 export class ImportExecutor {
   private running = false;
   private stopRequested = false;
+  private progressStartedAtMs: number | null = null;
   private progressListener: ((progress: ImportProgress) => void) | null = null;
   private readonly dependencies: ImportExecutorDependencies;
   private readonly recoveryStore: ImportRecoveryStore;
@@ -268,6 +269,12 @@ export class ImportExecutor {
     totalBytes: number,
     currentRelativePath?: string,
   ): ImportProgress {
+    const elapsedMs = this.progressStartedAtMs === null
+      ? 0
+      : Math.max(0, this.dependencies.nowMs() - this.progressStartedAtMs);
+    const bytesPerSecond = copiedBytes > 0 && elapsedMs > 0
+      ? copiedBytes / (elapsedMs / 1_000)
+      : undefined;
     return {
       phase,
       completedFiles,
@@ -275,6 +282,7 @@ export class ImportExecutor {
       copiedBytes,
       totalBytes,
       currentRelativePath,
+      bytesPerSecond,
     };
   }
 
@@ -398,6 +406,7 @@ export class ImportExecutor {
         destinationDirectories.set(path.resolve(folder), record.identity);
       }
 
+      this.progressStartedAtMs = this.dependencies.nowMs();
       let progressEntry: ImportPlanEntry | null = null;
       let progressIndex = 0;
       const throttledBytes = createProgressThrottler(
@@ -610,6 +619,7 @@ export class ImportExecutor {
     } finally {
       this.running = false;
       this.stopRequested = false;
+      this.progressStartedAtMs = null;
       releaseOperationLock();
     }
   }

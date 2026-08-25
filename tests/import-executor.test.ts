@@ -452,5 +452,7 @@ test('byte progress throttling is operation-scoped across many small files', asy
   const result = await executor.execute(fixture.plan);
 
   expect(result.status).toBe('completed');
-  expect(progress.filter((event) => event.phase === 'copying')).toHaveLength(22);
+  const copying = progress.filter((event) => event.phase === 'copying');
+  expect(copying).toHaveLength(22);
+  expect(copying.some((event) => event.bytesPerSecond === 100)).toBe(true);
 });

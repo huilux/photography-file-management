@@ -4678,9 +4678,36 @@ button.diff-file:hover {
   border: 1px solid var(--line);
 }
 
+.import-result__destination {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: #0b1114;
+}
+
+.import-result__destination small {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 0.54rem;
+  letter-spacing: 0.06em;
+}
+
+.import-result__destination code {
+  color: var(--text-soft);
+}
+
 .import-result__issue {
   display: block;
   margin-top: 6px;
+}
+
+.import-result__recovery-path {
+  display: block;
+  margin-top: 5px;
+  padding: 5px 7px;
+  border-left: 2px solid var(--red);
+  background: rgb(116 59 55 / 12%);
 }
 
 .import-result__accept {

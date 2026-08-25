@@ -273,6 +273,8 @@ beforeEach(async () => {
       destinationRoot: '/photos/2026-08-25-shoot',
     })),
     stopImport: vi.fn(async () => undefined),
+    getImportRecoverySummary: vi.fn(async () => ({ required: false })),
+    openPath: vi.fn(async () => ''),
     showInFolder: vi.fn(async () => undefined),
     onImportProgress: vi.fn((nextListener: (progress: ImportProgress) => void) => {
       progressListener = nextListener;
@@ -571,6 +573,8 @@ describe('mounted-media import workspace', () => {
       executeImport: ReturnType<typeof vi.fn>;
       stopImport: ReturnType<typeof vi.fn>;
       getThumbnail: ReturnType<typeof vi.fn>;
+      getImportRecoverySummary: ReturnType<typeof vi.fn>;
+      openPath: ReturnType<typeof vi.fn>;
     };
     const safePlan = importPlan({
       entries: Object.freeze([{ ...importPlan().entries[0], id: 'copy-258' }]),
@@ -590,6 +594,19 @@ describe('mounted-media import workspace', () => {
     api.executeImport.mockImplementationOnce(() => new Promise((resolve) => {
       finishExecution = resolve;
     }));
+    api.getImportRecoverySummary.mockResolvedValueOnce({
+      required: true,
+      sourceRoot: '/media/CARD',
+      destinationRoot: '/photos/recovered-batch',
+      completedFiles: 80,
+      totalFiles: 258,
+      updatedAt: '2026-08-25T03:05:00.000Z',
+      needsAttention: true,
+      paths: [
+        '/photos/recovered-batch/.photography-import-partial',
+        '/app-data/import-recovery-checkpoint.json',
+      ],
+    });
 
     await choosePathsAndScan(api);
     await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
@@ -633,25 +650,33 @@ describe('mounted-media import workspace', () => {
         failed: 0,
         issues: [],
         message: '素材复制已停止；已完成文件保留，当前半成品已清理',
-        destinationRoot: '/photos/2026-08-25-shoot',
+        destinationRoot: '/photos/recovered-batch',
       });
       await Promise.resolve();
     });
+    expect(api.getImportRecoverySummary).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain('已复制80');
     expect(document.body.textContent).toContain('未开始178');
     expect(document.body.textContent).toContain('已跳过2');
     expect(document.body.textContent).toContain('源文件仍在原处');
+    expect(document.body.textContent).toContain('需要人工检查恢复状态');
+    expect(document.body.textContent).toContain('/photos/recovered-batch');
+    expect(document.body.textContent).toContain('/photos/recovered-batch/.photography-import-partial');
+    expect(document.body.textContent).toContain('/app-data/import-recovery-checkpoint.json');
     expect(document.body.textContent).not.toContain('前往导入归类');
+    await click(button('打开批次目录'));
+    expect(api.openPath).toHaveBeenCalledWith('/photos/recovered-batch');
     await click(button('接受当前结果'));
     await click(button('前往导入归类'));
     expect(openClassification).toHaveBeenCalledTimes(1);
-    expect(openClassification).toHaveBeenCalledWith('/photos/2026-08-25-shoot');
+    expect(openClassification).toHaveBeenCalledWith('/photos/recovered-batch');
   });
 
-  test('completed copy hands the destination to classification exactly once', async () => {
+  test('completed copy focuses and announces the result, then hands off its authoritative destination exactly once', async () => {
     const api = window.photography as unknown as {
       chooseDirectory: ReturnType<typeof vi.fn>;
       createImportPlan: ReturnType<typeof vi.fn>;
+      executeImport: ReturnType<typeof vi.fn>;
     };
     api.createImportPlan.mockResolvedValueOnce(importPlan({
       entries: Object.freeze([importPlan().entries[0]]),
@@ -666,6 +691,15 @@ describe('mounted-media import workspace', () => {
         sourceFolders: 1,
       }),
     }));
+    api.executeImport.mockResolvedValueOnce({
+      status: 'completed',
+      copied: 1,
+      skipped: 0,
+      failed: 0,
+      issues: [],
+      message: '素材复制完成',
+      destinationRoot: '/photos/authoritative-result',
+    });
     await choosePathsAndScan(api);
     await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
     await emit(completeEvent());
@@ -673,9 +707,67 @@ describe('mounted-media import workspace', () => {
     await click(button('检查复制计划'));
     await click(button('最终确认'));
     await click(button('复制 1 个文件'));
+    const announcedResult = document.querySelector<HTMLElement>('.import-result');
+    expect(announcedResult?.getAttribute('role')).toBe('status');
+    expect(announcedResult?.getAttribute('aria-live')).toBe('polite');
+    expect(announcedResult?.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(announcedResult);
+    expect(announcedResult?.textContent).toContain('/photos/authoritative-result');
     await click(button('前往导入归类'));
 
     expect(openClassification).toHaveBeenCalledTimes(1);
-    expect(openClassification).toHaveBeenCalledWith('/photos/2026-08-25-shoot');
+    expect(openClassification).toHaveBeenCalledWith('/photos/authoritative-result');
+  });
+
+  test('a blocked execution discards the stale prepared plan and returns to selection for replanning', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      createImportPlan: ReturnType<typeof vi.fn>;
+      executeImport: ReturnType<typeof vi.fn>;
+    };
+    const safePlan = importPlan({
+      entries: Object.freeze([importPlan().entries[0]]),
+      summary: Object.freeze({
+        selected: 1,
+        copy: 1,
+        skipped: 0,
+        conflicts: 0,
+        blocking: 0,
+        selectedBytes: 100,
+        copyBytes: 100,
+        sourceFolders: 1,
+      }),
+    });
+    api.createImportPlan.mockResolvedValue(safePlan);
+    api.executeImport.mockResolvedValueOnce({
+      status: 'blocked',
+      copied: 0,
+      skipped: 0,
+      failed: 0,
+      issues: [{
+        id: 'changed',
+        severity: 'blocking',
+        code: 'changed-since-plan',
+        message: '磁盘状态已变化，必须重新检查计划',
+      }],
+      message: '磁盘状态已变化，未复制任何文件',
+      destinationRoot: '/photos/2026-08-25-shoot',
+    });
+
+    await choosePathsAndScan(api);
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(button('检查复制计划'));
+    await click(button('最终确认'));
+    await click(button('复制 1 个文件'));
+
+    expect(document.body.textContent).toContain('复制未开始');
+    expect(document.body.textContent).not.toContain('前往导入归类');
+    await click(button('返回挑选并重新检查'));
+    expect(document.querySelector('.import-selection')).not.toBeNull();
+    expect(button('检查复制计划')).toBeTruthy();
+    await click(button('检查复制计划'));
+    expect(api.createImportPlan).toHaveBeenCalledTimes(2);
   });
 });

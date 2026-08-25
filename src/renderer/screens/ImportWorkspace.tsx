@@ -14,6 +14,7 @@ import type {
   ImportIssue,
   ImportPlan,
   ImportProgress,
+  ImportRecoverySummary,
   ImportScanEvent,
   ImportSourceFile,
   ImportSourceFolderNode,
@@ -131,6 +132,7 @@ export function ImportWorkspace({
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [result, setResult] = useState<ImportExecutionResult | null>(null);
+  const [recoverySummary, setRecoverySummary] = useState<ImportRecoverySummary | null>(null);
   const [stopping, setStopping] = useState(false);
   const activeScanIdRef = useRef<string | null>(null);
   const planRequestRef = useRef(0);
@@ -178,6 +180,7 @@ export function ImportWorkspace({
     setPlan(null);
     setProgress(null);
     setResult(null);
+    setRecoverySummary(null);
     setStopping(false);
     dispatch({ type: 'reset-scope' });
     if (oldScanId) {
@@ -254,15 +257,15 @@ export function ImportWorkspace({
     if (!plan) return;
     setProgress(null);
     setResult(null);
+    setRecoverySummary(null);
     setStopping(false);
     dispatch({ type: 'phase', phase: 'executing' });
     onExecutionStateChange(true);
+    let next: ImportExecutionResult;
     try {
-      const next = await window.photography.executeImport(plan.id);
-      setResult(next);
-      dispatch({ type: 'phase', phase: 'result' });
+      next = await window.photography.executeImport(plan.id);
     } catch (caught) {
-      setResult({
+      next = {
         status: 'failed',
         copied: 0,
         skipped: plan.summary.skipped,
@@ -270,12 +273,27 @@ export function ImportWorkspace({
         issues: [],
         message: errorMessage(caught),
         destinationRoot: plan.destinationRoot,
-      });
-      dispatch({ type: 'phase', phase: 'result' });
-    } finally {
-      onExecutionStateChange(false);
-      setStopping(false);
+      };
     }
+    if (next.status !== 'completed') {
+      try {
+        setRecoverySummary(await window.photography.getImportRecoverySummary());
+      } catch {
+        setRecoverySummary({
+          required: true,
+          sourceRoot: plan.sourceRoot,
+          destinationRoot: next.destinationRoot,
+          needsAttention: true,
+          paths: [],
+        });
+      }
+    } else {
+      setRecoverySummary({ required: false });
+    }
+    setResult(next);
+    dispatch({ type: 'phase', phase: 'result' });
+    onExecutionStateChange(false);
+    setStopping(false);
   }
 
   async function stopImport() {
@@ -395,10 +413,18 @@ export function ImportWorkspace({
           plan={plan}
           progress={progress}
           result={result}
+          recoverySummary={recoverySummary}
           stopping={stopping}
           onStop={() => void stopImport()}
-          onOpenDestination={() => void window.photography.openPath(plan.destinationRoot)}
-          onOpenClassification={() => onOpenClassification(plan.destinationRoot)}
+          onOpenDestination={(root) => void window.photography.openPath(root)}
+          onOpenClassification={onOpenClassification}
+          onReplan={() => {
+            setPlan(null);
+            setProgress(null);
+            setResult(null);
+            setRecoverySummary(null);
+            dispatch({ type: 'phase', phase: 'selection' });
+          }}
         />
       ) : null}
     </div>
