@@ -635,6 +635,7 @@ describe('mounted-media import workspace', () => {
     const api = window.photography as unknown as {
       chooseDirectory: ReturnType<typeof vi.fn>;
       invalidateImportPlan: ReturnType<typeof vi.fn>;
+      cancelImportScan: ReturnType<typeof vi.fn>;
     };
     await choosePathsAndScan(api);
     await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
@@ -650,6 +651,7 @@ describe('mounted-media import workspace', () => {
     await act(async () => root?.unmount());
     root = undefined;
     expect(api.invalidateImportPlan).toHaveBeenCalledTimes(3);
+    expect(api.cancelImportScan).toHaveBeenCalledWith(scanId);
   });
 
   test('renders the source root as a selectable subtree including root-level files and child folders', async () => {

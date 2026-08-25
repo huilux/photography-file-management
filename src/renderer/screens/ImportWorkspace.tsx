@@ -158,9 +158,12 @@ export function ImportWorkspace({
     });
     return () => {
       unsubscribe();
-      void window.photography.invalidateImportPlan();
-      if (scanningRef.current && activeScanIdRef.current) {
-        void window.photography.cancelImportScan(activeScanIdRef.current);
+      void window.photography.invalidateImportPlan().catch(() => undefined);
+      const scanId = activeScanIdRef.current;
+      activeScanIdRef.current = null;
+      scanningRef.current = false;
+      if (scanId) {
+        void window.photography.cancelImportScan(scanId).catch(() => undefined);
       }
     };
   }, []);
