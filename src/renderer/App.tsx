@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AppPreferences,
+  ImportRecoverySummary,
   RecoverySummary,
   WorkspaceId,
 } from '../shared/contracts';
@@ -20,6 +21,7 @@ import { ReconcileWorkspace } from './screens/ReconcileWorkspace';
 import { RecoveryWorkspace } from './screens/RecoveryWorkspace';
 import { SettingsWorkspace } from './screens/SettingsWorkspace';
 import { ImportWorkspace } from './screens/ImportWorkspace';
+import { ImportRecoveryWorkspace } from './screens/ImportRecoveryWorkspace';
 import { errorMessage } from './lib/format';
 import { Spinner } from './components/Ui';
 
@@ -84,6 +86,7 @@ const navigation: Array<{
 export function App() {
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
   const [recovery, setRecovery] = useState<RecoverySummary | null>(null);
+  const [importRecovery, setImportRecovery] = useState<ImportRecoverySummary | null>(null);
   const [startupError, setStartupError] = useState('');
   const [importExecuting, setImportExecuting] = useState(false);
   const [classificationHandoffRoot, setClassificationHandoffRoot] = useState<string>();
@@ -93,11 +96,13 @@ export function App() {
     void Promise.all([
       window.photography.getPreferences(),
       window.photography.getRecoverySummary(),
+      window.photography.getImportRecoverySummary(),
     ])
-      .then(([nextPreferences, nextRecovery]) => {
+      .then(([nextPreferences, nextRecovery, nextImportRecovery]) => {
         if (!active) return;
         setPreferences(nextPreferences);
         setRecovery(nextRecovery);
+        setImportRecovery(nextImportRecovery);
       })
       .catch((error) => {
         if (active) setStartupError(errorMessage(error));
@@ -133,6 +138,30 @@ export function App() {
     void switchWorkspace('classify');
   }, [switchWorkspace]);
 
+  const finishImportRecovery = useCallback(async (summary: ImportRecoverySummary) => {
+    if (!preferences) return;
+    const importer = {
+      ...preferences.importer,
+      sourceRoot: summary.sourceRoot ?? preferences.importer.sourceRoot,
+      destinationParent:
+        summary.destinationRoot ?? preferences.importer.destinationParent,
+    };
+    const optimistic = { ...preferences, lastWorkspace: 'import' as const, importer };
+    try {
+      const saved = await window.photography.updatePreferences({
+        lastWorkspace: 'import',
+        importer: {
+          sourceRoot: importer.sourceRoot,
+          destinationParent: importer.destinationParent,
+        },
+      });
+      setPreferences(saved);
+    } catch {
+      setPreferences(optimistic);
+    }
+    setImportRecovery({ required: false });
+  }, [preferences]);
+
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -156,7 +185,7 @@ export function App() {
     );
   }
 
-  if (!preferences || !recovery) {
+  if (!preferences || !recovery || !importRecovery) {
     return (
       <main className="startup-state">
         <Spinner label="正在读取本地设置" />
@@ -169,6 +198,15 @@ export function App() {
       <RecoveryWorkspace
         summary={recovery}
         onRecovered={() => setRecovery({ required: false })}
+      />
+    );
+  }
+
+  if (importRecovery.required) {
+    return (
+      <ImportRecoveryWorkspace
+        summary={importRecovery}
+        onRecovered={finishImportRecovery}
       />
     );
   }

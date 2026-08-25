@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { ImportPlan } from '../src/shared/contracts';
 import { FileOperationLock } from '../src/main/services/file-operation-lock';
 import { ImportExecutor } from '../src/main/services/import-executor';
@@ -14,6 +14,29 @@ import { buildImportPlan } from '../src/main/services/import-plan';
 import { scanImportSource } from '../src/main/services/import-scanner';
 import { writeJsonAtomic } from '../src/main/services/preferences';
 import { identityFromStats } from '../src/main/services/filesystem';
+
+const electronMocks = vi.hoisted(() => ({
+  showMessageBox: vi.fn(),
+}));
+
+vi.mock('electron', () => ({
+  app: {
+    enableSandbox: vi.fn(),
+    on: vi.fn(),
+    whenReady: vi.fn(() => new Promise<void>(() => undefined)),
+  },
+  BrowserWindow: class {
+    static getAllWindows() { return []; }
+  },
+  clipboard: { writeText: vi.fn() },
+  dialog: {
+    showMessageBox: electronMocks.showMessageBox,
+    showOpenDialog: vi.fn(),
+  },
+  ipcMain: { handle: vi.fn() },
+  session: { defaultSession: {} },
+  shell: { openPath: vi.fn(), showItemInFolder: vi.fn() },
+}));
 
 const roots: string[] = [];
 const NOW = '2026-08-24T00:00:00.000Z';
@@ -522,6 +545,71 @@ describe('import recovery cleanup', () => {
     await store.clear();
 
     expect(deletedAtSync).toEqual([true]);
+  });
+});
+
+describe('active import close protection', () => {
+  test('blocks every active close attempt, requests stop only on confirmation, and releases when idle', async () => {
+    const { installImportCloseGuard } = await import('../src/main/index');
+    let closeListener: ((event: { preventDefault(): void }) => void) | undefined;
+    const window = {
+      on: vi.fn((name: string, listener: typeof closeListener) => {
+        if (name === 'close') closeListener = listener;
+      }),
+    };
+    let running = false;
+    const importService = {
+      get isRunning() { return running; },
+      requestStop: vi.fn(),
+    };
+    installImportCloseGuard(
+      window as never,
+      importService as never,
+    );
+    if (!closeListener) throw new Error('close listener was not installed');
+
+    const idleEvent = { preventDefault: vi.fn() };
+    closeListener(idleEvent);
+    expect(idleEvent.preventDefault).not.toHaveBeenCalled();
+    expect(electronMocks.showMessageBox).not.toHaveBeenCalled();
+
+    let resolveFirst: ((value: { response: number }) => void) | undefined;
+    electronMocks.showMessageBox.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveFirst = resolve;
+    }));
+    running = true;
+    const firstActiveEvent = { preventDefault: vi.fn() };
+    const repeatedQuitEvent = { preventDefault: vi.fn() };
+    closeListener(firstActiveEvent);
+    closeListener(repeatedQuitEvent);
+    expect(firstActiveEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(repeatedQuitEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(electronMocks.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(electronMocks.showMessageBox).toHaveBeenCalledWith(window, {
+      type: 'warning',
+      title: '素材仍在复制',
+      message: '关闭窗口前需要先停止当前素材导入。',
+      detail: '继续导入会保持窗口打开；停止导入会清理当前半成品并保留已完成文件。',
+      buttons: ['继续导入', '停止导入'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    resolveFirst?.({ response: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(importService.requestStop).not.toHaveBeenCalled();
+
+    electronMocks.showMessageBox.mockResolvedValueOnce({ response: 1 });
+    const stopEvent = { preventDefault: vi.fn() };
+    closeListener(stopEvent);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(stopEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(importService.requestStop).toHaveBeenCalledTimes(1);
+
+    running = false;
+    const releasedEvent = { preventDefault: vi.fn() };
+    closeListener(releasedEvent);
+    expect(releasedEvent.preventDefault).not.toHaveBeenCalled();
+    expect(electronMocks.showMessageBox).toHaveBeenCalledTimes(2);
   });
 });
 

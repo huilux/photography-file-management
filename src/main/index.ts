@@ -1,6 +1,6 @@
 import path from 'node:path';
 import os from 'node:os';
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, dialog, session } from 'electron';
 import { registerIpcHandlers } from './ipc';
 import { ClassificationService } from './services/classification';
 import { FileOperationLock } from './services/file-operation-lock';
@@ -14,7 +14,33 @@ app.enableSandbox();
 
 let mainWindow: BrowserWindow | null = null;
 
-function createWindow(): void {
+export function installImportCloseGuard(
+  window: BrowserWindow,
+  importService: Pick<ImportService, 'isRunning' | 'requestStop'>,
+): void {
+  let confirmationOpen = false;
+  window.on('close', (event) => {
+    if (!importService.isRunning) return;
+    event.preventDefault();
+    if (confirmationOpen) return;
+    confirmationOpen = true;
+    void dialog.showMessageBox(window, {
+      type: 'warning',
+      title: '素材仍在复制',
+      message: '关闭窗口前需要先停止当前素材导入。',
+      detail: '继续导入会保持窗口打开；停止导入会清理当前半成品并保留已完成文件。',
+      buttons: ['继续导入', '停止导入'],
+      defaultId: 0,
+      cancelId: 0,
+    }).then((result) => {
+      if (result.response === 1) importService.requestStop();
+    }).catch(() => undefined).finally(() => {
+      confirmationOpen = false;
+    });
+  });
+}
+
+function createWindow(importService: ImportService): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -36,6 +62,7 @@ function createWindow(): void {
   mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  installImportCloseGuard(mainWindow, importService);
 
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
     void mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
@@ -64,20 +91,21 @@ app.whenReady().then(() => {
   const thumbnailCache = createThumbnailCache(
     path.join(storageDirectory, 'thumbnail-cache'),
   );
+  const importService = new ImportService(storageDirectory, fileOperationLock);
   registerIpcHandlers(
     () => mainWindow,
     {
       preferences: new PreferencesStore(storageDirectory),
       classification: new ClassificationService(storageDirectory, fileOperationLock),
-      importer: new ImportService(storageDirectory, fileOperationLock),
+      importer: importService,
       thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
     },
   );
-  createWindow();
+  createWindow(importService);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
+      createWindow(importService);
     }
   });
 });

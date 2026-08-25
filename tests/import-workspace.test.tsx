@@ -15,6 +15,7 @@ import type {
   PhotographyApi,
   PreferencesPatch,
 } from '../src/shared/contracts';
+import { App } from '../src/renderer/App';
 import { ImportWorkspace } from '../src/renderer/screens/ImportWorkspace';
 
 const scanId = '10101010-1010-4010-8010-101010101010';
@@ -244,6 +245,7 @@ beforeEach(async () => {
     { path: '/media/CARD', name: 'CARD' },
     { path: '/photos/2026-08-25-shoot', name: '2026-08-25-shoot' },
   ];
+  let savedPreferences = structuredClone(initialPreferences);
   const api = {
     chooseDirectory: vi.fn(async () => choices.shift() ?? null),
     startImportScan: vi.fn(async (request: { scanId: string; sourceRoot: string }) => {
@@ -273,17 +275,40 @@ beforeEach(async () => {
       destinationRoot: '/photos/2026-08-25-shoot',
     })),
     stopImport: vi.fn(async () => undefined),
+    getPreferences: vi.fn(async () => initialPreferences),
+    getRecoverySummary: vi.fn(async () => ({ required: false })),
     getImportRecoverySummary: vi.fn(async () => ({ required: false })),
+    recoverImport: vi.fn(async () => ({
+      status: 'cleared' as const,
+      message: '没有需要清理的素材复制',
+      summary: { required: false },
+    })),
+    discardImportRecovery: vi.fn(async () => undefined),
+    rollbackRecovery: vi.fn(async () => ({
+      status: 'completed' as const,
+      moved: 0,
+      skipped: 0,
+      failed: 0,
+      message: '恢复完成',
+    })),
+    discardRecovery: vi.fn(async () => undefined),
     openPath: vi.fn(async () => ''),
     showInFolder: vi.fn(async () => undefined),
     onImportProgress: vi.fn((nextListener: (progress: ImportProgress) => void) => {
       progressListener = nextListener;
       return () => { progressListener = undefined; };
     }),
-    updatePreferences: vi.fn(async (patch: PreferencesPatch) => ({
-      ...initialPreferences,
-      importer: { ...initialPreferences.importer, ...patch.importer },
-    })),
+    updatePreferences: vi.fn(async (patch: PreferencesPatch) => {
+      savedPreferences = {
+        ...savedPreferences,
+        ...patch,
+        reconcile: { ...savedPreferences.reconcile, ...patch.reconcile },
+        browser: { ...savedPreferences.browser, ...patch.browser },
+        duplicates: { ...savedPreferences.duplicates, ...patch.duplicates },
+        importer: { ...savedPreferences.importer, ...patch.importer },
+      };
+      return savedPreferences;
+    }),
     getThumbnail: vi.fn(async () => ({
       dataUrl: 'data:image/jpeg;base64,AAAA',
       width: 640,
@@ -317,6 +342,155 @@ afterEach(async () => {
 });
 
 describe('mounted-media import workspace', () => {
+  test('gates startup on import recovery, preserves attention paths, and clears only after a clear recheck', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      getPreferences: ReturnType<typeof vi.fn>;
+      getRecoverySummary: ReturnType<typeof vi.fn>;
+      getImportRecoverySummary: ReturnType<typeof vi.fn>;
+      recoverImport: ReturnType<typeof vi.fn>;
+      updatePreferences: ReturnType<typeof vi.fn>;
+    };
+    api.getPreferences.mockResolvedValueOnce({
+      ...initialPreferences,
+      lastWorkspace: 'browser',
+      importer: { includeHidden: false },
+    });
+    api.getImportRecoverySummary.mockResolvedValueOnce({
+      required: true,
+      sourceRoot: '/media/CARD-RECOVERY',
+      destinationRoot: '/photos/recovery-batch',
+      completedFiles: 80,
+      totalFiles: 258,
+      updatedAt: '2026-08-25T03:05:00.000Z',
+      needsAttention: false,
+      paths: ['/photos/recovery-batch/.photography-import-current.partial'],
+    });
+    api.recoverImport
+      .mockResolvedValueOnce({
+        status: 'needs-attention',
+        message: '部分文件状态无法自动判断，请检查列出的路径',
+        summary: {
+          required: true,
+          sourceRoot: '/media/CARD-RECOVERY',
+          destinationRoot: '/photos/recovery-batch',
+          completedFiles: 80,
+          totalFiles: 258,
+          updatedAt: '2026-08-25T03:06:00.000Z',
+          needsAttention: true,
+          paths: [
+            '/photos/recovery-batch/.photography-import-current.partial',
+            '/photos/recovery-batch/A/0001.JPG',
+            '/app-data/import-recovery-checkpoint.json',
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        status: 'cleared',
+        message: '未完成的素材复制已安全清理，已完成文件保留不变',
+        summary: { required: false },
+      });
+
+    await act(async () => root?.unmount());
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(<App />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(document.body.textContent).toContain('检测到未完成的素材复制');
+    expect(document.body.textContent).toContain('/media/CARD-RECOVERY');
+    expect(document.body.textContent).toContain('/photos/recovery-batch');
+    expect(document.body.textContent).toContain('80 / 258');
+    expect(document.body.textContent).toContain('2026');
+    expect(document.body.textContent).toContain('检查并清理半成品');
+    expect(document.body.textContent).toContain('放弃恢复记录');
+    expect(api.recoverImport).not.toHaveBeenCalled();
+
+    await click(button('检查并清理半成品'));
+
+    expect(api.recoverImport).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain('需要人工检查');
+    expect(document.body.textContent).toContain('/photos/recovery-batch/.photography-import-current.partial');
+    expect(document.body.textContent).toContain('/photos/recovery-batch/A/0001.JPG');
+    expect(document.body.textContent).toContain('/app-data/import-recovery-checkpoint.json');
+    expect(document.body.textContent).toContain('重新检查');
+    expect(document.body.textContent).not.toContain('目录对账');
+
+    await click(button('重新检查'));
+
+    expect(api.recoverImport).toHaveBeenCalledTimes(2);
+    expect(api.updatePreferences).toHaveBeenCalledWith({
+      lastWorkspace: 'import',
+      importer: {
+        sourceRoot: '/media/CARD-RECOVERY',
+        destinationParent: '/photos/recovery-batch',
+      },
+    });
+    expect(document.body.textContent).toContain('素材导入');
+    expect(document.querySelector('.workspace--import')).not.toBeNull();
+    expect(document.querySelectorAll('.path-picker .is-empty')).toHaveLength(2);
+    await click(document.querySelectorAll('.path-picker button')[0]);
+    expect(api.chooseDirectory).toHaveBeenLastCalledWith(
+      '选择素材来源',
+      '/media/CARD-RECOVERY',
+    );
+    await click(document.querySelectorAll('.path-picker button')[1]);
+    expect(api.chooseDirectory).toHaveBeenLastCalledWith(
+      '选择拍摄批次目录',
+      '/photos/recovery-batch',
+    );
+  });
+
+  test('keeps classification recovery ahead of import recovery and discards only the import record explicitly', async () => {
+    const api = window.photography as unknown as {
+      getPreferences: ReturnType<typeof vi.fn>;
+      getRecoverySummary: ReturnType<typeof vi.fn>;
+      getImportRecoverySummary: ReturnType<typeof vi.fn>;
+      discardRecovery: ReturnType<typeof vi.fn>;
+      discardImportRecovery: ReturnType<typeof vi.fn>;
+    };
+    api.getRecoverySummary.mockResolvedValueOnce({
+      required: true,
+      root: '/photos/classification-first',
+      operation: 'classify',
+      completedMoves: 2,
+      totalMoves: 4,
+      updatedAt: '2026-08-25T03:00:00.000Z',
+    });
+    api.getImportRecoverySummary.mockResolvedValueOnce({
+      required: true,
+      sourceRoot: '/media/CARD',
+      destinationRoot: '/photos/import-second',
+      completedFiles: 1,
+      totalFiles: 3,
+      updatedAt: '2026-08-25T03:05:00.000Z',
+      needsAttention: true,
+      paths: ['/photos/import-second/.photography-import-current.partial'],
+    });
+
+    await act(async () => root?.unmount());
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(<App />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(document.body.textContent).toContain('检测到未完成的文件移动');
+    expect(document.body.textContent).not.toContain('检测到未完成的素材复制');
+    await click(button('放弃恢复记录'));
+    expect(api.discardRecovery).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain('检测到未完成的素材复制');
+    expect(document.body.textContent).toContain('仅移除应用恢复记录');
+    await click(button('放弃恢复记录'));
+    expect(api.discardImportRecovery).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.workspace--import')).not.toBeNull();
+  });
+
   test('scans batches first, then selects actual formats, folder subtrees, and individual file IDs', async () => {
     const api = window.photography as unknown as {
       chooseDirectory: ReturnType<typeof vi.fn>;
