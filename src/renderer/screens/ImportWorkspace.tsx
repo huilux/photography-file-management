@@ -269,6 +269,7 @@ export function ImportWorkspace({
 
       {state.phase === 'selection' ? (
         <ImportSelectionStep
+          sourceRoot={sourceRoot}
           filesById={state.filesById}
           folders={state.folders}
           extensions={state.extensions}

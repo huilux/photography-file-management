@@ -17,6 +17,7 @@ import { ImportWorkspace } from '../src/renderer/screens/ImportWorkspace';
 const scanId = '10101010-1010-4010-8010-101010101010';
 let listener: ((event: ImportScanEvent) => void) | undefined;
 let root: Root | undefined;
+let scrollToMock: ReturnType<typeof vi.fn>;
 
 const initialPreferences: AppPreferences = {
   lastWorkspace: 'import',
@@ -155,6 +156,26 @@ beforeEach(async () => {
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   listener = undefined;
   vi.stubGlobal('crypto', { randomUUID: () => scanId });
+  scrollToMock = vi.fn(function (this: HTMLElement, options: ScrollToOptions) {
+    this.scrollTop = options.top ?? this.scrollTop;
+  });
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+    configurable: true,
+    value: scrollToMock,
+  });
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: vi.fn(() => ({
+      matches: false,
+      media: '(prefers-reduced-motion: reduce)',
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
   vi.stubGlobal('ResizeObserver', class {
     constructor(private callback: ResizeObserverCallback) {}
     observe(target: Element) {
@@ -230,6 +251,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   document.body.innerHTML = '';
+  delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
   vi.unstubAllGlobals();
 });
 
@@ -304,7 +326,81 @@ describe('mounted-media import workspace', () => {
     expect(api.startImportScan.mock.calls[1][0]).toMatchObject({ includeHidden: true });
   });
 
-  test('quick preview navigates ordered files without changing file selection', async () => {
+  test('renders the source root as a selectable subtree including root-level files and child folders', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+    };
+    const rootFile = sourceFile('README.TXT', 50, 'other');
+    await choosePathsAndScan(api);
+    await emit({
+      type: 'progress',
+      scanId,
+      files: [rootFile, files.raw, files.jpeg, files.bVideo],
+      scannedFiles: 5,
+      scannedBytes: 1_050,
+    });
+    const complete = completeEvent();
+    await emit({
+      ...complete,
+      extensions: [...complete.extensions, { extension: 'TXT', count: 1 }],
+      summary: { files: 5, bytes: 1_050, blocking: 0 },
+    });
+
+    await click(checkbox('选择文件夹 来源根目录'));
+
+    expect(checkbox('选择文件 README.TXT').checked).toBe(true);
+    expect(checkbox('选择文件 clip.MP4').checked).toBe(true);
+    expect(checkbox('选择文件 stem.RW2').checked).toBe(true);
+    expect(checkbox('选择文件 second.MP4').checked).toBe(true);
+    expect(document.body.textContent).toContain('已选 5 个文件');
+  });
+
+  test('re-activating a folder scrolls again and reduced motion requests an immediate jump', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+    };
+    await choosePathsAndScan(api);
+    await emit({
+      type: 'progress',
+      scanId,
+      files: [files.raw, files.jpeg, files.bVideo],
+      scannedFiles: 4,
+      scannedBytes: 1_000,
+    });
+    await emit(completeEvent());
+
+    const folderA = [...document.querySelectorAll<HTMLButtonElement>('.import-folder-node > button')]
+      .find((item) => item.textContent?.includes('A'));
+    if (!folderA) throw new Error('Expected folder A navigation');
+    await click(folderA);
+    await click(checkbox('选择文件 clip.MP4'));
+    expect(scrollToMock).toHaveBeenCalledTimes(1);
+    const gallery = document.querySelector<HTMLElement>('.import-gallery');
+    if (!gallery) throw new Error('Expected gallery');
+    gallery.scrollTop = 500;
+    await click(folderA);
+
+    expect(scrollToMock).toHaveBeenCalledTimes(2);
+    expect(scrollToMock.mock.calls[1][0]).toMatchObject({ behavior: 'smooth' });
+
+    (window.matchMedia as ReturnType<typeof vi.fn>).mockReturnValue({
+      matches: true,
+      media: '(prefers-reduced-motion: reduce)',
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    });
+    const folderB = [...document.querySelectorAll<HTMLButtonElement>('.import-folder-node > button')]
+      .find((item) => item.textContent?.includes('B'));
+    if (!folderB) throw new Error('Expected folder B navigation');
+    await click(folderB);
+    expect(scrollToMock.mock.calls[2][0]).toMatchObject({ behavior: 'auto' });
+  });
+
+  test('quick preview is modal, traps focus, restores its opener, and navigates without changing selection', async () => {
     const api = window.photography as unknown as {
       chooseDirectory: ReturnType<typeof vi.fn>;
       getThumbnail: ReturnType<typeof vi.fn>;
@@ -321,12 +417,30 @@ describe('mounted-media import workspace', () => {
 
     const card = document.querySelector<HTMLElement>('[data-file-id="A/clip.MP4"]');
     if (!card) throw new Error('Expected first gallery card');
+    card.focus();
+    expect(document.activeElement).toBe(card);
     await act(async () => {
-      card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       await Promise.resolve();
     });
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('clip.MP4');
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    const closeButton = document.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]');
+    const nextButton = document.querySelector<HTMLButtonElement>('[aria-label="下一个文件"]');
+    const background = document.querySelector<HTMLElement>('.import-selection__body');
+    expect(dialog?.textContent).toContain('clip.MP4');
+    expect(document.activeElement).toBe(closeButton);
+    expect(background?.inert).toBe(true);
+    expect(background?.getAttribute('aria-hidden')).toBe('true');
     expect(checkbox('选择文件 clip.MP4').checked).toBe(false);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
+    });
+    expect(document.activeElement).toBe(nextButton);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(closeButton);
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
@@ -339,6 +453,9 @@ describe('mounted-media import workspace', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(card);
+    expect(background?.inert).toBe(false);
+    expect(background?.hasAttribute('aria-hidden')).toBe(false);
     expect(checkbox('选择文件 clip.MP4').checked).toBe(false);
   });
 });

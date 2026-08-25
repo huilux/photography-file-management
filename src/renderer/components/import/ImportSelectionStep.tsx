@@ -1,4 +1,4 @@
-import { Folder, ScanSearch } from 'lucide-react';
+import { Folder } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ExtensionCount,
@@ -94,6 +94,7 @@ function FolderBranch({
 }
 
 export function ImportSelectionStep({
+  sourceRoot,
   filesById,
   folders,
   extensions,
@@ -101,6 +102,7 @@ export function ImportSelectionStep({
   selected,
   onSelectedChange,
 }: {
+  sourceRoot: string;
   filesById: ReadonlyMap<string, ImportSourceFile>;
   folders: readonly ImportSourceFolderNode[];
   extensions: readonly ExtensionCount[];
@@ -108,21 +110,38 @@ export function ImportSelectionStep({
   selected: ReadonlySet<string>;
   onSelectedChange: (selected: Set<string>) => void;
 }) {
-  const [focusedFolderId, setFocusedFolderId] = useState<string | null>(null);
+  const [folderNavigation, setFolderNavigation] = useState({ id: '', activation: 0 });
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+  const rootFolder = useMemo<ImportSourceFolderNode>(() => {
+    const directFileIds = [...filesById.values()]
+      .filter((file) => file.folderRelativePath === '')
+      .map((file) => file.id);
+    return {
+      id: '',
+      path: sourceRoot,
+      relativePath: '',
+      name: '来源根目录',
+      directFileIds,
+      totalFileCount: filesById.size,
+      totalBytes: [...filesById.values()].reduce((total, file) => total + file.size, 0),
+      extensions: extensions.map((item) => ({ ...item })),
+      children: [...folders],
+    };
+  }, [extensions, filesById, folders, sourceRoot]);
+  const sourceFolders = useMemo(() => [rootFolder], [rootFolder]);
   const index = useMemo(
-    () => createImportSelectionIndex(filesById, folders),
-    [filesById, folders],
+    () => createImportSelectionIndex(filesById, sourceFolders),
+    [filesById, sourceFolders],
   );
   const summary = useMemo(
     () => selectionSummary(selected, index.filesById),
     [index.filesById, selected],
   );
   const orderedFileIds = useMemo(
-    () => buildGalleryRows(filesById, folders, 1).flatMap((row) =>
+    () => buildGalleryRows(filesById, sourceFolders, 1).flatMap((row) =>
       row.kind === 'file-row' ? row.files.map((file) => file.id) : []
     ),
-    [filesById, folders],
+    [filesById, sourceFolders],
   );
   const changeMany = (ids: readonly string[], checked: boolean) => {
     onSelectedChange(setSelected(selected, ids, checked));
@@ -168,30 +187,27 @@ export function ImportSelectionStep({
       <div className="import-selection__body">
         <aside className="import-folder-tree" aria-label="来源文件夹">
           <header><span className="eyebrow">SOURCE TREE</span><strong>文件夹范围</strong></header>
-          {folders.length > 0 ? (
-            <ul>
-              {folders.map((folder) => (
-                <FolderBranch
-                  key={folder.id}
-                  folder={folder}
-                  index={index}
-                  selected={selected}
-                  depth={0}
-                  onSelectionChange={changeMany}
-                  onNavigate={setFocusedFolderId}
-                />
-              ))}
-            </ul>
-          ) : (
-            <div className="import-folder-tree__empty"><ScanSearch size={18} />文件均位于来源根目录</div>
-          )}
+          <ul>
+            <FolderBranch
+              folder={rootFolder}
+              index={index}
+              selected={selected}
+              depth={0}
+              onSelectionChange={changeMany}
+              onNavigate={(id) => setFolderNavigation((current) => ({
+                id,
+                activation: current.activation + 1,
+              }))}
+            />
+          </ul>
         </aside>
 
         <VirtualFolderGallery
           filesById={filesById}
-          folders={folders}
+          folders={sourceFolders}
           selected={selected}
-          focusedFolderId={focusedFolderId}
+          focusedFolderId={folderNavigation.id}
+          folderNavigationActivation={folderNavigation.activation}
           onFileSelectionChange={(fileId, checked) => changeMany([fileId], checked)}
           onOpenPreview={setPreviewFileId}
         />

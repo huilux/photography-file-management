@@ -22,6 +22,7 @@ export function VirtualFolderGallery({
   folders,
   selected,
   focusedFolderId,
+  folderNavigationActivation,
   onFileSelectionChange,
   onOpenPreview,
 }: {
@@ -29,6 +30,7 @@ export function VirtualFolderGallery({
   folders: readonly ImportSourceFolderNode[];
   selected: ReadonlySet<string>;
   focusedFolderId: string | null;
+  folderNavigationActivation: number;
   onFileSelectionChange: (fileId: string, checked: boolean) => void;
   onOpenPreview: (fileId: string) => void;
 }) {
@@ -63,10 +65,16 @@ export function VirtualFolderGallery({
   }, []);
 
   useEffect(() => {
-    if (focusedFolderId === null || !containerRef.current) return;
+    if (focusedFolderId === null || folderNavigationActivation === 0 || !containerRef.current) return;
     const header = rows.find((row) => row.kind === 'folder-header' && row.folder.id === focusedFolderId);
-    if (header) containerRef.current.scrollTo({ top: header.top, behavior: 'smooth' });
-  }, [focusedFolderId, rows]);
+    if (header) {
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+      containerRef.current.scrollTo({
+        top: header.top,
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
+    }
+  }, [focusedFolderId, folderNavigationActivation, rows]);
 
   return (
     <div
@@ -134,7 +142,10 @@ function ImportFileCard({
       data-file-id={file.id}
       tabIndex={0}
       aria-label={`${file.name}，${file.extension || '无后缀'}，${formatBytes(file.size)}`}
-      onDoubleClick={onOpen}
+      onDoubleClick={(event) => {
+        event.currentTarget.focus();
+        onOpen();
+      }}
       onKeyDown={(event) => {
         if (event.key === 'Enter') {
           event.preventDefault();
