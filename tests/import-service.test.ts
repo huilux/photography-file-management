@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ImportPlanRequest, ImportScanEvent } from '../src/shared/contracts';
 import { FileOperationLock } from '../src/main/services/file-operation-lock';
 import { ImportExecutor } from '../src/main/services/import-executor';
@@ -45,7 +45,12 @@ describe('ImportService', () => {
     service.setScanListener((event) => events.push(event));
     const scanId = crypto.randomUUID();
 
-    const started = service.startScan({ scanId, sourceRoot: source, includeHidden: false });
+    const started = await service.startScan({
+      scanId,
+      sourceRoot: source,
+      destinationRoot: destination,
+      includeHidden: false,
+    });
 
     expect(started).toEqual({ scanId, sourceRoot: path.resolve(source) });
     await expect(service.createPlan({
@@ -73,13 +78,19 @@ describe('ImportService', () => {
     await fs.writeFile(path.join(secondSource, 'second.JPG'), 'second');
     const service = new ImportService(storage, new FileOperationLock());
     const firstScanId = crypto.randomUUID();
-    service.startScan({ scanId: firstScanId, sourceRoot: source, includeHidden: false });
+    await service.startScan({
+      scanId: firstScanId,
+      sourceRoot: source,
+      destinationRoot: destination,
+      includeHidden: false,
+    });
     await service.waitForScanForTests(firstScanId);
     const secondScanId = crypto.randomUUID();
 
-    service.startScan({
+    await service.startScan({
       scanId: secondScanId,
       sourceRoot: secondSource,
+      destinationRoot: destination,
       includeHidden: false,
     });
 
@@ -97,7 +108,7 @@ describe('ImportService', () => {
     const events: ImportScanEvent[] = [];
     service.setScanListener((event) => events.push(event));
     const scanId = crypto.randomUUID();
-    service.startScan({ scanId, sourceRoot: source, includeHidden: false });
+    await service.startScan({ scanId, sourceRoot: source, destinationRoot: destination, includeHidden: false });
 
     service.cancelScan(scanId);
     await service.waitForScanForTests(scanId);
@@ -129,7 +140,7 @@ describe('ImportService', () => {
       },
     });
     const scanId = crypto.randomUUID();
-    service.startScan({ scanId, sourceRoot: source, includeHidden: false });
+    await service.startScan({ scanId, sourceRoot: source, destinationRoot: destination, includeHidden: false });
     await service.waitForScanForTests(scanId);
     const request = {
       scanId,
@@ -161,7 +172,7 @@ describe('ImportService', () => {
       },
     });
     const scanId = crypto.randomUUID();
-    service.startScan({ scanId, sourceRoot: source, includeHidden: false });
+    await service.startScan({ scanId, sourceRoot: source, destinationRoot: destination, includeHidden: false });
     await service.waitForScanForTests(scanId);
 
     const planning = service.createPlan({
@@ -176,11 +187,113 @@ describe('ImportService', () => {
     expect(Reflect.get(service, 'plan')).toBeNull();
   });
 
+  it('invalidates only the prepared plan while retaining the completed scan for replanning', async () => {
+    const { storage, source, destination } = await makeFixture();
+    const service = new ImportService(storage, new FileOperationLock());
+    const scanId = crypto.randomUUID();
+    await service.startScan({ scanId, sourceRoot: source, destinationRoot: destination, includeHidden: false });
+    await service.waitForScanForTests(scanId);
+    const request = {
+      scanId,
+      destinationRoot: destination,
+      selectedFileIds: ['A/photo.JPG'],
+    };
+    const first = await service.createPlan(request);
+
+    service.invalidatePlan();
+
+    expect(Reflect.get(service, 'plan')).toBeNull();
+    await expect(service.executePlan(first.id)).resolves.toMatchObject({ status: 'blocked' });
+    await expect(service.createPlan(request)).resolves.toMatchObject({ scanId });
+  });
+
+  it('consumes a prepared plan before asynchronous execution can be repeated', async () => {
+    const { storage, source, destination } = await makeFixture();
+    let releaseCopy!: () => void;
+    const copyGate = new Promise<void>((resolve) => {
+      releaseCopy = resolve;
+    });
+    const executor = new ImportExecutor(storage, new FileOperationLock(), {
+      afterChunk: async () => copyGate,
+    });
+    const service = new ImportService(storage, new FileOperationLock(), {
+      buildPlan: buildImportPlan,
+      executor,
+    });
+    const scanId = crypto.randomUUID();
+    await service.startScan({ scanId, sourceRoot: source, destinationRoot: destination, includeHidden: false });
+    await service.waitForScanForTests(scanId);
+    const plan = await service.createPlan({
+      scanId,
+      destinationRoot: destination,
+      selectedFileIds: ['A/photo.JPG'],
+    });
+
+    const firstExecution = service.executePlan(plan.id);
+    expect(Reflect.get(service, 'plan')).toBeNull();
+    await expect(service.executePlan(plan.id)).resolves.toMatchObject({ status: 'blocked' });
+    releaseCopy();
+    await expect(firstExecution).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  it('rejects physically overlapping source and destination roots before starting a scan', async () => {
+    const { storage, source } = await makeFixture();
+    const destination = path.join(source, 'nested-destination');
+    await fs.mkdir(destination);
+    const service = new ImportService(storage, new FileOperationLock());
+    const events: ImportScanEvent[] = [];
+    service.setScanListener((event) => events.push(event));
+    const scanId = crypto.randomUUID();
+
+    await expect(service.startScan({
+      scanId,
+      sourceRoot: source,
+      destinationRoot: destination,
+      includeHidden: false,
+    })).rejects.toThrow(/不能互相包含/u);
+
+    expect(events).toEqual([]);
+    await expect(service.waitForScanForTests(scanId)).rejects.toThrow(/过期/u);
+  });
+
+  it('honors cancellation while scan-root validation is still pending', async () => {
+    const { storage, source, destination } = await makeFixture();
+    const service = new ImportService(storage, new FileOperationLock());
+    const events: ImportScanEvent[] = [];
+    service.setScanListener((event) => events.push(event));
+    const scanId = crypto.randomUUID();
+
+    const starting = service.startScan({
+      scanId,
+      sourceRoot: source,
+      destinationRoot: destination,
+      includeHidden: false,
+    });
+    service.cancelScan(scanId);
+
+    await expect(starting).rejects.toThrow(/取消/u);
+    expect(events).toEqual([]);
+    await expect(service.waitForScanForTests(scanId)).rejects.toThrow(/过期/u);
+  });
+
+  it('blocks classification-write guards while import recovery is required', async () => {
+    const { storage } = await makeFixture();
+    const lock = new FileOperationLock();
+    const executor = new ImportExecutor(storage, lock);
+    vi.spyOn(executor, 'getRecoverySummary').mockResolvedValue({
+      required: true,
+      destinationRoot: '/photos/recovery-required',
+    });
+    const service = new ImportService(storage, lock, { buildPlan: buildImportPlan, executor });
+
+    await expect(service.assertClassificationWritesAllowed()).rejects.toThrow(/恢复/u);
+  });
+
   it('executes only its current prepared plan and clears that scan after completion', async () => {
     const { storage, source, destination } = await makeFixture();
     const service = new ImportService(storage, new FileOperationLock());
     const scanId = crypto.randomUUID();
-    service.startScan({ scanId, sourceRoot: source, includeHidden: false });
+    await service.startScan({ scanId, sourceRoot: source, destinationRoot: destination, includeHidden: false });
     await service.waitForScanForTests(scanId);
     const plan = await service.createPlan({
       scanId,
@@ -214,7 +327,7 @@ describe('ImportService', () => {
     });
     service = new ImportService(storage, lock, { buildPlan: buildImportPlan, executor });
     const scanId = crypto.randomUUID();
-    service.startScan({ scanId, sourceRoot: source, includeHidden: false });
+    await service.startScan({ scanId, sourceRoot: source, destinationRoot: destination, includeHidden: false });
     await service.waitForScanForTests(scanId);
     const plan = await service.createPlan({
       scanId,

@@ -152,6 +152,7 @@ const importFileIdSchema = z.string().min(1).max(32_768).refine(
 export const importScanStartSchema = z.object({
   scanId: z.string().uuid(),
   sourceRoot: absolutePathSchema,
+  destinationRoot: absolutePathSchema,
   includeHidden: z.boolean(),
 }).strict();
 

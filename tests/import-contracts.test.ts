@@ -56,6 +56,7 @@ describe('import contracts', () => {
     expect(() => parseOrThrow(importScanStartSchema, {
       scanId: crypto.randomUUID(),
       sourceRoot: 'DCIM',
+      destinationRoot: '/photos/batch',
       includeHidden: false,
     })).toThrow('必须使用绝对路径');
     expect(() => parseOrThrow(importPlanRequestSchema, {

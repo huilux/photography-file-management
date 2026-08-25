@@ -24,6 +24,7 @@ const api: PhotographyApi = {
   scanDuplicates: (request) => ipcRenderer.invoke(IPC.duplicatesScan, request),
   startImportScan: (request) => ipcRenderer.invoke(IPC.importScanStart, request),
   cancelImportScan: (scanId) => ipcRenderer.invoke(IPC.importScanCancel, scanId),
+  invalidateImportPlan: () => ipcRenderer.invoke(IPC.importPlanInvalidate),
   createImportPlan: (request) => ipcRenderer.invoke(IPC.importPlan, request),
   executeImport: (planId) => ipcRenderer.invoke(IPC.importExecute, planId),
   stopImport: () => ipcRenderer.invoke(IPC.importStop),

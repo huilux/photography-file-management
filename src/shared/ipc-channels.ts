@@ -12,6 +12,7 @@ export const IPC = {
   importScanStart: 'import:scan-start',
   importScanCancel: 'import:scan-cancel',
   importScanEvent: 'import:scan-event',
+  importPlanInvalidate: 'import:plan-invalidate',
   importPlan: 'import:plan',
   importExecute: 'import:execute',
   importStop: 'import:stop',

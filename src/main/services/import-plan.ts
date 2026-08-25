@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
+import { constants, createReadStream } from 'node:fs';
 import type { Stats } from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -22,6 +23,13 @@ export interface ImportPlanDependencies {
   uuid(): string;
 }
 
+export interface ImportPlanValidationDependencies {
+  openSource(filePath: string): Promise<FileHandle>;
+  accessDirectory(directory: string): Promise<void>;
+  freeBytes(directory: string): Promise<number>;
+  probeHardLinks(directory: string): Promise<boolean>;
+}
+
 interface RootIdentities {
   source: FileIdentity;
   destination: FileIdentity;
@@ -38,6 +46,19 @@ const nodeDependencies: ImportPlanDependencies = {
   probeHardLinks,
   now: () => new Date().toISOString(),
   uuid: randomUUID,
+};
+
+const nodeValidationDependencies: ImportPlanValidationDependencies = {
+  openSource: (filePath) => fs.open(
+    filePath,
+    constants.O_RDONLY | constants.O_NOFOLLOW,
+  ),
+  accessDirectory: (directory) => fs.access(
+    directory,
+    constants.W_OK | constants.X_OK,
+  ),
+  freeBytes: nodeDependencies.freeBytes,
+  probeHardLinks,
 };
 
 export async function hashFile(filePath: string): Promise<string> {
@@ -328,8 +349,36 @@ async function hasOnlyRealDirectoryComponents(root: string, target: string): Pro
   return true;
 }
 
-export async function validateImportPlan(plan: ImportPlan): Promise<ImportIssue[]> {
+async function nearestExistingDirectory(
+  root: string,
+  target: string,
+): Promise<{ path: string; stats: Stats } | null> {
+  if (!isWithin(root, target)) return null;
+  let current = path.resolve(target);
+  while (isWithin(root, current)) {
+    try {
+      const stats = await fs.lstat(current);
+      if (stats.isSymbolicLink() || !stats.isDirectory()) return null;
+      return { path: current, stats };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null;
+    }
+    if (current === root) break;
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
+export async function validateImportPlan(
+  plan: ImportPlan,
+  overrides: Partial<ImportPlanValidationDependencies> = {},
+): Promise<ImportIssue[]> {
+  const deps = { ...nodeValidationDependencies, ...overrides };
   const issues: ImportIssue[] = [];
+  const writableParents = new Set<string>();
+  const targetFilesystems = new Map<number, { directory: string; bytes: number }>();
   const sourceInput = path.resolve(plan.sourceRoot);
   const destinationInput = path.resolve(plan.destinationRoot);
   const sourceDirectory = await resolvedRealDirectory(sourceInput);
@@ -358,8 +407,20 @@ export async function validateImportPlan(plan: ImportPlan): Promise<ImportIssue[
       issues.push(issue('changed-since-plan', '来源父目录已变化或包含符号链接', entry.source));
       continue;
     }
-    const sourceStats = await regularFile(entry.source);
-    if (!sourceStats || !identitiesEqual(identityFromStats(sourceStats), entry.identity)) {
+    let sourceReadable = false;
+    try {
+      const sourceHandle = await deps.openSource(entry.source);
+      try {
+        const sourceStats = await sourceHandle.stat();
+        sourceReadable = sourceStats.isFile()
+          && identitiesEqual(identityFromStats(sourceStats), entry.identity);
+      } finally {
+        await sourceHandle.close();
+      }
+    } catch {
+      sourceReadable = false;
+    }
+    if (!sourceReadable) {
       issues.push(issue('changed-since-plan', '来源文件自生成计划后已经变化', entry.source));
     }
 
@@ -378,12 +439,55 @@ export async function validateImportPlan(plan: ImportPlan): Promise<ImportIssue[
           issues.push(issue('changed-since-plan', '无法重新检查计划复制目标', entry.target));
         }
       }
+      const existingParent = await nearestExistingDirectory(
+        destinationRoot,
+        path.dirname(entry.target),
+      );
+      if (!existingParent) {
+        issues.push(issue('unwritable-target', '无法找到可用的目标父目录', path.dirname(entry.target)));
+      } else {
+        writableParents.add(existingParent.path);
+        const device = Number(existingParent.stats.dev);
+        const group = targetFilesystems.get(device);
+        if (group) group.bytes += entry.identity.size;
+        else targetFilesystems.set(device, {
+          directory: existingParent.path,
+          bytes: entry.identity.size,
+        });
+      }
     } else if (entry.action === 'skip-identical') {
       const targetStats = await regularFile(entry.target);
       if (!targetStats || !entry.targetIdentity
         || !identitiesEqual(identityFromStats(targetStats), entry.targetIdentity)) {
         issues.push(issue('changed-since-plan', '计划跳过的目标文件已变化', entry.target));
       }
+    }
+  }
+
+  const inaccessibleParents = new Set<string>();
+  for (const directory of writableParents) {
+    try {
+      await deps.accessDirectory(directory);
+    } catch {
+      inaccessibleParents.add(directory);
+      issues.push(issue('unwritable-target', '目标父目录不可写', directory));
+    }
+  }
+  for (const filesystem of targetFilesystems.values()) {
+    if (inaccessibleParents.has(filesystem.directory)) continue;
+    try {
+      if (filesystem.bytes > 0 && await deps.freeBytes(filesystem.directory) < filesystem.bytes) {
+        issues.push(issue('insufficient-space', '目标文件系统可用空间不足', filesystem.directory));
+      }
+    } catch {
+      issues.push(issue('insufficient-space', '无法重新确认目标文件系统可用空间', filesystem.directory));
+    }
+    try {
+      if (!await deps.probeHardLinks(filesystem.directory)) {
+        issues.push(issue('hardlink-unsupported', '目标文件系统不支持所需的硬链接操作', filesystem.directory));
+      }
+    } catch {
+      issues.push(issue('hardlink-unsupported', '无法重新确认目标文件系统的硬链接能力', filesystem.directory));
     }
   }
   return issues;

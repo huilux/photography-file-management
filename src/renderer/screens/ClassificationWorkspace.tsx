@@ -233,9 +233,11 @@ function ConfirmationDialog({
 export function ClassificationWorkspace({
   preferences,
   initialRoot,
+  onInitialRootConsumed,
 }: {
   preferences: AppPreferences;
   initialRoot?: string;
+  onInitialRootConsumed?: () => void;
 }) {
   const [step, setStep] = useState(1);
   const [root, setRoot] = useState('');
@@ -291,7 +293,8 @@ export function ClassificationWorkspace({
     if (!initialRoot || loadedInitialRootRef.current === initialRoot) return;
     loadedInitialRootRef.current = initialRoot;
     void loadRoot(initialRoot);
-  }, [initialRoot, loadRoot]);
+    onInitialRootConsumed?.();
+  }, [initialRoot, loadRoot, onInitialRootConsumed]);
 
   async function chooseRoot() {
     const choice = await window.photography.chooseDirectory('选择相机导入目录', root || undefined);

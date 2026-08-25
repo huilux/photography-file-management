@@ -269,6 +269,7 @@ beforeEach(async () => {
       return { scanId: request.scanId, sourceRoot: request.sourceRoot };
     }),
     cancelImportScan: vi.fn(async () => undefined),
+    invalidateImportPlan: vi.fn(async () => undefined),
     onImportScanEvent: vi.fn((nextListener: (event: ImportScanEvent) => void) => {
       listener = nextListener;
       return () => { listener = undefined; };
@@ -324,6 +325,20 @@ beforeEach(async () => {
       height: 480,
       source: 'cache' as const,
     })),
+    getMetadata: vi.fn(async (filePath: string) => ({
+      path: filePath,
+      source: 'ffprobe' as const,
+      summary: [{ group: '视频', label: '时长', value: '01:23' }],
+      fields: [],
+    })),
+    scanSourceFolders: vi.fn(async (request: { root: string }) => ({
+      root: request.root,
+      topLevelFolders: [],
+      rootExtensions: [],
+      warnings: [],
+    })),
+    getUndoSummary: vi.fn(async () => ({ available: false })),
+    onClassificationProgress: vi.fn(() => () => undefined),
   };
   (window as unknown as { photography: PhotographyApi }).photography = api as unknown as PhotographyApi;
 
@@ -336,6 +351,7 @@ beforeEach(async () => {
         setPreferences={() => undefined}
         onOpenClassification={openClassification}
         onExecutionStateChange={() => undefined}
+        onImportRecoveryChange={() => undefined}
       />,
     );
     await Promise.resolve();
@@ -554,6 +570,7 @@ describe('mounted-media import workspace', () => {
     expect(api.startImportScan).toHaveBeenCalledWith({
       scanId,
       sourceRoot: '/media/CARD',
+      destinationRoot: '/photos/2026-08-25-shoot',
       includeHidden: false,
     });
     expect(document.body.textContent).toContain('已发现 1 个文件');
@@ -612,6 +629,27 @@ describe('mounted-media import workspace', () => {
     await click(button('重新扫描'));
     expect(api.startImportScan).toHaveBeenCalledTimes(2);
     expect(api.startImportScan.mock.calls[1][0]).toMatchObject({ includeHidden: true });
+  });
+
+  test('invalidates the prepared main-process plan when selection changes, returning, or unmounting', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      invalidateImportPlan: ReturnType<typeof vi.fn>;
+    };
+    await choosePathsAndScan(api);
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    api.invalidateImportPlan.mockClear();
+
+    await click(checkbox('选择文件 clip.MP4'));
+    expect(api.invalidateImportPlan).toHaveBeenCalledTimes(1);
+    await click(button('检查复制计划'));
+    await click(button('返回挑选'));
+    expect(api.invalidateImportPlan).toHaveBeenCalledTimes(2);
+
+    await act(async () => root?.unmount());
+    root = undefined;
+    expect(api.invalidateImportPlan).toHaveBeenCalledTimes(3);
   });
 
   test('renders the source root as a selectable subtree including root-level files and child folders', async () => {
@@ -745,6 +783,31 @@ describe('mounted-media import workspace', () => {
     expect(background?.inert).toBe(false);
     expect(background?.hasAttribute('aria-hidden')).toBe(false);
     expect(checkbox('选择文件 clip.MP4').checked).toBe(false);
+  });
+
+  test('loads video duration only for visible gallery cards and the opened preview', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      getMetadata: ReturnType<typeof vi.fn>;
+    };
+    await choosePathsAndScan(api);
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const videoCard = document.querySelector<HTMLElement>('[data-file-id="A/clip.MP4"]');
+    expect(videoCard?.textContent).toContain('01:23');
+    expect(api.getMetadata).toHaveBeenCalledWith('/media/CARD/A/clip.MP4');
+
+    await act(async () => {
+      videoCard?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('时长 01:23');
   });
 
   test('reviews exactly the selected IDs and blocks final confirmation when the immutable plan has blocking issues', async () => {
@@ -951,6 +1014,70 @@ describe('mounted-media import workspace', () => {
     expect(openClassification).toHaveBeenCalledWith('/photos/safe-incomplete');
   });
 
+  test('lifts a required stopped-copy recovery gate to App before navigation can resume', async () => {
+    const api = window.photography as unknown as {
+      getPreferences: ReturnType<typeof vi.fn>;
+      getRecoverySummary: ReturnType<typeof vi.fn>;
+      getImportRecoverySummary: ReturnType<typeof vi.fn>;
+      createImportPlan: ReturnType<typeof vi.fn>;
+      executeImport: ReturnType<typeof vi.fn>;
+    };
+    api.createImportPlan.mockResolvedValueOnce(importPlan({
+      entries: Object.freeze([importPlan().entries[0]]),
+      summary: Object.freeze({
+        selected: 1,
+        copy: 1,
+        skipped: 0,
+        conflicts: 0,
+        blocking: 0,
+        selectedBytes: 100,
+        copyBytes: 100,
+        sourceFolders: 1,
+      }),
+    }));
+    api.getImportRecoverySummary
+      .mockResolvedValueOnce({ required: false })
+      .mockResolvedValueOnce({
+        required: true,
+        sourceRoot: '/media/CARD',
+        destinationRoot: '/photos/requires-recovery',
+        completedFiles: 1,
+        totalFiles: 2,
+        needsAttention: true,
+        paths: ['/photos/requires-recovery/A/clip.partial'],
+      });
+    api.executeImport.mockResolvedValueOnce({
+      status: 'stopped',
+      copied: 1,
+      skipped: 0,
+      failed: 0,
+      issues: [],
+      message: '素材复制已停止',
+      destinationRoot: '/photos/requires-recovery',
+    });
+
+    await act(async () => root?.unmount());
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(<App />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await choosePathsAndScan(api as unknown as { chooseDirectory: ReturnType<typeof vi.fn> });
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(button('检查复制计划'));
+    await click(button('最终确认'));
+    await click(button('复制 1 个文件'));
+
+    expect(document.body.textContent).toContain('检测到未完成的素材复制');
+    expect(document.body.textContent).toContain('/photos/requires-recovery/A/clip.partial');
+    expect(document.querySelector('.sidebar')).toBeNull();
+    expect(document.querySelector('.workspace--classify')).toBeNull();
+  });
+
   test('completed copy focuses and announces the result, then hands off its authoritative destination exactly once', async () => {
     const api = window.photography as unknown as {
       chooseDirectory: ReturnType<typeof vi.fn>;
@@ -996,6 +1123,71 @@ describe('mounted-media import workspace', () => {
 
     expect(openClassification).toHaveBeenCalledTimes(1);
     expect(openClassification).toHaveBeenCalledWith('/photos/authoritative-result');
+  });
+
+  test('consumes a classification handoff root once across later workspace remounts', async () => {
+    const api = window.photography as unknown as {
+      getImportRecoverySummary: ReturnType<typeof vi.fn>;
+      createImportPlan: ReturnType<typeof vi.fn>;
+      executeImport: ReturnType<typeof vi.fn>;
+      scanSourceFolders: ReturnType<typeof vi.fn>;
+    };
+    api.createImportPlan.mockResolvedValueOnce(importPlan({
+      entries: Object.freeze([importPlan().entries[0]]),
+      summary: Object.freeze({
+        selected: 1,
+        copy: 1,
+        skipped: 0,
+        conflicts: 0,
+        blocking: 0,
+        selectedBytes: 100,
+        copyBytes: 100,
+        sourceFolders: 1,
+      }),
+    }));
+    api.getImportRecoverySummary.mockResolvedValue({ required: false });
+    api.executeImport.mockResolvedValueOnce({
+      status: 'completed',
+      copied: 1,
+      skipped: 0,
+      failed: 0,
+      issues: [],
+      message: '素材复制完成',
+      destinationRoot: '/photos/one-shot-handoff',
+    });
+
+    await act(async () => root?.unmount());
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(<App />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await choosePathsAndScan(api as unknown as { chooseDirectory: ReturnType<typeof vi.fn> });
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(button('检查复制计划'));
+    await click(button('最终确认'));
+    await click(button('复制 1 个文件'));
+    await click(button('前往导入归类'));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(api.scanSourceFolders).toHaveBeenCalledTimes(1);
+    expect(api.scanSourceFolders).toHaveBeenCalledWith({
+      root: '/photos/one-shot-handoff',
+      includeHidden: false,
+    });
+
+    await click(button('素材导入'));
+    await click(button('导入归类'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(api.scanSourceFolders).toHaveBeenCalledTimes(1);
   });
 
   test('a blocked execution discards the stale prepared plan and returns to selection for replanning', async () => {

@@ -89,7 +89,10 @@ export function App() {
   const [importRecovery, setImportRecovery] = useState<ImportRecoverySummary | null>(null);
   const [startupError, setStartupError] = useState('');
   const [importExecuting, setImportExecuting] = useState(false);
-  const [classificationHandoffRoot, setClassificationHandoffRoot] = useState<string>();
+  const [classificationHandoff, setClassificationHandoff] = useState<{
+    token: string;
+    root: string;
+  }>();
 
   useEffect(() => {
     let active = true;
@@ -134,9 +137,15 @@ export function App() {
   }, [importExecuting, preferences]);
 
   const openClassification = useCallback((destinationRoot: string) => {
-    setClassificationHandoffRoot(destinationRoot);
+    setClassificationHandoff({ token: crypto.randomUUID(), root: destinationRoot });
     void switchWorkspace('classify');
   }, [switchWorkspace]);
+
+  const consumeClassificationHandoff = useCallback((token: string) => {
+    setClassificationHandoff((current) => (
+      current?.token === token ? undefined : current
+    ));
+  }, []);
 
   const finishImportRecovery = useCallback(async (summary: ImportRecoverySummary) => {
     if (!preferences) return;
@@ -324,12 +333,16 @@ export function App() {
               setPreferences={setPreferences}
               onOpenClassification={openClassification}
               onExecutionStateChange={setImportExecuting}
+              onImportRecoveryChange={setImportRecovery}
             />
           ) : null}
           {activeWorkspace === 'classify' ? (
             <ClassificationWorkspace
               preferences={preferences}
-              initialRoot={classificationHandoffRoot}
+              initialRoot={classificationHandoff?.root}
+              onInitialRootConsumed={classificationHandoff
+                ? () => consumeClassificationHandoff(classificationHandoff.token)
+                : undefined}
             />
           ) : null}
           {activeWorkspace === 'duplicates' ? (

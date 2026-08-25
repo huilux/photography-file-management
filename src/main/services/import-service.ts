@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
   ImportExecutionResult,
@@ -12,6 +13,7 @@ import type {
   ImportScanStartRequest,
 } from '../../shared/contracts';
 import type { FileOperationLock } from './file-operation-lock';
+import { isWithin } from './filesystem';
 import { ImportExecutor } from './import-executor';
 import { buildImportPlan } from './import-plan';
 import { scanImportSource, type ImportSourceSnapshot } from './import-scanner';
@@ -28,10 +30,31 @@ const nodeDependencies: ImportServiceDependencies = {
   buildPlan: buildImportPlan,
 };
 
+async function resolveRealDirectory(directory: string): Promise<string> {
+  const input = path.resolve(directory);
+  let inputStats;
+  try {
+    inputStats = await fs.lstat(input);
+  } catch {
+    throw new Error(`目录不可用：${input}`);
+  }
+  if (inputStats.isSymbolicLink() || !inputStats.isDirectory()) {
+    throw new Error(`目录必须是普通真实目录：${input}`);
+  }
+  const realPath = await fs.realpath(input);
+  const realStats = await fs.lstat(realPath);
+  if (realStats.isSymbolicLink() || !realStats.isDirectory()) {
+    throw new Error(`目录必须是普通真实目录：${input}`);
+  }
+  return realPath;
+}
+
 export class ImportService {
   private scanController: AbortController | null = null;
   private scanPromise: Promise<void> | null = null;
   private scanId: string | null = null;
+  private pendingScanId: string | null = null;
+  private scanStartToken = 0;
   private snapshot: ImportSourceSnapshot | null = null;
   private plan: ImportPlan | null = null;
   private planRequestToken = 0;
@@ -59,7 +82,29 @@ export class ImportService {
     this.executor.setProgressListener(listener);
   }
 
-  startScan(request: ImportScanStartRequest): ImportScanStarted {
+  async startScan(request: ImportScanStartRequest): Promise<ImportScanStarted> {
+    const startToken = ++this.scanStartToken;
+    this.pendingScanId = request.scanId;
+    let sourceRoot: string;
+    let destinationRoot: string;
+    try {
+      [sourceRoot, destinationRoot] = await Promise.all([
+        resolveRealDirectory(request.sourceRoot),
+        resolveRealDirectory(request.destinationRoot),
+      ]);
+    } catch (error) {
+      if (this.scanStartToken === startToken && this.pendingScanId === request.scanId) {
+        this.pendingScanId = null;
+      }
+      throw error;
+    }
+    if (this.scanStartToken !== startToken || this.pendingScanId !== request.scanId) {
+      throw new Error('素材扫描已取消');
+    }
+    this.pendingScanId = null;
+    if (isWithin(sourceRoot, destinationRoot) || isWithin(destinationRoot, sourceRoot)) {
+      throw new Error('来源目录和目标目录不能互相包含');
+    }
     this.cancelActiveScan();
     this.snapshot = null;
     this.invalidatePreparedPlan();
@@ -67,7 +112,11 @@ export class ImportService {
     const controller = new AbortController();
     this.scanController = controller;
     this.scanPromise = scanImportSource(
-      request,
+      {
+        scanId: request.scanId,
+        sourceRoot,
+        includeHidden: request.includeHidden,
+      },
       (event) => this.scanListener?.(event),
       controller.signal,
     ).then((snapshot) => {
@@ -91,10 +140,14 @@ export class ImportService {
         this.scanController = null;
       }
     });
-    return { scanId: request.scanId, sourceRoot: path.resolve(request.sourceRoot) };
+    return { scanId: request.scanId, sourceRoot };
   }
 
   cancelScan(scanId: string): void {
+    if (this.pendingScanId === scanId) {
+      this.pendingScanId = null;
+      this.scanStartToken += 1;
+    }
     if (this.scanId !== scanId) return;
     this.scanController?.abort();
     this.snapshot = null;
@@ -145,14 +198,23 @@ export class ImportService {
         destinationRoot: preparedPlan?.destinationRoot ?? '',
       };
     }
+    this.invalidatePreparedPlan();
     const result = await this.executor.execute(preparedPlan);
-    if (
-      this.plan === preparedPlan
-      && (result.status === 'completed' || result.status === 'stopped')
-    ) {
+    if (result.status === 'completed' || result.status === 'stopped') {
       this.clearPreparedState();
     }
     return result;
+  }
+
+  invalidatePlan(): void {
+    this.invalidatePreparedPlan();
+  }
+
+  async assertClassificationWritesAllowed(): Promise<void> {
+    const recovery = await this.getRecoverySummary();
+    if (recovery.required) {
+      throw new Error('素材导入恢复状态尚未处理，不能移动归类文件');
+    }
   }
 
   requestStop(): void {

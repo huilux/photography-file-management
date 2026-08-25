@@ -2,7 +2,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { ImportPlanDependencies } from '../src/main/services/import-plan';
+import type {
+  ImportPlanDependencies,
+  ImportPlanValidationDependencies,
+} from '../src/main/services/import-plan';
 import {
   buildImportPlan,
   hashFile,
@@ -389,6 +392,91 @@ describe('validateImportPlan', () => {
 
     expect(issues).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: 'changed-since-plan', path: target }),
+    ]));
+  });
+
+  test('blocks execution when a selected source identity exists but cannot be opened for reading', async () => {
+    const root = await fixtureRoot();
+    const source = path.join(root, 'source');
+    const destination = path.join(root, 'destination');
+    const sourceFile = await writeFixture(source, '100_PANA/P1001.RW2', 'raw');
+    await fs.mkdir(destination);
+    const snapshot = await snapshotFor(source);
+    const plan = await buildImportPlan(snapshot, {
+      scanId: snapshot.id,
+      destinationRoot: destination,
+      selectedFileIds: ['100_PANA/P1001.RW2'],
+    }, dependencies());
+    const validationDependencies: Partial<ImportPlanValidationDependencies> = {
+      openSource: async () => {
+        const error = new Error('permission denied') as NodeJS.ErrnoException;
+        error.code = 'EACCES';
+        throw error;
+      },
+    };
+
+    const issues = await validateImportPlan(plan, validationDependencies);
+
+    expect(issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'changed-since-plan', path: sourceFile }),
+    ]));
+  });
+
+  test('rechecks writability, space, and hardlinks on the actual existing target parent filesystem', async () => {
+    const root = await fixtureRoot();
+    const source = path.join(root, 'source');
+    const destination = path.join(root, 'destination');
+    const actualParent = path.join(destination, 'mounted-volume');
+    await writeFixture(source, 'mounted-volume/P1001.RW2', 'raw');
+    await fs.mkdir(actualParent, { recursive: true });
+    const snapshot = await snapshotFor(source);
+    const plan = await buildImportPlan(snapshot, {
+      scanId: snapshot.id,
+      destinationRoot: destination,
+      selectedFileIds: ['mounted-volume/P1001.RW2'],
+    }, dependencies());
+    const accessDirectory = vi.fn(async () => undefined);
+    const freeBytes = vi.fn(async () => 0);
+    const probeHardLinks = vi.fn(async () => false);
+
+    const issues = await validateImportPlan(plan, {
+      accessDirectory,
+      freeBytes,
+      probeHardLinks,
+    });
+
+    expect(accessDirectory).toHaveBeenCalledWith(actualParent);
+    expect(freeBytes).toHaveBeenCalledWith(actualParent);
+    expect(probeHardLinks).toHaveBeenCalledWith(actualParent);
+    expect(issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'insufficient-space', path: actualParent }),
+      expect.objectContaining({ code: 'hardlink-unsupported', path: actualParent }),
+    ]));
+  });
+
+  test('blocks when the nearest existing target parent is not writable', async () => {
+    const root = await fixtureRoot();
+    const source = path.join(root, 'source');
+    const destination = path.join(root, 'destination');
+    await writeFixture(source, 'new-folder/P1001.RW2', 'raw');
+    await fs.mkdir(destination);
+    const snapshot = await snapshotFor(source);
+    const plan = await buildImportPlan(snapshot, {
+      scanId: snapshot.id,
+      destinationRoot: destination,
+      selectedFileIds: ['new-folder/P1001.RW2'],
+    }, dependencies());
+
+    const issues = await validateImportPlan(plan, {
+      accessDirectory: async () => {
+        const error = new Error('read only') as NodeJS.ErrnoException;
+        error.code = 'EACCES';
+        throw error;
+      },
+    });
+
+    expect(issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'unwritable-target', path: destination }),
     ]));
   });
 });

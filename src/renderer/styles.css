@@ -4039,6 +4039,14 @@ button.diff-file:hover {
   font-size: 0.54rem;
 }
 
+.import-file-card__meta .video-duration:not(:empty)::before {
+  content: ' · ';
+}
+
+.video-duration {
+  white-space: nowrap;
+}
+
 .import-selection-summary {
   position: relative;
   z-index: 2;

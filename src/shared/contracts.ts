@@ -153,10 +153,14 @@ export interface ImportSourceFolderNode {
   children: ImportSourceFolderNode[];
 }
 
-export interface ImportScanStartRequest {
+export interface ImportScanSourceRequest {
   scanId: string;
   sourceRoot: string;
   includeHidden: boolean;
+}
+
+export interface ImportScanStartRequest extends ImportScanSourceRequest {
+  destinationRoot: string;
 }
 
 export interface ImportScanStarted {
@@ -459,6 +463,7 @@ export interface PhotographyApi {
   scanDuplicates(request: DuplicateScanRequest): Promise<DuplicateScanResult>;
   startImportScan(request: ImportScanStartRequest): Promise<ImportScanStarted>;
   cancelImportScan(scanId: string): Promise<void>;
+  invalidateImportPlan(): Promise<void>;
   createImportPlan(request: ImportPlanRequest): Promise<ImportPlan>;
   executeImport(planId: string): Promise<ImportExecutionResult>;
   stopImport(): Promise<void>;

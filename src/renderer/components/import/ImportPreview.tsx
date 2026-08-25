@@ -4,6 +4,7 @@ import type { ImportSourceFile } from '../../../shared/contracts';
 import { formatBytes, formatDate } from '../../lib/format';
 import { Thumbnail } from '../Thumbnail';
 import { IconButton } from '../Ui';
+import { VideoDuration } from './VideoDuration';
 
 export function ImportPreview({
   orderedFileIds,
@@ -129,6 +130,7 @@ export function ImportPreview({
         <code>{file.relativePath}</code>
         <span>{file.extension || '无后缀'}</span>
         <span>{formatBytes(file.size)}</span>
+        {file.kind === 'video' ? <VideoDuration path={file.path} labelled /> : null}
         <span>{formatDate(file.mtimeMs)}</span>
       </footer>
     </div>

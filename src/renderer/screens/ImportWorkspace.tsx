@@ -118,11 +118,13 @@ export function ImportWorkspace({
   setPreferences,
   onOpenClassification,
   onExecutionStateChange,
+  onImportRecoveryChange,
 }: {
   preferences: AppPreferences;
   setPreferences: Dispatch<SetStateAction<AppPreferences | null>>;
   onOpenClassification: (destinationRoot: string) => void;
   onExecutionStateChange: (executing: boolean) => void;
+  onImportRecoveryChange: (summary: ImportRecoverySummary) => void;
 }) {
   const [state, dispatch] = useReducer(workspaceReducer, initialState);
   const [sourceRoot, setSourceRoot] = useState('');
@@ -156,6 +158,7 @@ export function ImportWorkspace({
     });
     return () => {
       unsubscribe();
+      void window.photography.invalidateImportPlan();
       if (scanningRef.current && activeScanIdRef.current) {
         void window.photography.cancelImportScan(activeScanIdRef.current);
       }
@@ -183,6 +186,11 @@ export function ImportWorkspace({
     setRecoverySummary(null);
     setStopping(false);
     dispatch({ type: 'reset-scope' });
+    try {
+      await window.photography.invalidateImportPlan();
+    } catch (caught) {
+      dispatch({ type: 'error', message: errorMessage(caught) });
+    }
     if (oldScanId) {
       try {
         await window.photography.cancelImportScan(oldScanId);
@@ -190,6 +198,14 @@ export function ImportWorkspace({
         dispatch({ type: 'error', message: errorMessage(caught) });
       }
     }
+  }
+
+  function invalidatePlanOnly() {
+    planRequestRef.current += 1;
+    setPlan(null);
+    void window.photography.invalidateImportPlan().catch((caught) => {
+      dispatch({ type: 'error', phase: 'selection', message: errorMessage(caught) });
+    });
   }
 
   function changeSource(path: string) {
@@ -220,7 +236,12 @@ export function ImportWorkspace({
     setSelected(new Set());
     dispatch({ type: 'scan-started', scanId });
     try {
-      await window.photography.startImportScan({ scanId, sourceRoot, includeHidden });
+      await window.photography.startImportScan({
+        scanId,
+        sourceRoot,
+        destinationRoot,
+        includeHidden,
+      });
     } catch (caught) {
       if (activeScanIdRef.current !== scanId) return;
       activeScanIdRef.current = null;
@@ -275,21 +296,22 @@ export function ImportWorkspace({
         destinationRoot: plan.destinationRoot,
       };
     }
-    if (next.status !== 'completed') {
+    let nextRecoverySummary: ImportRecoverySummary = { required: false };
+    if (next.status === 'stopped' || next.status === 'failed') {
       try {
-        setRecoverySummary(await window.photography.getImportRecoverySummary());
+        nextRecoverySummary = await window.photography.getImportRecoverySummary();
       } catch {
-        setRecoverySummary({
+        nextRecoverySummary = {
           required: true,
           sourceRoot: plan.sourceRoot,
           destinationRoot: next.destinationRoot,
           needsAttention: true,
           paths: [],
-        });
+        };
       }
-    } else {
-      setRecoverySummary({ required: false });
     }
+    setRecoverySummary(nextRecoverySummary);
+    onImportRecoveryChange(nextRecoverySummary);
     setResult(next);
     dispatch({ type: 'phase', phase: 'result' });
     onExecutionStateChange(false);
@@ -379,7 +401,10 @@ export function ImportWorkspace({
             extensions={state.extensions}
             issues={state.issues}
             selected={selected}
-            onSelectedChange={setSelected}
+            onSelectedChange={(nextSelected) => {
+              setSelected(nextSelected);
+              invalidatePlanOnly();
+            }}
           />
           <div className="import-plan-launch">
             <span>计划检查会逐项确认目标，不会写入或覆盖任何文件。</span>
@@ -401,7 +426,7 @@ export function ImportWorkspace({
         <ImportPlanStep
           plan={plan}
           onBack={() => {
-            setPlan(null);
+            invalidatePlanOnly();
             dispatch({ type: 'phase', phase: 'selection' });
           }}
           onExecute={() => void executePlan()}
@@ -419,7 +444,7 @@ export function ImportWorkspace({
           onOpenDestination={(root) => void window.photography.openPath(root)}
           onOpenClassification={onOpenClassification}
           onReplan={() => {
-            setPlan(null);
+            invalidatePlanOnly();
             setProgress(null);
             setResult(null);
             setRecoverySummary(null);

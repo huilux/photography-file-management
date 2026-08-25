@@ -120,6 +120,9 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.importScanCancel, async (_event, raw: unknown) => {
     services.importer.cancelScan(parseOrThrow(importScanCancelSchema, raw));
   });
+  ipcMain.handle(IPC.importPlanInvalidate, async () => {
+    services.importer.invalidatePlan();
+  });
   ipcMain.handle(IPC.importPlan, async (_event, raw: unknown) =>
     services.importer.createPlan(parseOrThrow(importPlanRequestSchema, raw)),
   );
@@ -139,14 +142,18 @@ export function registerIpcHandlers(
       parseOrThrow(classificationPlanRequestSchema, raw),
     ),
   );
-  ipcMain.handle(IPC.classificationExecute, async (_event, raw: unknown) =>
-    services.classification.executePlan(parseOrThrow(z.string().uuid(), raw)),
-  );
+  ipcMain.handle(IPC.classificationExecute, async (_event, raw: unknown) => {
+    await services.importer.assertClassificationWritesAllowed();
+    return services.classification.executePlan(parseOrThrow(z.string().uuid(), raw));
+  });
   ipcMain.handle(IPC.classificationStop, async () => {
     services.classification.requestStop();
   });
   ipcMain.handle(IPC.undoSummary, async () => services.classification.getUndoSummary());
-  ipcMain.handle(IPC.undoExecute, async () => services.classification.undoLast());
+  ipcMain.handle(IPC.undoExecute, async () => {
+    await services.importer.assertClassificationWritesAllowed();
+    return services.classification.undoLast();
+  });
   ipcMain.handle(IPC.undoDiscard, async () => services.classification.discardUndo());
   ipcMain.handle(IPC.recoverySummary, async () =>
     services.classification.getRecoverySummary(),

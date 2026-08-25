@@ -8,7 +8,7 @@ import type {
   FileIdentity,
   ImportIssue,
   ImportScanEvent,
-  ImportScanStartRequest,
+  ImportScanSourceRequest,
   ImportSourceFile,
   ImportSourceFolderNode,
 } from '../../shared/contracts';
@@ -90,7 +90,7 @@ function emptyIdentity(): FileIdentity {
 }
 
 export async function scanImportSource(
-  request: ImportScanStartRequest,
+  request: ImportScanSourceRequest,
   emit: (event: ImportScanEvent) => void,
   signal: AbortSignal,
   scannerFs: ImportScannerFs = nodeScannerFs,

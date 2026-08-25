@@ -15,6 +15,7 @@ import {
 import type { ImportProjectionIndex } from '../../lib/import-selection';
 import { formatBytes } from '../../lib/format';
 import { Thumbnail } from '../Thumbnail';
+import { VideoDuration } from './VideoDuration';
 
 const CARD_WIDTH = 184;
 
@@ -178,7 +179,12 @@ function ImportFileCard({
       </div>
       <div className="import-file-card__meta">
         <strong title={file.name}>{file.name}</strong>
-        <small>{formatBytes(file.size)}</small>
+        <small>
+          {formatBytes(file.size)}
+          {file.kind === 'video' ? (
+            <VideoDuration path={file.path} lazy root={galleryRef} />
+          ) : null}
+        </small>
       </div>
     </article>
   );
