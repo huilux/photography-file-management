@@ -85,7 +85,8 @@ export function App() {
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
   const [recovery, setRecovery] = useState<RecoverySummary | null>(null);
   const [startupError, setStartupError] = useState('');
-  const [, setImportExecuting] = useState(false);
+  const [importExecuting, setImportExecuting] = useState(false);
+  const [classificationHandoffRoot, setClassificationHandoffRoot] = useState<string>();
 
   useEffect(() => {
     let active = true;
@@ -114,7 +115,7 @@ export function App() {
   const ActiveWorkspaceIcon = activeNavigation.icon;
 
   const switchWorkspace = useCallback(async (workspace: WorkspaceId) => {
-    if (!preferences || workspace === preferences.lastWorkspace) return;
+    if (!preferences || importExecuting || workspace === preferences.lastWorkspace) return;
     const optimistic = { ...preferences, lastWorkspace: workspace };
     setPreferences(optimistic);
     try {
@@ -125,7 +126,12 @@ export function App() {
     } catch {
       setPreferences(preferences);
     }
-  }, [preferences]);
+  }, [importExecuting, preferences]);
+
+  const openClassification = useCallback((destinationRoot: string) => {
+    setClassificationHandoffRoot(destinationRoot);
+    void switchWorkspace('classify');
+  }, [switchWorkspace]);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -192,6 +198,7 @@ export function App() {
                   item.id === 'settings' ? 'nav-item--settings' : ''
                 }`}
                 onClick={() => void switchWorkspace(item.id)}
+                disabled={importExecuting}
                 aria-current={active ? 'page' : undefined}
                 aria-keyshortcuts={`Alt+${index + 1}`}
               >
@@ -277,12 +284,15 @@ export function App() {
             <ImportWorkspace
               preferences={preferences}
               setPreferences={setPreferences}
-              onOpenClassification={() => undefined}
+              onOpenClassification={openClassification}
               onExecutionStateChange={setImportExecuting}
             />
           ) : null}
           {activeWorkspace === 'classify' ? (
-            <ClassificationWorkspace preferences={preferences} />
+            <ClassificationWorkspace
+              preferences={preferences}
+              initialRoot={classificationHandoffRoot}
+            />
           ) : null}
           {activeWorkspace === 'duplicates' ? (
             <DuplicatesWorkspace

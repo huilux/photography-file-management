@@ -19,7 +19,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppPreferences,
   ClassificationExecutionResult,
@@ -232,8 +232,10 @@ function ConfirmationDialog({
 
 export function ClassificationWorkspace({
   preferences,
+  initialRoot,
 }: {
   preferences: AppPreferences;
+  initialRoot?: string;
 }) {
   const [step, setStep] = useState(1);
   const [root, setRoot] = useState('');
@@ -254,23 +256,17 @@ export function ClassificationWorkspace({
   const [confirming, setConfirming] = useState(false);
   const [undoConfirming, setUndoConfirming] = useState(false);
   const [error, setError] = useState('');
+  const loadedInitialRootRef = useRef<string | undefined>(undefined);
 
-  useEffect(() => {
-    void window.photography.getUndoSummary().then(setUndo);
-    return window.photography.onClassificationProgress(setProgress);
-  }, []);
-
-  async function chooseRoot() {
-    const choice = await window.photography.chooseDirectory('选择相机导入目录', root || undefined);
-    if (!choice) return;
+  const loadRoot = useCallback(async (directory: string) => {
     setDetecting(true);
     setError('');
     try {
       const scan = await window.photography.scanSourceFolders({
-        root: choice.path,
+        root: directory,
         includeHidden: false,
       });
-      setRoot(choice.path);
+      setRoot(directory);
       setFolderTree(scan.topLevelFolders);
       setRootExtensions(scan.rootExtensions);
       setScanWarnings(scan.warnings);
@@ -284,6 +280,23 @@ export function ClassificationWorkspace({
     } finally {
       setDetecting(false);
     }
+  }, []);
+
+  useEffect(() => {
+    void window.photography.getUndoSummary().then(setUndo);
+    return window.photography.onClassificationProgress(setProgress);
+  }, []);
+
+  useEffect(() => {
+    if (!initialRoot || loadedInitialRootRef.current === initialRoot) return;
+    loadedInitialRootRef.current = initialRoot;
+    void loadRoot(initialRoot);
+  }, [initialRoot, loadRoot]);
+
+  async function chooseRoot() {
+    const choice = await window.photography.chooseDirectory('选择相机导入目录', root || undefined);
+    if (!choice) return;
+    await loadRoot(choice.path);
   }
 
   function addRule() {

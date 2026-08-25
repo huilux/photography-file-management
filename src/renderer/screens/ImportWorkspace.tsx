@@ -1,4 +1,4 @@
-import { HardDriveDownload } from 'lucide-react';
+import { ArrowRight, HardDriveDownload } from 'lucide-react';
 import {
   useEffect,
   useReducer,
@@ -10,14 +10,19 @@ import {
 import type {
   AppPreferences,
   ExtensionCount,
+  ImportExecutionResult,
   ImportIssue,
+  ImportPlan,
+  ImportProgress,
   ImportScanEvent,
   ImportSourceFile,
   ImportSourceFolderNode,
 } from '../../shared/contracts';
+import { ImportExecutionStep } from '../components/import/ImportExecutionStep';
 import { ImportPathStep } from '../components/import/ImportPathStep';
+import { ImportPlanStep } from '../components/import/ImportPlanStep';
 import { ImportSelectionStep } from '../components/import/ImportSelectionStep';
-import { EmptyState, Notice } from '../components/Ui';
+import { Button, EmptyState, Notice, Spinner } from '../components/Ui';
 import { errorMessage, formatBytes } from '../lib/format';
 
 export type ImportWorkspacePhase =
@@ -45,8 +50,9 @@ interface ImportWorkspaceState {
 type ImportWorkspaceAction =
   | { type: 'scan-started'; scanId: string }
   | { type: 'scan-event'; event: ImportScanEvent }
+  | { type: 'phase'; phase: ImportWorkspacePhase }
   | { type: 'reset-scope' }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string; phase?: ImportWorkspacePhase };
 
 const initialState: ImportWorkspaceState = {
   phase: 'paths',
@@ -71,8 +77,9 @@ function workspaceReducer(
       scanId: action.scanId,
     };
   }
+  if (action.type === 'phase') return { ...state, phase: action.phase, error: '' };
   if (action.type === 'reset-scope') return { ...initialState };
-  if (action.type === 'error') return { ...state, phase: 'paths', error: action.message };
+  if (action.type === 'error') return { ...state, phase: action.phase ?? 'paths', error: action.message };
 
   const event = action.event;
   if (event.scanId !== state.scanId) return state;
@@ -108,7 +115,7 @@ function workspaceReducer(
 export function ImportWorkspace({
   preferences,
   setPreferences,
-  onOpenClassification: _onOpenClassification,
+  onOpenClassification,
   onExecutionStateChange,
 }: {
   preferences: AppPreferences;
@@ -121,13 +128,21 @@ export function ImportWorkspace({
   const [destinationRoot, setDestinationRoot] = useState('');
   const [includeHidden, setIncludeHidden] = useState(preferences.importer.includeHidden);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [plan, setPlan] = useState<ImportPlan | null>(null);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  const [result, setResult] = useState<ImportExecutionResult | null>(null);
+  const [stopping, setStopping] = useState(false);
   const activeScanIdRef = useRef<string | null>(null);
+  const planRequestRef = useRef(0);
   const scanningRef = useRef(false);
   const scannedBeforeRef = useRef(false);
 
   useEffect(() => {
     onExecutionStateChange(false);
+    return () => onExecutionStateChange(false);
   }, [onExecutionStateChange]);
+
+  useEffect(() => window.photography.onImportProgress(setProgress), []);
 
   useEffect(() => {
     const unsubscribe = window.photography.onImportScanEvent((event) => {
@@ -155,10 +170,15 @@ export function ImportWorkspace({
   }
 
   async function invalidateScope() {
+    planRequestRef.current += 1;
     const oldScanId = activeScanIdRef.current;
     activeScanIdRef.current = null;
     scanningRef.current = false;
     setSelected(new Set());
+    setPlan(null);
+    setProgress(null);
+    setResult(null);
+    setStopping(false);
     dispatch({ type: 'reset-scope' });
     if (oldScanId) {
       try {
@@ -210,9 +230,68 @@ export function ImportWorkspace({
     await invalidateScope();
   }
 
+  async function buildPlan() {
+    if (!activeScanIdRef.current || selected.size === 0) return;
+    const requestId = ++planRequestRef.current;
+    const requestedScanId = activeScanIdRef.current;
+    dispatch({ type: 'phase', phase: 'planning' });
+    try {
+      const next = await window.photography.createImportPlan({
+        scanId: requestedScanId,
+        destinationRoot,
+        selectedFileIds: [...selected],
+      });
+      if (requestId !== planRequestRef.current || requestedScanId !== activeScanIdRef.current) return;
+      setPlan(next);
+      dispatch({ type: 'phase', phase: 'plan' });
+    } catch (caught) {
+      if (requestId !== planRequestRef.current) return;
+      dispatch({ type: 'error', phase: 'selection', message: errorMessage(caught) });
+    }
+  }
+
+  async function executePlan() {
+    if (!plan) return;
+    setProgress(null);
+    setResult(null);
+    setStopping(false);
+    dispatch({ type: 'phase', phase: 'executing' });
+    onExecutionStateChange(true);
+    try {
+      const next = await window.photography.executeImport(plan.id);
+      setResult(next);
+      dispatch({ type: 'phase', phase: 'result' });
+    } catch (caught) {
+      setResult({
+        status: 'failed',
+        copied: 0,
+        skipped: plan.summary.skipped,
+        failed: 1,
+        issues: [],
+        message: errorMessage(caught),
+        destinationRoot: plan.destinationRoot,
+      });
+      dispatch({ type: 'phase', phase: 'result' });
+    } finally {
+      onExecutionStateChange(false);
+      setStopping(false);
+    }
+  }
+
+  async function stopImport() {
+    if (stopping) return;
+    setStopping(true);
+    try {
+      await window.photography.stopImport();
+    } catch (caught) {
+      dispatch({ type: 'error', phase: 'executing', message: errorMessage(caught) });
+      setStopping(false);
+    }
+  }
+
   const pathPhase = state.phase === 'scanning'
     ? 'scanning'
-    : state.phase === 'selection'
+    : state.phase === 'selection' || state.phase === 'planning' || state.phase === 'plan'
       ? 'selection'
       : 'paths';
   const activeStep = state.phase === 'selection'
@@ -236,21 +315,27 @@ export function ImportWorkspace({
           );
         })}
       </ol>
-      <ImportPathStep
-        preferences={preferences}
-        sourceRoot={sourceRoot}
-        destinationRoot={destinationRoot}
-        includeHidden={includeHidden}
-        phase={pathPhase}
-        scannedBefore={scannedBeforeRef.current}
-        onSourceChange={changeSource}
-        onDestinationChange={changeDestination}
-        onHiddenChange={changeHidden}
-        onScan={() => void startScan()}
-        onCancel={() => void cancelScan()}
-      />
+      {state.phase !== 'executing' && state.phase !== 'result' ? (
+        <ImportPathStep
+          preferences={preferences}
+          sourceRoot={sourceRoot}
+          destinationRoot={destinationRoot}
+          includeHidden={includeHidden}
+          phase={pathPhase}
+          scannedBefore={scannedBeforeRef.current}
+          onSourceChange={changeSource}
+          onDestinationChange={changeDestination}
+          onHiddenChange={changeHidden}
+          onScan={() => void startScan()}
+          onCancel={() => void cancelScan()}
+        />
+      ) : null}
 
-      {state.error ? <Notice tone="danger" title="无法扫描素材来源">{state.error}</Notice> : null}
+      {state.error ? (
+        <Notice tone="danger" title={state.phase === 'paths' ? '无法扫描素材来源' : '无法继续素材导入'}>
+          {state.error}
+        </Notice>
+      ) : null}
 
       {state.phase === 'scanning' ? (
         <div className="import-scan-stage" aria-live="polite">
@@ -268,14 +353,52 @@ export function ImportWorkspace({
       ) : null}
 
       {state.phase === 'selection' ? (
-        <ImportSelectionStep
-          sourceRoot={sourceRoot}
-          filesById={state.filesById}
-          folders={state.folders}
-          extensions={state.extensions}
-          issues={state.issues}
-          selected={selected}
-          onSelectedChange={setSelected}
+        <div className="import-selection-stage">
+          <ImportSelectionStep
+            sourceRoot={sourceRoot}
+            filesById={state.filesById}
+            folders={state.folders}
+            extensions={state.extensions}
+            issues={state.issues}
+            selected={selected}
+            onSelectedChange={setSelected}
+          />
+          <div className="import-plan-launch">
+            <span>计划检查会逐项确认目标，不会写入或覆盖任何文件。</span>
+            <Button tone="primary" disabled={selected.size === 0} onClick={() => void buildPlan()}>
+              检查复制计划<ArrowRight size={17} />
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {state.phase === 'planning' ? (
+        <div className="import-planning">
+          <Spinner label="正在检查无覆盖复制计划" />
+          <p>核对目标冲突、可写性和磁盘空间。</p>
+        </div>
+      ) : null}
+
+      {state.phase === 'plan' && plan ? (
+        <ImportPlanStep
+          plan={plan}
+          onBack={() => {
+            setPlan(null);
+            dispatch({ type: 'phase', phase: 'selection' });
+          }}
+          onExecute={() => void executePlan()}
+        />
+      ) : null}
+
+      {(state.phase === 'executing' || state.phase === 'result') && plan ? (
+        <ImportExecutionStep
+          plan={plan}
+          progress={progress}
+          result={result}
+          stopping={stopping}
+          onStop={() => void stopImport()}
+          onOpenDestination={() => void window.photography.openPath(plan.destinationRoot)}
+          onOpenClassification={() => onOpenClassification(plan.destinationRoot)}
         />
       ) : null}
     </div>

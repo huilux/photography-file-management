@@ -6,6 +6,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type {
   AppPreferences,
+  ImportExecutionResult,
+  ImportPlan,
+  ImportProgress,
   ImportScanEvent,
   ImportSourceFile,
   ImportSourceFolderNode,
@@ -16,8 +19,10 @@ import { ImportWorkspace } from '../src/renderer/screens/ImportWorkspace';
 
 const scanId = '10101010-1010-4010-8010-101010101010';
 let listener: ((event: ImportScanEvent) => void) | undefined;
+let progressListener: ((progress: ImportProgress) => void) | undefined;
 let root: Root | undefined;
 let scrollToMock: ReturnType<typeof vi.fn>;
+let openClassification: ReturnType<typeof vi.fn>;
 
 const initialPreferences: AppPreferences = {
   lastWorkspace: 'import',
@@ -116,6 +121,35 @@ function completeEvent(): ImportScanEvent {
   };
 }
 
+function importPlan(overrides: Partial<ImportPlan> = {}): ImportPlan {
+  const identity = { size: 100, mtimeMs: 1_700_000_000_000, ino: 1, dev: 1 };
+  return Object.freeze({
+    id: '20202020-2020-4020-8020-202020202020',
+    scanId,
+    sourceRoot: '/media/CARD',
+    destinationRoot: '/photos/2026-08-25-shoot',
+    createdAt: '2026-08-25T03:00:00.000Z',
+    entries: Object.freeze([
+      { id: 'copy', fileId: files.aVideo.id, source: files.aVideo.path, relativePath: files.aVideo.relativePath, target: '/photos/2026-08-25-shoot/A/clip.MP4', action: 'copy' as const, identity },
+      { id: 'skip', fileId: files.raw.id, source: files.raw.path, relativePath: files.raw.relativePath, target: '/photos/2026-08-25-shoot/A/sub/stem.RW2', action: 'skip-identical' as const, identity },
+      { id: 'conflict', fileId: files.jpeg.id, source: files.jpeg.path, relativePath: files.jpeg.relativePath, target: '/photos/2026-08-25-shoot/A/sub/stem.JPG', action: 'conflict' as const, identity },
+    ]),
+    foldersToCreate: Object.freeze(['/photos/2026-08-25-shoot/A', '/photos/2026-08-25-shoot/A/sub']),
+    issues: Object.freeze([]),
+    summary: Object.freeze({
+      selected: 3,
+      copy: 1,
+      skipped: 1,
+      conflicts: 1,
+      blocking: 0,
+      selectedBytes: 700,
+      copyBytes: 100,
+      sourceFolders: 2,
+    }),
+    ...overrides,
+  });
+}
+
 function button(name: string): HTMLButtonElement {
   const match = [...document.querySelectorAll<HTMLButtonElement>('button')]
     .find((item) => item.textContent?.includes(name));
@@ -143,6 +177,13 @@ async function emit(event: ImportScanEvent): Promise<void> {
   });
 }
 
+async function emitProgress(progress: ImportProgress): Promise<void> {
+  await act(async () => {
+    progressListener?.(progress);
+    await Promise.resolve();
+  });
+}
+
 async function choosePathsAndScan(api: {
   chooseDirectory: ReturnType<typeof vi.fn>;
 }): Promise<void> {
@@ -155,6 +196,8 @@ async function choosePathsAndScan(api: {
 beforeEach(async () => {
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   listener = undefined;
+  progressListener = undefined;
+  openClassification = vi.fn();
   vi.stubGlobal('crypto', { randomUUID: () => scanId });
   scrollToMock = vi.fn(function (this: HTMLElement, options: ScrollToOptions) {
     this.scrollTop = options.top ?? this.scrollTop;
@@ -219,6 +262,22 @@ beforeEach(async () => {
       listener = nextListener;
       return () => { listener = undefined; };
     }),
+    createImportPlan: vi.fn(async () => importPlan()),
+    executeImport: vi.fn(async (): Promise<ImportExecutionResult> => ({
+      status: 'completed',
+      copied: 1,
+      skipped: 1,
+      failed: 0,
+      issues: [],
+      message: '素材复制完成',
+      destinationRoot: '/photos/2026-08-25-shoot',
+    })),
+    stopImport: vi.fn(async () => undefined),
+    showInFolder: vi.fn(async () => undefined),
+    onImportProgress: vi.fn((nextListener: (progress: ImportProgress) => void) => {
+      progressListener = nextListener;
+      return () => { progressListener = undefined; };
+    }),
     updatePreferences: vi.fn(async (patch: PreferencesPatch) => ({
       ...initialPreferences,
       importer: { ...initialPreferences.importer, ...patch.importer },
@@ -239,7 +298,7 @@ beforeEach(async () => {
       <ImportWorkspace
         preferences={initialPreferences}
         setPreferences={() => undefined}
-        onOpenClassification={() => undefined}
+        onOpenClassification={openClassification}
         onExecutionStateChange={() => undefined}
       />,
     );
@@ -457,5 +516,166 @@ describe('mounted-media import workspace', () => {
     expect(background?.inert).toBe(false);
     expect(background?.hasAttribute('aria-hidden')).toBe(false);
     expect(checkbox('选择文件 clip.MP4').checked).toBe(false);
+  });
+
+  test('reviews exactly the selected IDs and blocks final confirmation when the immutable plan has blocking issues', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      createImportPlan: ReturnType<typeof vi.fn>;
+    };
+    const blockedPlan = importPlan({
+      issues: Object.freeze([{
+        id: 'blocking-space',
+        severity: 'blocking',
+        code: 'insufficient-space',
+        message: '目标磁盘空间不足，至少还需要 2 GB',
+        path: '/photos/2026-08-25-shoot',
+      }]),
+      summary: Object.freeze({
+        selected: 3,
+        copy: 1,
+        skipped: 1,
+        conflicts: 1,
+        blocking: 1,
+        selectedBytes: 700,
+        copyBytes: 100,
+        sourceFolders: 2,
+      }),
+    });
+    api.createImportPlan.mockResolvedValueOnce(blockedPlan);
+
+    await choosePathsAndScan(api);
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(checkbox('选择文件 stem.RW2'));
+    await click(checkbox('选择文件 stem.JPG'));
+    await click(button('检查复制计划'));
+
+    expect(api.createImportPlan).toHaveBeenCalledWith({
+      scanId,
+      destinationRoot: '/photos/2026-08-25-shoot',
+      selectedFileIds: ['A/clip.MP4', 'A/sub/stem.RW2', 'A/sub/stem.JPG'],
+    });
+    expect(document.body.textContent).toContain('复制1');
+    expect(document.body.textContent).toContain('相同跳过1');
+    expect(document.body.textContent).toContain('冲突1');
+    expect(document.body.textContent).toContain('目标磁盘空间不足，至少还需要 2 GB');
+    expect(button('最终确认').disabled).toBe(true);
+  });
+
+  test('locks selection during copy, stops with completed counts intact, and requires acceptance before classification handoff', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      createImportPlan: ReturnType<typeof vi.fn>;
+      executeImport: ReturnType<typeof vi.fn>;
+      stopImport: ReturnType<typeof vi.fn>;
+      getThumbnail: ReturnType<typeof vi.fn>;
+    };
+    const safePlan = importPlan({
+      entries: Object.freeze([{ ...importPlan().entries[0], id: 'copy-258' }]),
+      summary: Object.freeze({
+        selected: 260,
+        copy: 258,
+        skipped: 2,
+        conflicts: 0,
+        blocking: 0,
+        selectedBytes: 1_048_576_000,
+        copyBytes: 943_718_400,
+        sourceFolders: 7,
+      }),
+    });
+    api.createImportPlan.mockResolvedValueOnce(safePlan);
+    let finishExecution: ((result: ImportExecutionResult) => void) | undefined;
+    api.executeImport.mockImplementationOnce(() => new Promise((resolve) => {
+      finishExecution = resolve;
+    }));
+
+    await choosePathsAndScan(api);
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(button('检查复制计划'));
+    await click(button('最终确认'));
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain('/media/CARD');
+    expect(dialog?.textContent).toContain('/photos/2026-08-25-shoot');
+    expect(dialog?.textContent).toContain('来源文件会保留');
+    expect(dialog?.textContent).toContain('绝不覆盖');
+    expect(button('复制 258 个文件')).toBe(document.activeElement);
+    await click(button('复制 258 个文件'));
+
+    expect(api.executeImport).toHaveBeenCalledWith(safePlan.id);
+    expect(document.querySelector('.import-selection')).toBeNull();
+    const thumbnailCallsAtExecution = api.getThumbnail.mock.calls.length;
+    await emitProgress({
+      phase: 'copying',
+      completedFiles: 80,
+      totalFiles: 258,
+      copiedBytes: 314_572_800,
+      totalBytes: 943_718_400,
+      currentRelativePath: 'A/clip.MP4',
+      bytesPerSecond: 52_428_800,
+    });
+    expect(document.body.textContent).toContain('80 / 258');
+    expect(document.body.textContent).toContain('50.0 MB/s');
+    expect(api.getThumbnail).toHaveBeenCalledTimes(thumbnailCallsAtExecution);
+    expect(document.querySelectorAll('.import-execution .button').length).toBe(1);
+    await click(button('停止导入'));
+    expect(api.stopImport).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishExecution?.({
+        status: 'stopped',
+        copied: 80,
+        skipped: 2,
+        failed: 0,
+        issues: [],
+        message: '素材复制已停止；已完成文件保留，当前半成品已清理',
+        destinationRoot: '/photos/2026-08-25-shoot',
+      });
+      await Promise.resolve();
+    });
+    expect(document.body.textContent).toContain('已复制80');
+    expect(document.body.textContent).toContain('未开始178');
+    expect(document.body.textContent).toContain('已跳过2');
+    expect(document.body.textContent).toContain('源文件仍在原处');
+    expect(document.body.textContent).not.toContain('前往导入归类');
+    await click(button('接受当前结果'));
+    await click(button('前往导入归类'));
+    expect(openClassification).toHaveBeenCalledTimes(1);
+    expect(openClassification).toHaveBeenCalledWith('/photos/2026-08-25-shoot');
+  });
+
+  test('completed copy hands the destination to classification exactly once', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      createImportPlan: ReturnType<typeof vi.fn>;
+    };
+    api.createImportPlan.mockResolvedValueOnce(importPlan({
+      entries: Object.freeze([importPlan().entries[0]]),
+      summary: Object.freeze({
+        selected: 1,
+        copy: 1,
+        skipped: 0,
+        conflicts: 0,
+        blocking: 0,
+        selectedBytes: 100,
+        copyBytes: 100,
+        sourceFolders: 1,
+      }),
+    }));
+    await choosePathsAndScan(api);
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(button('检查复制计划'));
+    await click(button('最终确认'));
+    await click(button('复制 1 个文件'));
+    await click(button('前往导入归类'));
+
+    expect(openClassification).toHaveBeenCalledTimes(1);
+    expect(openClassification).toHaveBeenCalledWith('/photos/2026-08-25-shoot');
   });
 });
