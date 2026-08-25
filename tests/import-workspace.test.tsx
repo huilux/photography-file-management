@@ -1,6 +1,8 @@
 /**
  * @vitest-environment jsdom
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -17,6 +19,13 @@ import type {
 } from '../src/shared/contracts';
 import { App } from '../src/renderer/App';
 import { ImportWorkspace } from '../src/renderer/screens/ImportWorkspace';
+
+const rendererStyleSheet = document.createElement('style');
+rendererStyleSheet.textContent = fs.readFileSync(
+  path.join(process.cwd(), 'src/renderer/styles.css'),
+  'utf8',
+);
+document.head.append(rendererStyleSheet);
 
 const scanId = '10101010-1010-4010-8010-101010101010';
 let listener: ((event: ImportScanEvent) => void) | undefined;
@@ -342,6 +351,50 @@ afterEach(async () => {
 });
 
 describe('mounted-media import workspace', () => {
+  test('keeps recovery actions reachable in a small viewport with many attention paths', async () => {
+    const api = window.photography as unknown as {
+      getImportRecoverySummary: ReturnType<typeof vi.fn>;
+    };
+    const paths = Array.from(
+      { length: 60 },
+      (_, index) => `/photos/recovery-batch/folder-${index}/material-${index}.partial`,
+    );
+    vi.stubGlobal('innerHeight', 480);
+    api.getImportRecoverySummary.mockResolvedValueOnce({
+      required: true,
+      sourceRoot: '/media/CARD',
+      destinationRoot: '/photos/recovery-batch',
+      completedFiles: 20,
+      totalFiles: 80,
+      updatedAt: '2026-08-25T03:05:00.000Z',
+      needsAttention: true,
+      paths,
+    });
+
+    await act(async () => root?.unmount());
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(<App />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const card = document.querySelector<HTMLElement>('.recovery-card');
+    const pathList = document.querySelector<HTMLElement>('.recovery-paths');
+    if (!card || !pathList) throw new Error('recovery layout was not rendered');
+    expect(pathList.children).toHaveLength(60);
+    expect(pathList.tabIndex).toBe(0);
+    expect(getComputedStyle(pathList).overflowY).toBe('auto');
+    expect(getComputedStyle(pathList).maxHeight).not.toBe('');
+    expect(getComputedStyle(pathList).maxHeight).not.toBe('none');
+    expect(getComputedStyle(card).overflowY).toBe('auto');
+    expect(getComputedStyle(card).maxHeight).not.toBe('');
+    expect(getComputedStyle(card).maxHeight).not.toBe('none');
+    expect(button('重新检查').disabled).toBe(false);
+    expect(button('放弃恢复记录').disabled).toBe(false);
+  });
+
   test('gates startup on import recovery, preserves attention paths, and clears only after a clear recheck', async () => {
     const api = window.photography as unknown as {
       chooseDirectory: ReturnType<typeof vi.fn>;

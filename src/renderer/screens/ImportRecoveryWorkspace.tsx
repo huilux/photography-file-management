@@ -97,7 +97,11 @@ export function ImportRecoveryWorkspace({
           </Notice>
         ) : null}
         {paths.length > 0 && currentSummary.needsAttention ? (
-          <ul className="recovery-paths" aria-label="需要人工检查的路径">
+          <ul
+            className="recovery-paths"
+            aria-label="需要人工检查的路径"
+            tabIndex={0}
+          >
             {paths.map((path) => <li key={path}><code>{path}</code></li>)}
           </ul>
         ) : null}

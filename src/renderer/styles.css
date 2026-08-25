@@ -3387,12 +3387,14 @@ button.diff-file:hover {
 .recovery-card {
   position: relative;
   width: min(650px, 100%);
+  max-height: calc(100vh - 56px);
   padding: 32px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
   background: #11181d;
   box-shadow: var(--shadow);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .recovery-card::after {
@@ -3420,6 +3422,24 @@ button.diff-file:hover {
 .recovery-card__lead {
   color: var(--muted);
   font-size: 0.82rem;
+}
+
+.recovery-paths {
+  display: grid;
+  gap: 6px;
+  max-height: min(26vh, 180px);
+  margin: 10px 0 0;
+  padding: 9px 12px 9px 30px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #0d1317;
+  scrollbar-gutter: stable;
+}
+
+.recovery-paths li::marker {
+  color: var(--red);
 }
 
 .recovery-warning {
