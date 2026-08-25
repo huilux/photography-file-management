@@ -1,6 +1,7 @@
 import {
   ArchiveRestore,
   Files,
+  FolderDown,
   FolderInput,
   Images,
   PanelsTopLeft,
@@ -18,6 +19,7 @@ import { DuplicatesWorkspace } from './screens/DuplicatesWorkspace';
 import { ReconcileWorkspace } from './screens/ReconcileWorkspace';
 import { RecoveryWorkspace } from './screens/RecoveryWorkspace';
 import { SettingsWorkspace } from './screens/SettingsWorkspace';
+import { ImportWorkspace } from './screens/ImportWorkspace';
 import { errorMessage } from './lib/format';
 import { Spinner } from './components/Ui';
 
@@ -46,11 +48,19 @@ const navigation: Array<{
     icon: Images,
   },
   {
+    id: 'import',
+    label: '素材导入',
+    hint: '从介质安全复制',
+    description: '扫描已挂载来源，挑选文件，并在确认后安全复制到电脑。',
+    shortcut: 'Alt 3',
+    icon: FolderDown,
+  },
+  {
     id: 'classify',
     label: '导入归类',
     hint: '移动前先检查',
     description: '先生成移动计划，确认无冲突后再整理新导入的素材。',
-    shortcut: 'Alt 3',
+    shortcut: 'Alt 4',
     icon: FolderInput,
   },
   {
@@ -58,7 +68,7 @@ const navigation: Array<{
     label: '重复检查',
     hint: '逐字节复核',
     description: '递归识别内容完全相同的文件，不自动删除任何副本。',
-    shortcut: 'Alt 4',
+    shortcut: 'Alt 5',
     icon: Files,
   },
   {
@@ -66,7 +76,7 @@ const navigation: Array<{
     label: '设置',
     hint: '附属文件规则',
     description: '调整附属文件识别规则，不改变磁盘上的素材。',
-    shortcut: 'Alt 5',
+    shortcut: 'Alt 6',
     icon: Settings,
   },
 ];
@@ -75,6 +85,7 @@ export function App() {
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
   const [recovery, setRecovery] = useState<RecoverySummary | null>(null);
   const [startupError, setStartupError] = useState('');
+  const [, setImportExecuting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -222,10 +233,15 @@ export function App() {
           </div>
           <div
             className={`workspace-heading__safety workspace-heading__safety--${
-              activeWorkspace === 'classify' ? 'write' : 'safe'
+              activeWorkspace === 'classify' || activeWorkspace === 'import' ? 'write' : 'safe'
             }`}
           >
-            {activeWorkspace === 'classify' ? (
+            {activeWorkspace === 'import' ? (
+              <>
+                <FolderDown size={16} />
+                <span><small>来源只读</small><strong>确认后复制到电脑</strong></span>
+              </>
+            ) : activeWorkspace === 'classify' ? (
               <>
                 <FolderInput size={16} />
                 <span><small>操作模式</small><strong>确认后移动文件</strong></span>
@@ -255,6 +271,14 @@ export function App() {
             <BrowserWorkspace
               preferences={preferences}
               setPreferences={setPreferences}
+            />
+          ) : null}
+          {activeWorkspace === 'import' ? (
+            <ImportWorkspace
+              preferences={preferences}
+              setPreferences={setPreferences}
+              onOpenClassification={() => undefined}
+              onExecutionStateChange={setImportExecuting}
             />
           ) : null}
           {activeWorkspace === 'classify' ? (

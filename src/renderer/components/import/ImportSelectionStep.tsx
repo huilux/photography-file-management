@@ -1,0 +1,217 @@
+import { Folder, ScanSearch } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  ExtensionCount,
+  ImportIssue,
+  ImportSourceFile,
+  ImportSourceFolderNode,
+} from '../../../shared/contracts';
+import {
+  createImportSelectionIndex,
+  selectionState,
+  selectionSummary,
+  setSelected,
+  type SelectionState,
+} from '../../lib/import-selection';
+import { buildGalleryRows } from '../../lib/import-gallery';
+import { formatBytes } from '../../lib/format';
+import { Notice } from '../Ui';
+import { ImportPreview } from './ImportPreview';
+import { VirtualFolderGallery } from './VirtualFolderGallery';
+
+function TriStateCheckbox({
+  state,
+  label,
+  onChange,
+}: {
+  state: SelectionState;
+  label: string;
+  onChange: (checked: boolean) => void;
+}) {
+  const ref = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = state === 'partial';
+  }, [state]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label={label}
+      checked={state === 'all'}
+      onChange={(event) => onChange(event.target.checked)}
+    />
+  );
+}
+
+function FolderBranch({
+  folder,
+  index,
+  selected,
+  depth,
+  onSelectionChange,
+  onNavigate,
+}: {
+  folder: ImportSourceFolderNode;
+  index: ReturnType<typeof createImportSelectionIndex>;
+  selected: ReadonlySet<string>;
+  depth: number;
+  onSelectionChange: (ids: readonly string[], checked: boolean) => void;
+  onNavigate: (folderId: string) => void;
+}) {
+  const ids = index.byFolderSubtree.get(folder.id) ?? [];
+  const state = selectionState(selected, ids);
+  return (
+    <li>
+      <div className={`import-folder-node is-${state}`} style={{ paddingInlineStart: 9 + depth * 14 }}>
+        <TriStateCheckbox
+          state={state}
+          label={`选择文件夹 ${folder.name}`}
+          onChange={(checked) => onSelectionChange(ids, checked)}
+        />
+        <button type="button" onClick={() => onNavigate(folder.id)}>
+          <Folder size={14} />
+          <span>{folder.name}</span>
+          <small>{folder.directFileIds.length} / {folder.totalFileCount}</small>
+        </button>
+      </div>
+      {folder.children.length > 0 ? (
+        <ul>
+          {folder.children.map((child) => (
+            <FolderBranch
+              key={child.id}
+              folder={child}
+              index={index}
+              selected={selected}
+              depth={depth + 1}
+              onSelectionChange={onSelectionChange}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
+
+export function ImportSelectionStep({
+  filesById,
+  folders,
+  extensions,
+  issues,
+  selected,
+  onSelectedChange,
+}: {
+  filesById: ReadonlyMap<string, ImportSourceFile>;
+  folders: readonly ImportSourceFolderNode[];
+  extensions: readonly ExtensionCount[];
+  issues: readonly ImportIssue[];
+  selected: ReadonlySet<string>;
+  onSelectedChange: (selected: Set<string>) => void;
+}) {
+  const [focusedFolderId, setFocusedFolderId] = useState<string | null>(null);
+  const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+  const index = useMemo(
+    () => createImportSelectionIndex(filesById, folders),
+    [filesById, folders],
+  );
+  const summary = useMemo(
+    () => selectionSummary(selected, index.filesById),
+    [index.filesById, selected],
+  );
+  const orderedFileIds = useMemo(
+    () => buildGalleryRows(filesById, folders, 1).flatMap((row) =>
+      row.kind === 'file-row' ? row.files.map((file) => file.id) : []
+    ),
+    [filesById, folders],
+  );
+  const changeMany = (ids: readonly string[], checked: boolean) => {
+    onSelectedChange(setSelected(selected, ids, checked));
+  };
+
+  return (
+    <section className="import-selection" aria-label="选择要复制的素材">
+      <div className="import-contact-rail" aria-label="本次接触印样范围">
+        <span><small>SOURCE</small><strong>{folders.length} 个顶层目录</strong></span>
+        <span><small>FORMAT</small><strong>{extensions.length} 种实际格式</strong></span>
+        <span className={summary.files > 0 ? 'is-live' : ''}>
+          <small>SELECTED</small><strong>{summary.files} / {filesById.size}</strong>
+        </span>
+      </div>
+
+      <div className="import-extension-strip" aria-label="按实际格式选择">
+        <span className="eyebrow">FORMAT SCOPE</span>
+        <div>
+          {extensions.map((item) => {
+            const ids = index.byExtension.get(item.extension) ?? [];
+            const state = selectionState(selected, ids);
+            return (
+              <label key={item.extension} className={`import-extension-chip is-${state}`}>
+                <TriStateCheckbox
+                  state={state}
+                  label={`选择格式 ${item.extension}（${item.count} 个文件）`}
+                  onChange={(checked) => changeMany(ids, checked)}
+                />
+                <strong>{item.extension}</strong>
+                <span>{item.count}</span>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+
+      {issues.length > 0 ? (
+        <Notice tone={issues.some((issue) => issue.severity === 'blocking') ? 'danger' : 'warning'} title="扫描注意事项">
+          本次扫描记录了 {issues.length} 个问题；阻止项需要解决后重新扫描。
+        </Notice>
+      ) : null}
+
+      <div className="import-selection__body">
+        <aside className="import-folder-tree" aria-label="来源文件夹">
+          <header><span className="eyebrow">SOURCE TREE</span><strong>文件夹范围</strong></header>
+          {folders.length > 0 ? (
+            <ul>
+              {folders.map((folder) => (
+                <FolderBranch
+                  key={folder.id}
+                  folder={folder}
+                  index={index}
+                  selected={selected}
+                  depth={0}
+                  onSelectionChange={changeMany}
+                  onNavigate={setFocusedFolderId}
+                />
+              ))}
+            </ul>
+          ) : (
+            <div className="import-folder-tree__empty"><ScanSearch size={18} />文件均位于来源根目录</div>
+          )}
+        </aside>
+
+        <VirtualFolderGallery
+          filesById={filesById}
+          folders={folders}
+          selected={selected}
+          focusedFolderId={focusedFolderId}
+          onFileSelectionChange={(fileId, checked) => changeMany([fileId], checked)}
+          onOpenPreview={setPreviewFileId}
+        />
+      </div>
+
+      <footer className="import-selection-summary" aria-live="polite">
+        <span><small>当前挑选</small><strong>已选 {summary.files} 个文件</strong></span>
+        <span><small>复制体积</small><strong>{formatBytes(summary.bytes)}</strong></span>
+        <p>尚未复制。选择完成后将检查无覆盖复制计划。</p>
+      </footer>
+
+      {previewFileId ? (
+        <ImportPreview
+          orderedFileIds={orderedFileIds}
+          filesById={filesById}
+          activeFileId={previewFileId}
+          onActiveFileChange={setPreviewFileId}
+          onClose={() => setPreviewFileId(null)}
+        />
+      ) : null}
+    </section>
+  );
+}
