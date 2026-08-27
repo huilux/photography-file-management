@@ -539,15 +539,13 @@ export function ReconcileWorkspace({
   }
 
   async function executeDeletion() {
-    if (!pendingDeletion) return;
+    if (!pendingDeletion || !result) return;
     setDeleting(true);
     setError('');
     try {
       const request: ReconcileDeleteRequest = {
-        directoryA,
-        directoryB,
+        planId: result.planId,
         paths: pendingDeletion.files.map((file) => file.path),
-        sidecarExtensions: preferences.sidecarExtensions,
       };
       const response = await window.photography.reconcileDelete(request);
       setResult((current) =>
@@ -593,6 +591,7 @@ export function ReconcileWorkspace({
           directoryB,
           extensionsA: nextA,
           extensionsB: nextB,
+          sidecarExtensions: preferences.sidecarExtensions,
         }),
         window.photography.updatePreferences({
           reconcile: {
@@ -806,8 +805,8 @@ export function ReconcileWorkspace({
             <span className="eyebrow">删除确认</span>
             <h2>{pendingDeletion.headline}</h2>
             <p>
-              文件将移入系统回收站，清空回收站前都可以找回，不会直接从磁盘抹除。同名主体的附属文件（例如
-              XMP）会一并移入。
+              文件将移入系统回收站，清空回收站前都可以找回，不会直接从磁盘抹除。能够唯一归属的附属文件（例如
+              XMP）会一并移入；归属不明确的附属文件保持原位。
             </p>
             <dl>
               <div>

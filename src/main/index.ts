@@ -5,6 +5,7 @@ import { registerIpcHandlers } from './ipc';
 import { ClassificationService } from './services/classification';
 import { FileOperationLock } from './services/file-operation-lock';
 import { ImportService } from './services/import-service';
+import { ReconcileService } from './services/reconcile';
 import { PreferencesStore } from './services/preferences';
 import { createThumbnailCache } from './services/thumbnail-cache';
 import { createThumbnailQueue } from './services/thumbnail-queue';
@@ -98,6 +99,7 @@ app.whenReady().then(() => {
       preferences: new PreferencesStore(storageDirectory),
       classification: new ClassificationService(storageDirectory, fileOperationLock),
       importer: importService,
+      reconcile: new ReconcileService(fileOperationLock),
       thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
     },
   );

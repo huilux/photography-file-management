@@ -2,9 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import {
-  deleteReconcileFiles,
-} from '../src/main/services/reconcile';
+import { ReconcileService } from '../src/main/services/reconcile';
+import { FileOperationLock } from '../src/main/services/file-operation-lock';
 
 const temporaryDirectories: string[] = [];
 
@@ -43,124 +42,382 @@ afterEach(async () => {
   );
 });
 
-describe('deleteReconcileFiles', () => {
-  test('删除媒体文件时把同名主体的附属文件一并移入回收站', async () => {
-    const directoryA = await makeTemporaryDirectory('a');
-    const directoryB = await makeTemporaryDirectory('b');
+describe('ReconcileService deletion plans', () => {
+  test('目录扫描不完整时不签发可执行的删除计划', async () => {
+    const directoryA = await makeTemporaryDirectory('warning-a');
+    const directoryB = await makeTemporaryDirectory('warning-b');
+    const service = new ReconcileService(
+      new FileOperationLock(),
+      async (directory) => ({
+        files: [],
+        warnings: directory === directoryA
+          ? [{ path: path.join(directoryA, 'BROKEN.xmp'), reason: 'permission denied' }]
+          : [],
+      }),
+    );
+
+    await expect(service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: ['XMP'],
+    })).rejects.toThrow(/目录扫描不完整/u);
+  });
+
+  test('删除媒体文件时把唯一归属的附属文件一并移入回收站', async () => {
+    const directoryA = await makeTemporaryDirectory('sidecars-a');
+    const directoryB = await makeTemporaryDirectory('sidecars-b');
     const media = await writeFixture(directoryA, 'PANA2392.JPG');
     const exactSidecar = await writeFixture(directoryA, 'PANA2392.JPG.xmp');
     const stemSidecar = await writeFixture(directoryA, 'PANA2392.xmp');
-    const keptB = await writeFixture(directoryB, 'PANA2392.RW2');
-    const keeperSpy = await createTrashSpy();
+    const keptB = await writeFixture(directoryB, 'PANA2393.RW2');
+    const spy = await createTrashSpy();
+    const service = new ReconcileService(new FileOperationLock());
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: ['XMP'],
+    });
 
-    const result = await deleteReconcileFiles(
-      {
-        directoryA,
-        directoryB,
-        paths: [media],
-        sidecarExtensions: ['XMP'],
-      },
-      keeperSpy.trashFile,
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [media] },
+      spy.trashFile,
     );
 
-    expect(result.failures).toEqual([]);
-    expect(result.deletedPaths).toEqual([media, exactSidecar, stemSidecar]);
-    expect(keeperSpy.trashed[0]).toBe(media);
-    await expect(fs.access(media)).rejects.toThrow();
-    await expect(fs.access(exactSidecar)).rejects.toThrow();
-    await expect(fs.access(stemSidecar)).rejects.toThrow();
+    expect(deletion.failures).toEqual([]);
+    expect(deletion.deletedPaths).toEqual([media, exactSidecar, stemSidecar]);
     await expect(fs.access(keptB)).resolves.toBeUndefined();
   });
 
-  test('同一批次内的重复路径只处理一次', async () => {
+  test('同一批次内的重复计划路径只处理一次', async () => {
     const directoryA = await makeTemporaryDirectory('dedupe-a');
     const directoryB = await makeTemporaryDirectory('dedupe-b');
     const media = await writeFixture(directoryA, 'IMG_001.JPG');
     const spy = await createTrashSpy();
+    const service = new ReconcileService(new FileOperationLock());
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: [],
+    });
 
-    const result = await deleteReconcileFiles(
-      {
-        directoryA,
-        directoryB,
-        paths: [media, media],
-        sidecarExtensions: [],
-      },
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [media, media] },
       spy.trashFile,
     );
 
-    expect(result.deletedPaths).toEqual([media]);
-    expect(result.failures).toEqual([]);
+    expect(deletion).toEqual({ deletedPaths: [media], failures: [] });
     expect(spy.trashed).toEqual([media]);
   });
 
-  test('不在两个对账目录中的路径被拒绝且不影响其余处理', async () => {
-    const directoryA = await makeTemporaryDirectory('guard-a');
-    const directoryB = await makeTemporaryDirectory('guard-b');
-    const elsewhere = await makeTemporaryDirectory('elsewhere');
+  test('主体名附属文件属于同名 RAW 时不随 JPG 删除', async () => {
+    const directoryA = await makeTemporaryDirectory('ambiguous-owner-a');
+    const directoryB = await makeTemporaryDirectory('ambiguous-owner-b');
+    const jpeg = await writeFixture(directoryA, 'PANA4001.JPG');
+    const raw = await writeFixture(directoryA, 'PANA4001.RW2');
+    const rawSidecar = await writeFixture(directoryA, 'PANA4001.xmp');
+    const spy = await createTrashSpy();
+    const service = new ReconcileService(new FileOperationLock());
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: ['XMP'],
+    });
+
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [jpeg] },
+      spy.trashFile,
+    );
+
+    expect(deletion).toEqual({ deletedPaths: [jpeg], failures: [] });
+    await expect(fs.access(raw)).resolves.toBeUndefined();
+    await expect(fs.access(rawSidecar)).resolves.toBeUndefined();
+  });
+
+  test('Darktable 版本化附属文件随对应 RAW 删除', async () => {
+    const directoryA = await makeTemporaryDirectory('darktable-sidecar-a');
+    const directoryB = await makeTemporaryDirectory('darktable-sidecar-b');
+    const raw = await writeFixture(directoryA, 'PANA4100.RW2');
+    const sidecar = await writeFixture(directoryA, 'PANA4100_01.RW2.xmp');
+    const spy = await createTrashSpy();
+    const service = new ReconcileService(new FileOperationLock());
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['RW2'],
+      extensionsB: ['JPG'],
+      sidecarExtensions: ['XMP'],
+    });
+
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [raw] },
+      spy.trashFile,
+    );
+
+    expect(deletion).toEqual({ deletedPaths: [raw, sidecar], failures: [] });
+  });
+
+  test('拒绝删除未出现在主进程对账计划中的路径', async () => {
+    const directoryA = await makeTemporaryDirectory('plan-scope-a');
+    const directoryB = await makeTemporaryDirectory('plan-scope-b');
+    const elsewhere = await makeTemporaryDirectory('plan-scope-outside');
+    await writeFixture(directoryA, 'ONLY_A.JPG');
     const outside = await writeFixture(elsewhere, 'OUTSIDE.JPG');
-    const inside = await writeFixture(directoryA, 'INSIDE.JPG');
-    const spy = await createTrashSpy();
+    const trashed: string[] = [];
+    const service = new ReconcileService(new FileOperationLock());
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: ['XMP'],
+    });
 
-    const result = await deleteReconcileFiles(
-      {
-        directoryA,
-        directoryB,
-        paths: [outside, inside],
-        sidecarExtensions: [],
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [outside] },
+      async (filePath) => {
+        trashed.push(filePath);
       },
-      spy.trashFile,
     );
 
-    expect(result.failures).toEqual([
-      { path: outside, reason: expect.stringContaining('不在') },
+    expect(trashed).toEqual([]);
+    expect(deletion.deletedPaths).toEqual([]);
+    expect(deletion.failures).toEqual([
+      { path: outside, reason: expect.stringContaining('对账计划') },
     ]);
-    expect(result.deletedPaths).toEqual([inside]);
-    await expect(fs.access(outside)).resolves.toBeUndefined();
   });
 
-  test('附属文件作为显式目标时只删除其自身，不牵连同主体媒体文件', async () => {
-    const directoryA = await makeTemporaryDirectory('sidecar-target-a');
-    const directoryB = await makeTemporaryDirectory('sidecar-target-b');
-    const sidecar = await writeFixture(directoryA, 'PANA2392.xmp');
-    const rawKept = await writeFixture(directoryA, 'PANA2392.RW2');
-    const spy = await createTrashSpy();
+  test('已匹配行的文件不进入主进程删除授权计划', async () => {
+    const directoryA = await makeTemporaryDirectory('matched-plan-a');
+    const directoryB = await makeTemporaryDirectory('matched-plan-b');
+    const matchedJpeg = await writeFixture(directoryA, 'MATCHED.JPG');
+    await writeFixture(directoryB, 'MATCHED.RW2');
+    const trashed: string[] = [];
+    const service = new ReconcileService(new FileOperationLock());
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: [],
+    });
 
-    const result = await deleteReconcileFiles(
-      {
-        directoryA,
-        directoryB,
-        paths: [sidecar],
-        sidecarExtensions: ['XMP'],
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [matchedJpeg] },
+      async (filePath) => {
+        trashed.push(filePath);
       },
-      spy.trashFile,
     );
 
-    expect(result.deletedPaths).toEqual([sidecar]);
-    expect(result.failures).toEqual([]);
-    await expect(fs.access(rawKept)).resolves.toBeUndefined();
+    expect(trashed).toEqual([]);
+    expect(deletion.deletedPaths).toEqual([]);
+    expect(deletion.failures).toEqual([
+      { path: matchedJpeg, reason: expect.stringContaining('对账计划') },
+    ]);
+    await expect(fs.access(matchedJpeg)).resolves.toBeUndefined();
   });
 
-  test('单个文件回收失败时记录原因并继续处理其余文件', async () => {
-    const directoryA = await makeTemporaryDirectory('partial-a');
-    const directoryB = await makeTemporaryDirectory('partial-b');
-    const missing = path.join(directoryA, 'GONE.JPG');
-    const present = await writeFixture(directoryA, 'KEEP2.JPG');
-    const other = await writeFixture(directoryB, 'OTHER.RW2');
-    const spy = await createTrashSpy();
+  test('文件在扫描后发生变化时拒绝删除当前路径内容', async () => {
+    const directoryA = await makeTemporaryDirectory('changed-identity-a');
+    const directoryB = await makeTemporaryDirectory('changed-identity-b');
+    const media = await writeFixture(directoryA, 'CHANGED.JPG', 'before');
+    const trashed: string[] = [];
+    const service = new ReconcileService(new FileOperationLock());
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: ['XMP'],
+    });
+    await fs.writeFile(media, 'after with different size');
 
-    const result = await deleteReconcileFiles(
-      {
-        directoryA,
-        directoryB,
-        paths: [missing, present, other],
-        sidecarExtensions: [],
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [media] },
+      async (filePath) => {
+        trashed.push(filePath);
       },
-      spy.trashFile,
     );
 
-    expect(result.deletedPaths).toEqual([present, other]);
-    expect(result.failures).toHaveLength(1);
-    expect(result.failures[0]?.path).toBe(missing);
-    expect(spy.trashed).toEqual([missing, present, other]);
+    expect(trashed).toEqual([]);
+    expect(deletion.deletedPaths).toEqual([]);
+    expect(deletion.failures).toEqual([
+      { path: media, reason: expect.stringContaining('发生变化') },
+    ]);
+    await expect(fs.readFile(media, 'utf8')).resolves.toBe('after with different size');
+  });
+
+  test.each([
+    ['缺失', async (media: string) => fs.rm(media)],
+    [
+      '目录',
+      async (media: string) => {
+        await fs.rm(media);
+        await fs.mkdir(media);
+      },
+    ],
+    [
+      '符号链接',
+      async (media: string) => {
+        await fs.rm(media);
+        const replacement = `${media}.replacement`;
+        await fs.writeFile(replacement, 'replacement');
+        await fs.symlink(replacement, media);
+      },
+    ],
+  ])('扫描后目标变为%s时拒绝调用回收站', async (_label, mutate) => {
+    const directoryA = await makeTemporaryDirectory('unsafe-target-a');
+    const directoryB = await makeTemporaryDirectory('unsafe-target-b');
+    const media = await writeFixture(directoryA, 'UNSAFE.JPG');
+    const trashed: string[] = [];
+    const service = new ReconcileService(new FileOperationLock());
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: [],
+    });
+    await mutate(media);
+
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [media] },
+      async (filePath) => {
+        trashed.push(filePath);
+      },
+    );
+
+    expect(trashed).toEqual([]);
+    expect(deletion.deletedPaths).toEqual([]);
+    expect(deletion.failures).toEqual([
+      { path: media, reason: expect.any(String) },
+    ]);
+  });
+
+  test('其他文件写操作持有全局锁时拒绝开始删除', async () => {
+    const directoryA = await makeTemporaryDirectory('locked-delete-a');
+    const directoryB = await makeTemporaryDirectory('locked-delete-b');
+    const media = await writeFixture(directoryA, 'LOCKED.JPG');
+    const lock = new FileOperationLock();
+    const service = new ReconcileService(lock);
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: ['XMP'],
+    });
+    const release = lock.acquire('classification');
+
+    await expect(
+      service.delete({ planId: result.planId, paths: [media] }, async () => undefined),
+    ).rejects.toThrow(/已有文件操作/u);
+    await expect(fs.access(media)).resolves.toBeUndefined();
+    release?.();
+  });
+
+  test('回收站单文件失败时继续其余目标并在批次后释放锁', async () => {
+    const directoryA = await makeTemporaryDirectory('partial-trash-a');
+    const directoryB = await makeTemporaryDirectory('partial-trash-b');
+    const failed = await writeFixture(directoryA, 'FAILED.JPG');
+    const completed = await writeFixture(directoryB, 'COMPLETED.RW2');
+    const lock = new FileOperationLock();
+    const service = new ReconcileService(lock);
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: ['XMP'],
+    });
+
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [failed, completed] },
+      async (filePath) => {
+        if (filePath === failed) throw new Error('trash unavailable');
+        await fs.rm(filePath);
+      },
+    );
+
+    expect(deletion.deletedPaths).toEqual([completed]);
+    expect(deletion.failures).toEqual([
+      { path: failed, reason: 'trash unavailable' },
+    ]);
+    await expect(fs.access(failed)).resolves.toBeUndefined();
+    await expect(fs.access(completed)).rejects.toThrow();
+    expect(lock.currentOwner).toBeNull();
+  });
+
+  test('主体文件回收失败时保留其附属文件并继续其他素材', async () => {
+    const directoryA = await makeTemporaryDirectory('media-failure-a');
+    const directoryB = await makeTemporaryDirectory('media-failure-b');
+    const failedMedia = await writeFixture(directoryA, 'FAILED_WITH_SIDECAR.JPG');
+    const keptSidecar = await writeFixture(directoryA, 'FAILED_WITH_SIDECAR.JPG.xmp');
+    const completed = await writeFixture(directoryB, 'COMPLETED_WITH_FAILURE.RW2');
+    const attempted: string[] = [];
+    const service = new ReconcileService(new FileOperationLock());
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: ['XMP'],
+    });
+
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [failedMedia, completed] },
+      async (filePath) => {
+        attempted.push(filePath);
+        if (filePath === failedMedia) throw new Error('media trash failed');
+        await fs.rm(filePath);
+      },
+    );
+
+    expect(attempted).toEqual([failedMedia, completed]);
+    expect(deletion.deletedPaths).toEqual([completed]);
+    expect(deletion.failures).toEqual([
+      { path: failedMedia, reason: 'media trash failed' },
+    ]);
+    await expect(fs.access(failedMedia)).resolves.toBeUndefined();
+    await expect(fs.access(keptSidecar)).resolves.toBeUndefined();
+  });
+
+  test('附属文件在扫描后发生变化时保留新内容并报告失败', async () => {
+    const directoryA = await makeTemporaryDirectory('changed-sidecar-a');
+    const directoryB = await makeTemporaryDirectory('changed-sidecar-b');
+    const media = await writeFixture(directoryA, 'SIDECAR.JPG', 'image');
+    const sidecar = await writeFixture(directoryA, 'SIDECAR.JPG.xmp', 'before');
+    const trashed: string[] = [];
+    const service = new ReconcileService(new FileOperationLock());
+    const result = await service.reconcile({
+      directoryA,
+      directoryB,
+      extensionsA: ['JPG'],
+      extensionsB: ['RW2'],
+      sidecarExtensions: ['XMP'],
+    });
+    await fs.writeFile(sidecar, 'after with different size');
+
+    const deletion = await service.delete(
+      { planId: result.planId, paths: [media] },
+      async (filePath) => {
+        trashed.push(filePath);
+        await fs.rm(filePath);
+      },
+    );
+
+    expect(trashed).toEqual([media]);
+    expect(deletion.deletedPaths).toEqual([media]);
+    expect(deletion.failures).toEqual([
+      { path: sidecar, reason: expect.stringContaining('发生变化') },
+    ]);
+    await expect(fs.readFile(sidecar, 'utf8')).resolves.toBe('after with different size');
   });
 });

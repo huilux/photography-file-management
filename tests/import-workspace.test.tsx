@@ -367,6 +367,29 @@ afterEach(async () => {
 });
 
 describe('mounted-media import workspace', () => {
+  test('目录对账工作区明确提示确认后会写入系统回收站', async () => {
+    const api = window.photography as unknown as {
+      getPreferences: ReturnType<typeof vi.fn>;
+    };
+    api.getPreferences.mockResolvedValueOnce({
+      ...initialPreferences,
+      lastWorkspace: 'reconcile',
+    });
+    await act(async () => root?.unmount());
+    const host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+
+    await act(async () => {
+      root?.render(<App />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const safety = document.querySelector('.workspace-heading__safety');
+    expect(safety?.textContent).toContain('确认后移入回收站');
+    expect(safety?.textContent).not.toContain('只读检查');
+  });
+
   test('keeps recovery actions reachable in a small viewport with many attention paths', async () => {
     const api = window.photography as unknown as {
       getImportRecoverySummary: ReturnType<typeof vi.fn>;

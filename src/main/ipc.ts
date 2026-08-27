@@ -9,7 +9,7 @@ import { scanDuplicates } from './services/duplicates';
 import { detectExtensions, scanSourceFolders } from './services/scan';
 import { getMediaMetadata } from './services/metadata';
 import { PreferencesStore } from './services/preferences';
-import { reconcileDirectories, deleteReconcileFiles } from './services/reconcile';
+import { ReconcileService } from './services/reconcile';
 import type { ThumbnailService } from './services/thumbnail';
 import {
   browserListSchema,
@@ -35,6 +35,7 @@ export interface IpcServices {
   preferences: PreferencesStore;
   classification: ClassificationService;
   importer: ImportService;
+  reconcile: ReconcileService;
   thumbnail: ThumbnailService;
 }
 
@@ -66,6 +67,7 @@ export function registerIpcHandlers(
     const patch = parseOrThrow(preferencesPatchSchema, raw) as PreferencesPatch;
     if (patch.sidecarExtensions) {
       services.classification.clearPreparedPlans();
+      services.reconcile.clearPreparedPlans();
     }
     return services.preferences.update(patch);
   });
@@ -92,11 +94,11 @@ export function registerIpcHandlers(
   });
 
   ipcMain.handle(IPC.reconcileRun, async (_event, raw: unknown) =>
-    reconcileDirectories(parseOrThrow(reconcileRequestSchema, raw)),
+    services.reconcile.reconcile(parseOrThrow(reconcileRequestSchema, raw)),
   );
   ipcMain.handle(IPC.reconcileDelete, async (_event, raw: unknown) => {
     const request = parseOrThrow(reconcileDeleteRequestSchema, raw);
-    return deleteReconcileFiles(request, (filePath) => shell.trashItem(filePath));
+    return services.reconcile.delete(request, (filePath) => shell.trashItem(filePath));
   });
   ipcMain.handle(IPC.browserList, async (_event, raw: unknown) => {
     const request = parseOrThrow(browserListSchema, raw);

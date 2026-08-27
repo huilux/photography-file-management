@@ -84,15 +84,14 @@ export const reconcileRequestSchema = z
     directoryB: absolutePathSchema,
     extensionsA: nonEmptyExtensionListSchema,
     extensionsB: nonEmptyExtensionListSchema,
+    sidecarExtensions: extensionListSchema,
   })
   .strict();
 
 export const reconcileDeleteRequestSchema = z
   .object({
-    directoryA: absolutePathSchema,
-    directoryB: absolutePathSchema,
+    planId: z.string().uuid(),
     paths: z.array(absolutePathSchema).min(1).max(20_000),
-    sidecarExtensions: extensionListSchema,
   })
   .strict();
 

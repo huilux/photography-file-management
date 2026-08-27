@@ -36,6 +36,7 @@ export interface ReconcileRequest {
   directoryB: string;
   extensionsA: string[];
   extensionsB: string[];
+  sidecarExtensions: string[];
 }
 
 export interface ReconcileRow {
@@ -47,6 +48,7 @@ export interface ReconcileRow {
 }
 
 export interface ReconcileResult {
+  planId: string;
   directoryA: string;
   directoryB: string;
   scannedAt: string;
@@ -60,10 +62,8 @@ export interface ReconcileResult {
 }
 
 export interface ReconcileDeleteRequest {
-  directoryA: string;
-  directoryB: string;
+  planId: string;
   paths: string[];
-  sidecarExtensions: string[];
 }
 
 export interface ReconcileDeleteResult {

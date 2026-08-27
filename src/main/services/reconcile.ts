@@ -1,6 +1,4 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import type { Dirent } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import type {
   FileDescriptor,
   ReconcileDeleteRequest,
@@ -11,12 +9,27 @@ import type {
 } from '../../shared/contracts';
 import {
   comparisonKey,
-  extensionOf,
   normalizeExtensionList,
-  stemOf,
 } from '../../shared/media-formats';
-import { isDirectChild, naturalCollator, readDirectFiles } from './filesystem';
-import { sidecarOwnerKey } from './browser';
+import {
+  assertRealFile,
+  identitiesEqual,
+  identityFromStats,
+  isDirectChild,
+  naturalCollator,
+  readDirectFiles,
+} from './filesystem';
+import { FileOperationLock } from './file-operation-lock';
+
+interface PreparedReconcilePlan {
+  files: Map<
+    string,
+    {
+      file: FileDescriptor;
+      sidecars: FileDescriptor[];
+    }
+  >;
+}
 
 function groupByStem(
   files: FileDescriptor[],
@@ -39,116 +52,60 @@ function groupByStem(
   return groups;
 }
 
-async function indexSidecarOwners(
-  directories: readonly string[],
+function uniqueFiles(files: readonly FileDescriptor[]): FileDescriptor[] {
+  return [...new Map(files.map((file) => [file.path, file])).values()];
+}
+
+function isDarktableVersionOf(sidecarBase: string, candidate: FileDescriptor): boolean {
+  const escapedStem = candidate.stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escapedExtension = candidate.extension.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^${escapedStem}_[0-9]+\\.${escapedExtension}$`, 'iu').test(sidecarBase);
+}
+
+function sidecarsByOwner(
+  files: readonly FileDescriptor[],
   sidecarExtensions: Set<string>,
-): Promise<Map<string, Map<string, string[]>>> {
-  const indexes = new Map<string, Map<string, string[]>>();
-  await Promise.all(
-    [...new Set(directories)].map(async (directory) => {
-      let entries: Dirent[];
-      try {
-        entries = await fs.readdir(directory, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      const index = new Map<string, string[]>();
-      for (const entry of entries) {
-        if (!entry.isFile() || entry.isSymbolicLink()) {
-          continue;
-        }
-        const ownerKey = sidecarOwnerKey(entry.name, sidecarExtensions);
-        if (!ownerKey) {
-          continue;
-        }
-        const entryPath = path.join(directory, entry.name);
-        const existing = index.get(ownerKey);
-        if (existing) {
-          existing.push(entryPath);
-        } else {
-          index.set(ownerKey, [entryPath]);
-        }
-      }
-      indexes.set(directory, index);
-    }),
-  );
-  return indexes;
-}
-
-export async function deleteReconcileFiles(
-  request: ReconcileDeleteRequest,
-  trashFile: (filePath: string) => Promise<void>,
-): Promise<ReconcileDeleteResult> {
-  const roots = [request.directoryA, request.directoryB];
-  const sidecarExtensions = new Set(normalizeExtensionList(request.sidecarExtensions));
-
-  const failures: ReconcileDeleteResult['failures'] = [];
-  const targets: { path: string; directory: string; baseName: string }[] = [];
-  for (const filePath of new Set(request.paths)) {
-    const directory = roots.find((root) => isDirectChild(root, filePath));
-    if (!directory) {
-      failures.push({ path: filePath, reason: '路径不在参与对账的两个目录中' });
-      continue;
-    }
-    targets.push({ path: filePath, directory, baseName: path.basename(filePath) });
+): Map<string, FileDescriptor[]> {
+  const mediaFiles = files.filter((file) => !sidecarExtensions.has(file.extension));
+  const sidecars = files.filter((file) => sidecarExtensions.has(file.extension));
+  const mediaByName = new Map<string, FileDescriptor[]>();
+  const mediaByStem = new Map<string, FileDescriptor[]>();
+  for (const media of mediaFiles) {
+    const nameKey = comparisonKey(media.name);
+    const stemKey = comparisonKey(media.stem);
+    mediaByName.set(nameKey, [...(mediaByName.get(nameKey) ?? []), media]);
+    mediaByStem.set(stemKey, [...(mediaByStem.get(stemKey) ?? []), media]);
   }
 
-  const sidecarIndexByDirectory = await indexSidecarOwners(
-    targets.map((target) => target.directory),
-    sidecarExtensions,
-  );
-
-  const deletedPaths: string[] = [];
-  const attempted = new Set<string>();
-  for (const target of targets) {
-    if (attempted.has(target.path)) {
+  const attached = new Map<string, FileDescriptor[]>();
+  for (const sidecar of sidecars) {
+    const sidecarBase = sidecar.name.slice(0, -(sidecar.extension.length + 1));
+    let candidates = uniqueFiles([
+      ...(mediaByName.get(comparisonKey(sidecarBase)) ?? []),
+      ...mediaFiles.filter((candidate) => isDarktableVersionOf(sidecarBase, candidate)),
+    ]);
+    if (candidates.length === 0) {
+      const stemCandidates = uniqueFiles(
+        mediaByStem.get(comparisonKey(sidecarBase)) ?? [],
+      );
+      const rawCandidates = stemCandidates.filter((candidate) => candidate.kind === 'raw');
+      candidates = rawCandidates.length === 1 ? rawCandidates : stemCandidates;
+    }
+    if (candidates.length !== 1) {
       continue;
     }
-    attempted.add(target.path);
-
-    const related: string[] = [];
-    if (!sidecarExtensions.has(extensionOf(target.baseName))) {
-      const index = sidecarIndexByDirectory.get(target.directory);
-      if (index) {
-        const ownerKeys = [
-          comparisonKey(target.baseName),
-          comparisonKey(stemOf(target.baseName)),
-        ];
-        for (const ownerKey of ownerKeys) {
-          for (const sidecarPath of index.get(ownerKey) ?? []) {
-            if (!attempted.has(sidecarPath)) {
-              attempted.add(sidecarPath);
-              related.push(sidecarPath);
-            }
-          }
-        }
-      }
-    }
-
-    for (const candidate of [target.path, ...related]) {
-      try {
-        await trashFile(candidate);
-        deletedPaths.push(candidate);
-      } catch (error) {
-        failures.push({
-          path: candidate,
-          reason: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
+    const ownerPath = candidates[0].path;
+    attached.set(ownerPath, [...(attached.get(ownerPath) ?? []), sidecar]);
   }
-
-  return { deletedPaths, failures };
+  return attached;
 }
 
-export async function reconcileDirectories(
+function resultFromFiles(
   request: ReconcileRequest,
-): Promise<ReconcileResult> {
-  const [{ files: filesA }, { files: filesB }] = await Promise.all([
-    readDirectFiles(request.directoryA),
-    readDirectFiles(request.directoryB),
-  ]);
-
+  filesA: FileDescriptor[],
+  filesB: FileDescriptor[],
+  planId: string,
+): ReconcileResult {
   const groupsA = groupByStem(filesA, request.extensionsA);
   const groupsB = groupByStem(filesB, request.extensionsB);
   const keys = [...new Set([...groupsA.keys(), ...groupsB.keys()])].sort((a, b) =>
@@ -177,6 +134,7 @@ export async function reconcileDirectories(
   });
 
   return {
+    planId,
     directoryA: request.directoryA,
     directoryB: request.directoryB,
     scannedAt: new Date().toISOString(),
@@ -190,3 +148,141 @@ export async function reconcileDirectories(
   };
 }
 
+export class ReconcileService {
+  private readonly preparedPlans = new Map<string, PreparedReconcilePlan>();
+
+  constructor(
+    private readonly operationLock: FileOperationLock = new FileOperationLock(),
+    private readonly readDirectory: typeof readDirectFiles = readDirectFiles,
+  ) {}
+
+  clearPreparedPlans(): void {
+    this.preparedPlans.clear();
+  }
+
+  async reconcile(request: ReconcileRequest): Promise<ReconcileResult> {
+    this.preparedPlans.clear();
+    const [scanA, scanB] = await Promise.all([
+      this.readDirectory(request.directoryA, request.sidecarExtensions),
+      this.readDirectory(request.directoryB, request.sidecarExtensions),
+    ]);
+    const warnings = [...scanA.warnings, ...scanB.warnings];
+    if (warnings.length > 0) {
+      throw new Error(
+        `目录扫描不完整：${warnings
+          .map((warning) => `${warning.path}（${warning.reason}）`)
+          .join('；')}`,
+      );
+    }
+    const filesA = scanA.files;
+    const filesB = scanB.files;
+    const planId = randomUUID();
+    const result = resultFromFiles(request, filesA, filesB, planId);
+    const sidecarSet = new Set(normalizeExtensionList(request.sidecarExtensions));
+    const attachedA = sidecarsByOwner(filesA, sidecarSet);
+    const attachedB = sidecarsByOwner(filesB, sidecarSet);
+    const files = new Map(
+      result.rows
+        .filter((row) => row.status !== 'matched')
+        .flatMap((row) => [...row.filesA, ...row.filesB])
+        .map((file) => [
+          file.path,
+          {
+            file,
+            sidecars: (isDirectChild(request.directoryA, file.path) ? attachedA : attachedB)
+              .get(file.path) ?? [],
+          },
+        ] as const),
+    );
+    this.preparedPlans.set(planId, {
+      files,
+    });
+    return result;
+  }
+
+  async delete(
+    request: ReconcileDeleteRequest,
+    trashFile: (filePath: string) => Promise<void>,
+  ): Promise<ReconcileDeleteResult> {
+    const releaseOperationLock = this.operationLock.acquire('reconcile');
+    if (!releaseOperationLock) {
+      throw new Error('已有文件操作正在执行，暂时不能清理对账文件');
+    }
+    try {
+      const plan = this.preparedPlans.get(request.planId);
+      if (!plan) {
+        throw new Error('对账计划已失效，请重新开始对账');
+      }
+
+      const failures: ReconcileDeleteResult['failures'] = [];
+      const authorized = [] as Array<{
+        file: FileDescriptor;
+        sidecars: FileDescriptor[];
+      }>;
+      for (const filePath of new Set(request.paths)) {
+        const planned = plan.files.get(filePath);
+        if (!planned) {
+          failures.push({ path: filePath, reason: '路径不在当前对账计划中' });
+          continue;
+        }
+        try {
+          const current = await assertRealFile(filePath);
+          if (!identitiesEqual(identityFromStats(current), planned.file.identity)) {
+            failures.push({ path: filePath, reason: '文件在对账后发生变化，请重新对账' });
+            continue;
+          }
+        } catch (error) {
+          failures.push({
+            path: filePath,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          continue;
+        }
+        authorized.push(planned);
+      }
+
+      if (authorized.length === 0) {
+        return { deletedPaths: [], failures };
+      }
+
+      const deletedPaths: string[] = [];
+      const trashPlannedFile = async (candidate: FileDescriptor): Promise<boolean> => {
+        try {
+          const current = await assertRealFile(candidate.path);
+          if (!identitiesEqual(identityFromStats(current), candidate.identity)) {
+            failures.push({
+              path: candidate.path,
+              reason: '文件在对账后发生变化，请重新对账',
+            });
+            return false;
+          }
+          await trashFile(candidate.path);
+          deletedPaths.push(candidate.path);
+          return true;
+        } catch (error) {
+          failures.push({
+            path: candidate.path,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return false;
+        }
+      };
+
+      for (const entry of authorized) {
+        if (!(await trashPlannedFile(entry.file))) {
+          continue;
+        }
+        plan.files.delete(entry.file.path);
+        for (const sidecar of entry.sidecars) {
+          await trashPlannedFile(sidecar);
+        }
+      }
+      return {
+        deletedPaths,
+        failures,
+      };
+    } finally {
+      releaseOperationLock();
+    }
+  }
+}

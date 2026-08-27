@@ -6,6 +6,7 @@ import {
   Images,
   PanelsTopLeft,
   Settings,
+  Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
@@ -287,7 +288,11 @@ export function App() {
           </div>
           <div
             className={`workspace-heading__safety workspace-heading__safety--${
-              activeWorkspace === 'classify' || activeWorkspace === 'import' ? 'write' : 'safe'
+              activeWorkspace === 'classify' ||
+              activeWorkspace === 'import' ||
+              activeWorkspace === 'reconcile'
+                ? 'write'
+                : 'safe'
             }`}
           >
             {activeWorkspace === 'import' ? (
@@ -299,6 +304,11 @@ export function App() {
               <>
                 <FolderInput size={16} />
                 <span><small>操作模式</small><strong>确认后移动文件</strong></span>
+              </>
+            ) : activeWorkspace === 'reconcile' ? (
+              <>
+                <Trash2 size={16} />
+                <span><small>安全清理</small><strong>确认后移入回收站</strong></span>
               </>
             ) : activeWorkspace === 'settings' ? (
               <>

@@ -5,7 +5,8 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { listDirectory } from '../src/main/services/browser';
 import { ClassificationService } from '../src/main/services/classification';
 import { scanDuplicates } from '../src/main/services/duplicates';
-import { reconcileDirectories } from '../src/main/services/reconcile';
+import { ReconcileService } from '../src/main/services/reconcile';
+import { FileOperationLock } from '../src/main/services/file-operation-lock';
 import {
   detectExtensions,
   scanRealFiles,
@@ -53,11 +54,12 @@ describe('directory reconciliation', () => {
       writeFixture(directoryB, 'PANA0004.RW2'),
     ]);
 
-    const result = await reconcileDirectories({
+    const result = await new ReconcileService(new FileOperationLock()).reconcile({
       directoryA,
       directoryB,
       extensionsA: ['jpg', '.JPEG'],
       extensionsB: ['rw2'],
+      sidecarExtensions: ['XMP'],
     });
 
     expect(result.summary).toEqual({

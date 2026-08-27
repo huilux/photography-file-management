@@ -1,4 +1,4 @@
-export type FileOperationOwner = 'classification' | 'import';
+export type FileOperationOwner = 'classification' | 'import' | 'reconcile';
 
 export class FileOperationLock {
   private owner: FileOperationOwner | null = null;
