@@ -8,7 +8,10 @@ import {
   naturalCollator,
 } from './filesystem';
 
-function sidecarOwnerKey(fileName: string, sidecarExtensions: Set<string>): string | null {
+export function sidecarOwnerKey(
+  fileName: string,
+  sidecarExtensions: Set<string>,
+): string | null {
   const lastDot = fileName.lastIndexOf('.');
   if (lastDot <= 0) {
     return null;

@@ -1,14 +1,22 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { Dirent } from 'node:fs';
 import type {
   FileDescriptor,
+  ReconcileDeleteRequest,
+  ReconcileDeleteResult,
   ReconcileRequest,
   ReconcileResult,
   ReconcileRow,
 } from '../../shared/contracts';
 import {
   comparisonKey,
+  extensionOf,
   normalizeExtensionList,
+  stemOf,
 } from '../../shared/media-formats';
-import { naturalCollator, readDirectFiles } from './filesystem';
+import { isDirectChild, naturalCollator, readDirectFiles } from './filesystem';
+import { sidecarOwnerKey } from './browser';
 
 function groupByStem(
   files: FileDescriptor[],
@@ -29,6 +37,108 @@ function groupByStem(
     }
   }
   return groups;
+}
+
+async function indexSidecarOwners(
+  directories: readonly string[],
+  sidecarExtensions: Set<string>,
+): Promise<Map<string, Map<string, string[]>>> {
+  const indexes = new Map<string, Map<string, string[]>>();
+  await Promise.all(
+    [...new Set(directories)].map(async (directory) => {
+      let entries: Dirent[];
+      try {
+        entries = await fs.readdir(directory, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      const index = new Map<string, string[]>();
+      for (const entry of entries) {
+        if (!entry.isFile() || entry.isSymbolicLink()) {
+          continue;
+        }
+        const ownerKey = sidecarOwnerKey(entry.name, sidecarExtensions);
+        if (!ownerKey) {
+          continue;
+        }
+        const entryPath = path.join(directory, entry.name);
+        const existing = index.get(ownerKey);
+        if (existing) {
+          existing.push(entryPath);
+        } else {
+          index.set(ownerKey, [entryPath]);
+        }
+      }
+      indexes.set(directory, index);
+    }),
+  );
+  return indexes;
+}
+
+export async function deleteReconcileFiles(
+  request: ReconcileDeleteRequest,
+  trashFile: (filePath: string) => Promise<void>,
+): Promise<ReconcileDeleteResult> {
+  const roots = [request.directoryA, request.directoryB];
+  const sidecarExtensions = new Set(normalizeExtensionList(request.sidecarExtensions));
+
+  const failures: ReconcileDeleteResult['failures'] = [];
+  const targets: { path: string; directory: string; baseName: string }[] = [];
+  for (const filePath of new Set(request.paths)) {
+    const directory = roots.find((root) => isDirectChild(root, filePath));
+    if (!directory) {
+      failures.push({ path: filePath, reason: '路径不在参与对账的两个目录中' });
+      continue;
+    }
+    targets.push({ path: filePath, directory, baseName: path.basename(filePath) });
+  }
+
+  const sidecarIndexByDirectory = await indexSidecarOwners(
+    targets.map((target) => target.directory),
+    sidecarExtensions,
+  );
+
+  const deletedPaths: string[] = [];
+  const attempted = new Set<string>();
+  for (const target of targets) {
+    if (attempted.has(target.path)) {
+      continue;
+    }
+    attempted.add(target.path);
+
+    const related: string[] = [];
+    if (!sidecarExtensions.has(extensionOf(target.baseName))) {
+      const index = sidecarIndexByDirectory.get(target.directory);
+      if (index) {
+        const ownerKeys = [
+          comparisonKey(target.baseName),
+          comparisonKey(stemOf(target.baseName)),
+        ];
+        for (const ownerKey of ownerKeys) {
+          for (const sidecarPath of index.get(ownerKey) ?? []) {
+            if (!attempted.has(sidecarPath)) {
+              attempted.add(sidecarPath);
+              related.push(sidecarPath);
+            }
+          }
+        }
+      }
+    }
+
+    for (const candidate of [target.path, ...related]) {
+      try {
+        await trashFile(candidate);
+        deletedPaths.push(candidate);
+      } catch (error) {
+        failures.push({
+          path: candidate,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  return { deletedPaths, failures };
 }
 
 export async function reconcileDirectories(

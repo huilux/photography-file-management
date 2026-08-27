@@ -59,6 +59,21 @@ export interface ReconcileResult {
   };
 }
 
+export interface ReconcileDeleteRequest {
+  directoryA: string;
+  directoryB: string;
+  paths: string[];
+  sidecarExtensions: string[];
+}
+
+export interface ReconcileDeleteResult {
+  deletedPaths: string[];
+  failures: {
+    path: string;
+    reason: string;
+  }[];
+}
+
 export interface DirectoryChoice {
   path: string;
   name: string;
@@ -455,6 +470,7 @@ export interface PhotographyApi {
   updatePreferences(patch: PreferencesPatch): Promise<AppPreferences>;
   chooseDirectory(title: string, defaultPath?: string): Promise<DirectoryChoice | null>;
   reconcile(request: ReconcileRequest): Promise<ReconcileResult>;
+  reconcileDelete(request: ReconcileDeleteRequest): Promise<ReconcileDeleteResult>;
   listDirectory(directory: string, sidecarExtensions: string[]): Promise<DirectoryListing>;
   getThumbnail(path: string, size?: number): Promise<ThumbnailResult>;
   getMetadata(path: string): Promise<MediaMetadata>;

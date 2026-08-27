@@ -1509,6 +1509,58 @@ button.diff-file:hover {
   color: #e6b45c;
 }
 
+.diff-track__delete-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin-top: 9px;
+}
+
+.diff-track__delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  color: var(--text-soft);
+  background: #0a0f12;
+  font-size: 0.64rem;
+}
+
+.diff-track__delete:hover:not(:disabled) {
+  border-color: var(--red-soft);
+  color: #ffc1bb;
+  background: rgb(116 59 55 / 25%);
+}
+
+.diff-track__delete:disabled {
+  opacity: 0.45;
+}
+
+.cleanup-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 7px;
+}
+
+.segmented-action--danger {
+  border-color: rgb(116 59 55 / 72%);
+  color: #ffc1bb;
+}
+
+.segmented-action--danger:hover:not(:disabled) {
+  border-color: var(--red);
+  color: #fff;
+  background: rgb(116 59 55 / 48%);
+}
+
+.segmented-action--danger:disabled {
+  opacity: 0.4;
+}
+
 /* Media browser */
 
 .browser-toolbar {

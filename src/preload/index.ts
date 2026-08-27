@@ -13,6 +13,7 @@ const api: PhotographyApi = {
   chooseDirectory: (title, defaultPath) =>
     ipcRenderer.invoke(IPC.directoryChoose, { title, defaultPath }),
   reconcile: (request) => ipcRenderer.invoke(IPC.reconcileRun, request),
+  reconcileDelete: (request) => ipcRenderer.invoke(IPC.reconcileDelete, request),
   listDirectory: (directory, sidecarExtensions) =>
     ipcRenderer.invoke(IPC.browserList, { directory, sidecarExtensions }),
   getThumbnail: (path, size = 480) =>

@@ -9,7 +9,7 @@ import { scanDuplicates } from './services/duplicates';
 import { detectExtensions, scanSourceFolders } from './services/scan';
 import { getMediaMetadata } from './services/metadata';
 import { PreferencesStore } from './services/preferences';
-import { reconcileDirectories } from './services/reconcile';
+import { reconcileDirectories, deleteReconcileFiles } from './services/reconcile';
 import type { ThumbnailService } from './services/thumbnail';
 import {
   browserListSchema,
@@ -24,6 +24,7 @@ import {
   metadataRequestSchema,
   parseOrThrow,
   preferencesPatchSchema,
+  reconcileDeleteRequestSchema,
   reconcileRequestSchema,
   scanSourceFoldersSchema,
   systemPathSchema,
@@ -93,6 +94,10 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.reconcileRun, async (_event, raw: unknown) =>
     reconcileDirectories(parseOrThrow(reconcileRequestSchema, raw)),
   );
+  ipcMain.handle(IPC.reconcileDelete, async (_event, raw: unknown) => {
+    const request = parseOrThrow(reconcileDeleteRequestSchema, raw);
+    return deleteReconcileFiles(request, (filePath) => shell.trashItem(filePath));
+  });
   ipcMain.handle(IPC.browserList, async (_event, raw: unknown) => {
     const request = parseOrThrow(browserListSchema, raw);
     return listDirectory(request.directory, request.sidecarExtensions);

@@ -3,6 +3,7 @@ export const IPC = {
   preferencesUpdate: 'preferences:update',
   directoryChoose: 'directory:choose',
   reconcileRun: 'reconcile:run',
+  reconcileDelete: 'reconcile:delete',
   browserList: 'browser:list',
   mediaThumbnail: 'media:thumbnail',
   mediaMetadata: 'media:metadata',

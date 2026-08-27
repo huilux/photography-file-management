@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   SquareArrowOutUpRight,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -26,6 +27,7 @@ import type {
   AppPreferences,
   FileDescriptor,
   MediaMetadata,
+  ReconcileDeleteRequest,
   ReconcileResult,
   ReconcileRow,
   ReconcileStatus,
@@ -111,20 +113,27 @@ function DiffRow({
   selected,
   onSelect,
   onOpen,
+  onDeleteSide,
+  deleteDisabled,
 }: {
   row: ReconcileRow;
   selected: boolean;
   onSelect: () => void;
   onOpen: () => void;
+  onDeleteSide: (side: 'A' | 'B') => void;
+  deleteDisabled: boolean;
 }) {
   const copy = statusCopy[row.status];
   const StatusIcon = copy.icon;
+  const deletableSides = (['A', 'B'] as const).filter(
+    (side) => (side === 'A' ? row.filesA.length : row.filesB.length) > 0,
+  );
   return (
     <article
       className={`diff-row diff-row--${row.status} ${selected ? 'is-selected' : ''}`}
       onClick={onSelect}
       onKeyDown={(event) => {
-        if (event.key === 'Enter') onOpen();
+        if (event.key === 'Enter' && event.target === event.currentTarget) onOpen();
       }}
       tabIndex={0}
       aria-label={`${row.displayStem}：${copy.label}`}
@@ -136,6 +145,25 @@ function DiffRow({
           <StatusIcon size={14} />
           {copy.label}
         </span>
+        {row.status !== 'matched' ? (
+          <div className="diff-track__delete-group">
+            {deletableSides.map((side) => (
+              <button
+                key={side}
+                className="diff-track__delete"
+                disabled={deleteDisabled}
+                title={`把目录 ${side} 的这些文件移入系统回收站`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onDeleteSide(side);
+                }}
+              >
+                <Trash2 size={12} />
+                删除 {side} 侧
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
       <FileCell files={row.filesB} side="B" status={row.status} onOpen={onOpen} />
     </article>
@@ -407,6 +435,53 @@ function ComparePreview({
   );
 }
 
+interface PendingDeletion {
+  headline: string;
+  targetLabel: string;
+  files: FileDescriptor[];
+}
+
+function directoryLabel(directory: string): string {
+  return directory.split(/[\\/]/u).filter(Boolean).at(-1) ?? directory;
+}
+
+function sideOnlyFiles(result: ReconcileResult, side: 'A' | 'B'): FileDescriptor[] {
+  return result.rows
+    .filter((row) => row.status === (side === 'A' ? 'only-a' : 'only-b'))
+    .flatMap((row) => (side === 'A' ? row.filesA : row.filesB));
+}
+
+function statusForCounts(filesA: FileDescriptor[], filesB: FileDescriptor[]): ReconcileStatus {
+  if (filesA.length > 1 || filesB.length > 1) return 'conflict';
+  if (filesA.length === 1 && filesB.length === 1) return 'matched';
+  return filesA.length === 1 ? 'only-a' : 'only-b';
+}
+
+function applyDeletedPaths(
+  result: ReconcileResult,
+  deletedPaths: readonly string[],
+): ReconcileResult {
+  const deleted = new Set(deletedPaths);
+  const rows = result.rows
+    .map((row) => ({
+      ...row,
+      filesA: row.filesA.filter((file) => !deleted.has(file.path)),
+      filesB: row.filesB.filter((file) => !deleted.has(file.path)),
+    }))
+    .filter((row) => row.filesA.length > 0 || row.filesB.length > 0)
+    .map((row) => ({ ...row, status: statusForCounts(row.filesA, row.filesB) }));
+  return {
+    ...result,
+    rows,
+    summary: {
+      matched: rows.filter((row) => row.status === 'matched').length,
+      onlyA: rows.filter((row) => row.status === 'only-a').length,
+      onlyB: rows.filter((row) => row.status === 'only-b').length,
+      conflicts: rows.filter((row) => row.status === 'conflict').length,
+    },
+  };
+}
+
 export function ReconcileWorkspace({
   preferences,
   setPreferences,
@@ -424,6 +499,12 @@ export function ReconcileWorkspace({
   const [sort, setSort] = useState<'name' | 'modified'>('name');
   const [selectedKey, setSelectedKey] = useState('');
   const [previewRow, setPreviewRow] = useState<ReconcileRow | null>(null);
+  const [pendingDeletion, setPendingDeletion] = useState<PendingDeletion | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deletionNotice, setDeletionNotice] = useState<{
+    tone: 'success' | 'danger';
+    text: string;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -434,6 +515,65 @@ export function ReconcileWorkspace({
     if (side === 'A') setDirectoryA(choice.path);
     else setDirectoryB(choice.path);
     setResult(null);
+    setDeletionNotice(null);
+  }
+
+  function requestRowDeletion(row: ReconcileRow, side: 'A' | 'B') {
+    const files = side === 'A' ? row.filesA : row.filesB;
+    setPendingDeletion({
+      headline: `删除 ${row.displayStem} 在目录 ${side} 的文件`,
+      targetLabel: `${directoryLabel(side === 'A' ? directoryA : directoryB)} · 目录 ${side}`,
+      files,
+    });
+  }
+
+  function requestSideCleanup(side: 'A' | 'B') {
+    if (!result) return;
+    const files = sideOnlyFiles(result, side);
+    if (files.length === 0) return;
+    setPendingDeletion({
+      headline: `清理目录 ${side} 全部单侧素材`,
+      targetLabel: `${directoryLabel(side === 'A' ? directoryA : directoryB)} · 目录 ${side}`,
+      files,
+    });
+  }
+
+  async function executeDeletion() {
+    if (!pendingDeletion) return;
+    setDeleting(true);
+    setError('');
+    try {
+      const request: ReconcileDeleteRequest = {
+        directoryA,
+        directoryB,
+        paths: pendingDeletion.files.map((file) => file.path),
+        sidecarExtensions: preferences.sidecarExtensions,
+      };
+      const response = await window.photography.reconcileDelete(request);
+      setResult((current) =>
+        current ? applyDeletedPaths(current, response.deletedPaths) : current,
+      );
+      setSelectedKey('');
+      setPreviewRow(null);
+      setPendingDeletion(null);
+      setDeletionNotice(
+        response.failures.length > 0
+          ? {
+              tone: 'danger',
+              text: `${response.deletedPaths.length} 个文件已移入回收站，${response.failures.length} 个失败：${response.failures
+                .map((failure) => `${failure.path}（${failure.reason}）`)
+                .join('；')}`,
+            }
+          : {
+              tone: 'success',
+              text: `已把 ${response.deletedPaths.length} 个文件移入回收站，清空回收站前都可以找回。`,
+            },
+      );
+    } catch (caught) {
+      setError(errorMessage(caught));
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function runReconcile() {
@@ -445,6 +585,7 @@ export function ReconcileWorkspace({
     }
     setLoading(true);
     setError('');
+    setDeletionNotice(null);
     try {
       const [nextResult, saved] = await Promise.all([
         window.photography.reconcile({
@@ -539,7 +680,7 @@ export function ReconcileWorkspace({
         <Button
           tone="primary"
           className="reconcile-run"
-          disabled={loading}
+          disabled={loading || deleting}
           onClick={() => void runReconcile()}
         >
           {loading ? <Spinner label="正在读取目录" /> : <><RefreshCw size={17} />开始对账</>}
@@ -547,13 +688,16 @@ export function ReconcileWorkspace({
       </div>
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
+      {deletionNotice && !error ? (
+        <Notice tone={deletionNotice.tone}>{deletionNotice.text}</Notice>
+      ) : null}
 
       {!result ? (
         <EmptyState
           icon={<Columns2 />}
           title="把两份素材放上对账台"
         >
-          在上方选择两个地位相同的目录并设置参与后缀，然后开始对账。应用只比较当前文件名主体，不保存历史，也不会删除或移动任何文件。
+          在上方选择两个地位相同的目录并设置参与后缀，然后开始对账。应用只比较当前文件名主体，不保存历史；在二次确认前不会改动任何文件。
         </EmptyState>
       ) : (
         <div className="reconcile-results">
@@ -568,6 +712,26 @@ export function ReconcileWorkspace({
               <span className="result-count result-count--matched">
                 <strong>{result.summary.matched}</strong> 已配对
               </span>
+            </div>
+            <div className="cleanup-actions">
+              <button
+                className="segmented-action segmented-action--danger"
+                disabled={deleting || loading || result.summary.onlyA === 0}
+                title={`把目录 A 中 ${result.summary.onlyA} 个单侧文件移入回收站`}
+                onClick={() => requestSideCleanup('A')}
+              >
+                <Trash2 size={15} />
+                清理 A 侧 {result.summary.onlyA}
+              </button>
+              <button
+                className="segmented-action segmented-action--danger"
+                disabled={deleting || loading || result.summary.onlyB === 0}
+                title={`把目录 B 中 ${result.summary.onlyB} 个单侧文件移入回收站`}
+                onClick={() => requestSideCleanup('B')}
+              >
+                <Trash2 size={15} />
+                清理 B 侧 {result.summary.onlyB}
+              </button>
             </div>
             <label className="search-field">
               <Search size={16} />
@@ -620,6 +784,8 @@ export function ReconcileWorkspace({
                   selected={selectedKey === row.key}
                   onSelect={() => setSelectedKey(row.key)}
                   onOpen={() => setPreviewRow(row)}
+                  onDeleteSide={(side) => requestRowDeletion(row, side)}
+                  deleteDisabled={deleting || loading}
                 />
               ))
             )}
@@ -629,6 +795,55 @@ export function ReconcileWorkspace({
 
       {previewRow ? (
         <ComparePreview row={previewRow} onClose={() => setPreviewRow(null)} />
+      ) : null}
+
+      {pendingDeletion ? (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="confirmation-dialog">
+            <div className="confirmation-dialog__mark">
+              <Trash2 size={25} />
+            </div>
+            <span className="eyebrow">删除确认</span>
+            <h2>{pendingDeletion.headline}</h2>
+            <p>
+              文件将移入系统回收站，清空回收站前都可以找回，不会直接从磁盘抹除。同名主体的附属文件（例如
+              XMP）会一并移入。
+            </p>
+            <dl>
+              <div>
+                <dt>位置</dt>
+                <dd>{pendingDeletion.targetLabel}</dd>
+              </div>
+              <div>
+                <dt>素材文件</dt>
+                <dd>{pendingDeletion.files.length} 个</dd>
+              </div>
+              <div>
+                <dt>合计大小</dt>
+                <dd>
+                  {formatBytes(
+                    pendingDeletion.files.reduce((total, file) => total + file.size, 0),
+                  )}
+                </dd>
+              </div>
+            </dl>
+            <div className="modal-actions">
+              <Button tone="quiet" disabled={deleting} onClick={() => setPendingDeletion(null)}>
+                取消
+              </Button>
+              <Button tone="danger" disabled={deleting} onClick={() => void executeDeletion()}>
+                {deleting ? (
+                  <Spinner label="正在移入回收站" />
+                ) : (
+                  <>
+                    <Trash2 size={16} />
+                    移入回收站
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </>
   );

@@ -87,6 +87,15 @@ export const reconcileRequestSchema = z
   })
   .strict();
 
+export const reconcileDeleteRequestSchema = z
+  .object({
+    directoryA: absolutePathSchema,
+    directoryB: absolutePathSchema,
+    paths: z.array(absolutePathSchema).min(1).max(20_000),
+    sidecarExtensions: extensionListSchema,
+  })
+  .strict();
+
 export const browserListSchema = z
   .object({
     directory: absolutePathSchema,
