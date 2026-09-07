@@ -120,6 +120,12 @@ export const detectExtensionsSchema = z
   })
   .strict();
 
+export const openWithSchema = z.object({
+  path: absolutePathSchema,
+  applicationId: absolutePathSchema.nullable(),
+  remember: z.boolean(),
+}).strict();
+
 export const duplicateScanSchema = z
   .object({
     root: absolutePathSchema,

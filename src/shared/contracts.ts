@@ -115,8 +115,19 @@ export interface MediaMetadata {
   path: string;
   summary: MetadataField[];
   fields: MetadataField[];
-  source: 'exiftool' | 'ffprobe' | 'filesystem';
+  source: 'exiftool' | 'exiv2' | 'ffprobe' | 'filesystem';
   warning?: string;
+}
+
+export interface DesktopApplication { id: string; name: string }
+export interface OpenWithChoices {
+  applications: DesktopApplication[];
+  defaultApplicationId: string | null;
+}
+export interface OpenWithRequest {
+  path: string;
+  applicationId: string | null;
+  remember: boolean;
 }
 
 export interface ScanWarning {
@@ -438,6 +449,7 @@ export interface AppPreferences {
     extensionsB: string[];
     directoryA?: string;
     directoryB?: string;
+    defaultApplications?: Record<string, string>;
   };
   browser: {
     root?: string;
@@ -499,6 +511,8 @@ export interface PhotographyApi {
   rollbackRecovery(): Promise<ClassificationExecutionResult>;
   discardRecovery(): Promise<void>;
   openPath(path: string): Promise<string>;
+  listOpenApplications(path: string): Promise<OpenWithChoices>;
+  openWith(request: OpenWithRequest): Promise<void>;
   showInFolder(path: string): Promise<void>;
   copyPath(path: string): Promise<void>;
   onImportScanEvent(listener: (event: ImportScanEvent) => void): () => void;

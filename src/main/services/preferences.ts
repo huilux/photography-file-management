@@ -12,6 +12,7 @@ const preferencesSchema: z.ZodType<AppPreferences> = z.object({
     extensionsB: z.array(z.string()),
     directoryA: z.string().optional(),
     directoryB: z.string().optional(),
+    defaultApplications: z.record(z.string(), z.string()).optional(),
   }),
   browser: z.object({
     root: z.string().optional(),

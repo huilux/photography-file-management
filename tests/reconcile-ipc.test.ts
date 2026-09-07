@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ReconcileService } from '../src/main/services/reconcile';
+import { DesktopApplications } from '../src/main/services/open-with';
+import { PreferencesStore } from '../src/main/services/preferences';
 import type { ReconcileDeleteResult } from '../src/shared/contracts';
 import { registerIpcHandlers } from '../src/main/ipc';
 import { IPC } from '../src/shared/ipc-channels';
@@ -10,6 +12,7 @@ import { IPC } from '../src/shared/ipc-channels';
 const electronMocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   trashItem: vi.fn(async () => undefined),
+  openPath: vi.fn(async () => ''),
 }));
 
 vi.mock('electron', () => ({
@@ -21,7 +24,7 @@ vi.mock('electron', () => ({
     }),
   },
   shell: {
-    openPath: vi.fn(),
+    openPath: electronMocks.openPath,
     showItemInFolder: vi.fn(),
     trashItem: electronMocks.trashItem,
   },
@@ -54,14 +57,37 @@ function makeServices() {
 beforeEach(() => {
   electronMocks.handlers.clear();
   electronMocks.trashItem.mockReset();
+  electronMocks.openPath.mockReset().mockResolvedValue('');
 });
 
 const temporaryDirectories: string[] = [];
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
 });
 
 describe('reconcile IPC plan gate', () => {
+  test('自定义打开应用按后缀持久化，默认打开使用它，恢复系统默认不影响其他后缀', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'open-default-'));
+    temporaryDirectories.push(directory);
+    const preferences = new PreferencesStore(directory);
+    await preferences.update({ reconcile: { defaultApplications: { RW2: '/apps/raw.desktop' } } });
+    const open = vi.spyOn(DesktopApplications.prototype, 'open').mockResolvedValue(undefined);
+    registerIpcHandlers(() => null, { ...makeServices(), preferences } as never);
+    const handler = electronMocks.handlers.get(IPC.systemOpenWith)!;
+    await handler(undefined, { path: '/tmp/photo.jpg', applicationId: '/apps/viewer.desktop', remember: true });
+    expect((await new PreferencesStore(directory).get()).reconcile.defaultApplications).toEqual({ JPG: '/apps/viewer.desktop', RW2: '/apps/raw.desktop' });
+    await electronMocks.handlers.get(IPC.systemOpenPath)!(undefined, { path: '/tmp/another.JPG' });
+    expect(open).toHaveBeenLastCalledWith('/tmp/another.JPG', '/apps/viewer.desktop');
+    expect(electronMocks.openPath).not.toHaveBeenCalled();
+    await handler(undefined, { path: '/tmp/photo.jpg', applicationId: null, remember: true });
+    expect((await preferences.get()).reconcile.defaultApplications).toEqual({ RW2: '/apps/raw.desktop' });
+    await handler(undefined, { path: '/tmp/photo.jpg', applicationId: '/apps/once.desktop', remember: false });
+    expect((await preferences.get()).reconcile.defaultApplications).toEqual({ RW2: '/apps/raw.desktop' });
+    open.mockRejectedValueOnce(new Error('launch failed'));
+    await expect(handler(undefined, { path: '/tmp/photo.jpg', applicationId: '/apps/fail.desktop', remember: true })).rejects.toThrow('launch failed');
+    expect((await preferences.get()).reconcile.defaultApplications).toEqual({ RW2: '/apps/raw.desktop' });
+  });
   test.each(['permanent', 'trash'] as const)('%s 删除经过真实计划，回收站失败不永久删除', async (mode) => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'reconcile-mode-'));
     temporaryDirectories.push(directory);

@@ -32,6 +32,8 @@ export const IPC = {
   recoveryRollback: 'classification:recovery-rollback',
   recoveryDiscard: 'classification:recovery-discard',
   systemOpenPath: 'system:open-path',
+  systemListOpenApplications: 'system:list-open-applications',
+  systemOpenWith: 'system:open-with',
   systemShowInFolder: 'system:show-in-folder',
   systemCopyPath: 'system:copy-path',
 } as const;

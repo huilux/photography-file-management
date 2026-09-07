@@ -11,6 +11,8 @@ import { detectExtensions, scanSourceFolders } from './services/scan';
 import { getMediaMetadata } from './services/metadata';
 import { PreferencesStore } from './services/preferences';
 import { ReconcileService } from './services/reconcile';
+import { DesktopApplications } from './services/open-with';
+import { extensionOf } from '../shared/media-formats';
 import type { ThumbnailService } from './services/thumbnail';
 import {
   browserListSchema,
@@ -29,6 +31,7 @@ import {
   reconcileRequestSchema,
   scanSourceFoldersSchema,
   systemPathSchema,
+  openWithSchema,
   thumbnailRequestSchema,
 } from './validation';
 
@@ -44,6 +47,7 @@ export function registerIpcHandlers(
   getWindow: () => BrowserWindow | null,
   services: IpcServices,
 ): void {
+  const desktopApplications = new DesktopApplications();
   services.classification.setProgressListener((progress) => {
     const window = getWindow();
     if (window && !window.isDestroyed()) {
@@ -194,7 +198,37 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC.systemOpenPath, async (_event, raw: unknown) => {
     const request = parseOrThrow(systemPathSchema, raw);
+    const preferences = await services.preferences.get();
+    const applicationId = preferences.reconcile.defaultApplications?.[extensionOf(request.path)];
+    if (applicationId) {
+      await desktopApplications.open(request.path, applicationId);
+      return '';
+    }
     return shell.openPath(request.path);
+  });
+  ipcMain.handle(IPC.systemListOpenApplications, async (_event, raw: unknown) => {
+    const request = parseOrThrow(systemPathSchema, raw);
+    const preferences = await services.preferences.get();
+    return {
+      applications: await desktopApplications.list(),
+      defaultApplicationId: preferences.reconcile.defaultApplications?.[extensionOf(request.path)] ?? null,
+    };
+  });
+  ipcMain.handle(IPC.systemOpenWith, async (_event, raw: unknown) => {
+    const request = parseOrThrow(openWithSchema, raw);
+    if (request.applicationId) await desktopApplications.open(request.path, request.applicationId);
+    else {
+      const error = await shell.openPath(request.path);
+      if (error) throw new Error(error);
+    }
+    if (request.remember) {
+      const preferences = await services.preferences.get();
+      const defaultApplications = { ...preferences.reconcile.defaultApplications };
+      const extension = extensionOf(request.path);
+      if (request.applicationId) defaultApplications[extension] = request.applicationId;
+      else delete defaultApplications[extension];
+      await services.preferences.update({ reconcile: { defaultApplications } });
+    }
   });
   ipcMain.handle(IPC.systemShowInFolder, async (_event, raw: unknown) => {
     const request = parseOrThrow(systemPathSchema, raw);
