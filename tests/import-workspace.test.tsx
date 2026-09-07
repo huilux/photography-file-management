@@ -367,7 +367,7 @@ afterEach(async () => {
 });
 
 describe('mounted-media import workspace', () => {
-  test('目录对账工作区明确提示确认后会写入系统回收站', async () => {
+  test('目录对账工作区明确提示选择删除方式后确认', async () => {
     const api = window.photography as unknown as {
       getPreferences: ReturnType<typeof vi.fn>;
     };
@@ -386,7 +386,7 @@ describe('mounted-media import workspace', () => {
     });
 
     const safety = document.querySelector('.workspace-heading__safety');
-    expect(safety?.textContent).toContain('确认后移入回收站');
+    expect(safety?.textContent).toContain('选择删除方式后确认');
     expect(safety?.textContent).not.toContain('只读检查');
   });
 

@@ -1,4 +1,5 @@
 import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import { unlink } from 'node:fs/promises';
 import { z } from 'zod';
 import { IPC } from '../shared/ipc-channels';
 import type { PreferencesPatch } from '../shared/contracts';
@@ -98,7 +99,26 @@ export function registerIpcHandlers(
   );
   ipcMain.handle(IPC.reconcileDelete, async (_event, raw: unknown) => {
     const request = parseOrThrow(reconcileDeleteRequestSchema, raw);
-    return services.reconcile.delete(request, (filePath) => shell.trashItem(filePath));
+    return services.reconcile.delete(request, async (filePath) => {
+      try {
+        if (request.mode === 'permanent') {
+          await unlink(filePath);
+        } else {
+          await shell.trashItem(filePath);
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        const hint = code === 'EROFS'
+          ? '磁盘为只读，无法删除文件'
+          : code === 'EACCES' || code === 'EPERM'
+            ? '无删除权限，请检查文件和所在目录的权限'
+            : request.mode !== 'permanent'
+              ? '移入回收站失败，请检查磁盘写入权限及回收站支持情况'
+              : '永久删除失败';
+        throw new Error(`${hint}：${reason}`);
+      }
+    });
   });
   ipcMain.handle(IPC.browserList, async (_event, raw: unknown) => {
     const request = parseOrThrow(browserListSchema, raw);

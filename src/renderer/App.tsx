@@ -308,7 +308,7 @@ export function App() {
             ) : activeWorkspace === 'reconcile' ? (
               <>
                 <Trash2 size={16} />
-                <span><small>安全清理</small><strong>确认后移入回收站</strong></span>
+                <span><small>安全清理</small><strong>选择删除方式后确认</strong></span>
               </>
             ) : activeWorkspace === 'settings' ? (
               <>

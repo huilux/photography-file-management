@@ -92,6 +92,7 @@ export const reconcileDeleteRequestSchema = z
   .object({
     planId: z.string().uuid(),
     paths: z.array(absolutePathSchema).min(1).max(20_000),
+    mode: z.enum(['trash', 'permanent']).optional(),
   })
   .strict();
 

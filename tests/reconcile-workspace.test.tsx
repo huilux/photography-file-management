@@ -1,0 +1,195 @@
+/** @vitest-environment jsdom */
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { ReconcileWorkspace } from '../src/renderer/screens/ReconcileWorkspace';
+import type { AppPreferences, PhotographyApi, ReconcileDeleteResult, ReconcileResult } from '../src/shared/contracts';
+
+const preferences: AppPreferences = {
+  lastWorkspace: 'reconcile',
+  reconcile: { directoryA: '/a', directoryB: '/b', extensionsA: ['JPG'], extensionsB: ['RW2'] },
+  browser: { sortField: 'name', sortDirection: 'asc' },
+  duplicates: { extensions: [], includeHidden: false },
+  importer: { includeHidden: false }, sidecarExtensions: ['XMP'],
+};
+const result: ReconcileResult = {
+  planId: 'plan', directoryA: '/a', directoryB: '/b', scannedAt: '2026-09-07',
+  rows: [{ key: 'only', displayStem: 'ONLY', status: 'only-a', filesB: [], filesA: [{
+    path: '/a/ONLY.JPG', name: 'ONLY.JPG', stem: 'ONLY', extension: 'JPG', size: 10,
+    mtimeMs: 1, kind: 'image', identity: { size: 10, mtimeMs: 1, ino: 1, dev: 1 },
+  }] }], summary: { onlyA: 1, onlyB: 0, matched: 0, conflicts: 0 },
+};
+let root: Root;
+const deleteFiles = vi.fn();
+function button(text: string) {
+  const found = [...document.querySelectorAll('button')].find((element) => element.textContent?.trim() === text);
+  if (!found) throw new Error(`Missing button: ${text}`);
+  return found;
+}
+async function click(element: HTMLElement) { await act(async () => element.click()); }
+function radio(mode: string) { return document.querySelector<HTMLInputElement>(`input[value="${mode}"]`)!; }
+beforeEach(async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  deleteFiles.mockReset().mockResolvedValue({ deletedPaths: ['/a/ONLY.JPG'], failures: [] });
+  window.photography = {
+    reconcile: vi.fn().mockResolvedValue(result),
+    updatePreferences: vi.fn().mockResolvedValue(preferences),
+    reconcileDelete: deleteFiles,
+    getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root.render(<ReconcileWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await click(button('开始对账'));
+});
+afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
+
+async function loadMultipleFiles() {
+  const file = result.rows[0].filesA[0];
+  const media = (name: string, side = 'a') => ({ ...file, name, stem: name.split('.')[0], path: `/${side}/${name}` });
+  vi.mocked(window.photography.reconcile).mockResolvedValue({
+    ...result,
+    rows: [
+      ...result.rows,
+      { key: 'second', displayStem: 'SECOND', status: 'only-a', filesA: [media('SECOND.JPG')], filesB: [] },
+      { key: 'third', displayStem: 'THIRD', status: 'only-a', filesA: [media('THIRD.JPG')], filesB: [] },
+      { key: 'b', displayStem: 'B', status: 'only-b', filesA: [], filesB: [media('B.RW2', 'b')] },
+      { key: 'conflict', displayStem: 'CONFLICT', status: 'conflict', filesA: [media('CONFLICT.JPG'), media('CONFLICT.JPEG')], filesB: [] },
+      { key: 'matched', displayStem: 'MATCHED', status: 'matched', filesA: [media('MATCHED.JPG')], filesB: [media('MATCHED.RW2', 'b')] },
+    ],
+    summary: { onlyA: 3, onlyB: 1, matched: 1, conflicts: 1 },
+  });
+  await click(button('开始对账'));
+}
+
+function checkbox(label: string) {
+  const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  expect(input, `Missing checkbox: ${label}`).not.toBeNull();
+  return input!;
+}
+
+async function searchFor(value: string) {
+  const input = document.querySelector<HTMLInputElement>('input[placeholder="搜索文件名"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+test('点击文件卡片的缩略图和文件名切换勾选，复选框不会重复切换', async () => {
+  const selection = checkbox('选择 A 侧 ONLY.JPG');
+  const card = selection.closest('.diff-file-choice')!;
+  await click(card.querySelector<HTMLElement>('.diff-file__thumb')!);
+  expect(selection.checked).toBe(true);
+  await click(card.querySelector<HTMLElement>('.diff-file__meta strong')!);
+  expect(selection.checked).toBe(false);
+  await click(selection);
+  expect(selection.checked).toBe(true);
+  await click(card.querySelector<HTMLButtonElement>('button')!);
+  expect(selection.checked).toBe(false);
+});
+
+test('只删除 A 侧勾选的部分文件，保留未选中项和 B 侧选中项', async () => {
+  await loadMultipleFiles();
+  await click(checkbox('选择 A 侧 ONLY.JPG'));
+  await click(checkbox('选择 A 侧 SECOND.JPG'));
+  await click(checkbox('选择 B 侧 B.RW2'));
+  deleteFiles.mockResolvedValue({ deletedPaths: ['/a/ONLY.JPG'], failures: [{ path: '/a/SECOND.JPG', reason: '失败' }] });
+  await click(button('删除 A 侧已选 2'));
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain('/a/ONLY.JPG');
+  expect(dialog.textContent).toContain('/a/SECOND.JPG');
+  expect(dialog.textContent).not.toContain('/a/THIRD.JPG');
+  await click(button('移入回收站'));
+  expect(deleteFiles).toHaveBeenCalledTimes(1);
+  expect(deleteFiles).toHaveBeenCalledWith({ planId: 'plan', paths: ['/a/ONLY.JPG', '/a/SECOND.JPG'], mode: 'trash' });
+  expect(checkbox('选择 A 侧 SECOND.JPG').checked).toBe(true);
+  expect(checkbox('选择 A 侧 THIRD.JPG').checked).toBe(false);
+  expect(checkbox('选择 B 侧 B.RW2').checked).toBe(true);
+  expect(button('删除 A 侧已选 1')).toBeTruthy();
+});
+
+test('全选限于当前筛选，冲突文件独立勾选，重新对账清空选择', async () => {
+  await loadMultipleFiles();
+  await searchFor('SECOND');
+  await click(checkbox('全选 A 侧当前筛选文件'));
+  await searchFor('');
+  expect(checkbox('选择 A 侧 ONLY.JPG').checked).toBe(false);
+  expect(checkbox('选择 A 侧 SECOND.JPG').checked).toBe(true);
+  expect(checkbox('全选 A 侧当前筛选文件').indeterminate).toBe(true);
+  await click(checkbox('选择 A 侧 CONFLICT.JPEG'));
+  expect(checkbox('选择 A 侧 CONFLICT.JPG').checked).toBe(false);
+  await searchFor('THIRD');
+  await click(button('删除 A 侧已选 2'));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('/a/CONFLICT.JPEG');
+  await click(button('取消'));
+  expect(deleteFiles).not.toHaveBeenCalled();
+  await searchFor('');
+  await click(button('开始对账'));
+  expect(checkbox('选择 A 侧 SECOND.JPG').checked).toBe(false);
+  expect(button('删除 A 侧已选 0').disabled).toBe(true);
+});
+
+test('仅记住确认执行的删除方式，重新进入后恢复回收站', async () => {
+  await loadMultipleFiles();
+  await click(checkbox('选择 A 侧 ONLY.JPG'));
+  await click(button('删除 A 侧已选 1'));
+  await click(radio('permanent'));
+  await click(button('永久删除'));
+  await click(checkbox('选择 A 侧 SECOND.JPG'));
+  await click(button('删除 A 侧已选 1'));
+  expect(radio('permanent').checked).toBe(true);
+  await click(radio('trash'));
+  await click(button('取消'));
+  await click(button('删除 A 侧已选 1'));
+  expect(radio('permanent').checked).toBe(true);
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root.render(<ReconcileWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await click(button('开始对账'));
+  await click(checkbox('选择 A 侧 SECOND.JPG'));
+  await click(button('删除 A 侧已选 1'));
+  expect(radio('trash').checked).toBe(true);
+});
+
+test('全选不会包含已配对文件，清空 A 侧保留 B 侧选择', async () => {
+  await loadMultipleFiles();
+  await click(document.querySelector<HTMLInputElement>('.switch-control input')!);
+  expect(document.querySelector('input[aria-label="选择 A 侧 MATCHED.JPG"]')).toBeNull();
+  await click(checkbox('全选 A 侧当前筛选文件'));
+  await click(checkbox('全选 B 侧当前筛选文件'));
+  expect(button('删除 A 侧已选 5')).toBeTruthy();
+  expect(button('删除 B 侧已选 1')).toBeTruthy();
+  await click(button('清空 A 侧选择'));
+  expect(button('删除 A 侧已选 0').disabled).toBe(true);
+  expect(checkbox('选择 B 侧 B.RW2').checked).toBe(true);
+});
+
+test('取消不删除，重新打开恢复回收站默认值，单个删除传递默认模式', async () => {
+  await click(button('删除 A 侧'));
+  expect(radio('trash')?.checked).toBe(true);
+  await click(radio('permanent'));
+  expect(document.body.textContent).toContain('无法从回收站恢复');
+  await click(button('取消'));
+  expect(deleteFiles).not.toHaveBeenCalled();
+  await click(button('删除 A 侧'));
+  expect(radio('trash').checked).toBe(true);
+  await click(button('移入回收站'));
+  expect(deleteFiles).toHaveBeenCalledWith({ planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'trash' });
+  expect(document.body.textContent).toContain('1 个文件移入回收站');
+});
+
+test('批量永久删除执行期间禁止切换和重复提交，失败项保留', async () => {
+  let finish!: (value: ReconcileDeleteResult) => void;
+  deleteFiles.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  await click(button('清理 A 侧 1'));
+  await click(radio('permanent'));
+  await click(button('永久删除'));
+  expect(radio('trash').disabled).toBe(true);
+  expect(button('取消').disabled).toBe(true);
+  expect(deleteFiles).toHaveBeenCalledWith({ planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'permanent' });
+  expect([...document.querySelectorAll('.modal-actions button')].every((element) => (element as HTMLButtonElement).disabled)).toBe(true);
+  await act(async () => finish({ deletedPaths: [], failures: [{ path: '/a/ONLY.JPG', reason: '磁盘为只读' }] }));
+  expect(document.body.textContent).toContain('0 个文件已永久删除');
+  expect(document.body.textContent).toContain('磁盘为只读');
+  expect(button('删除 A 侧')).toBeTruthy();
+});

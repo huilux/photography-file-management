@@ -202,7 +202,7 @@ export class ReconcileService {
 
   async delete(
     request: ReconcileDeleteRequest,
-    trashFile: (filePath: string) => Promise<void>,
+    deleteFile: (filePath: string) => Promise<void>,
   ): Promise<ReconcileDeleteResult> {
     const releaseOperationLock = this.operationLock.acquire('reconcile');
     if (!releaseOperationLock) {
@@ -246,7 +246,7 @@ export class ReconcileService {
       }
 
       const deletedPaths: string[] = [];
-      const trashPlannedFile = async (candidate: FileDescriptor): Promise<boolean> => {
+      const deletePlannedFile = async (candidate: FileDescriptor): Promise<boolean> => {
         try {
           const current = await assertRealFile(candidate.path);
           if (!identitiesEqual(identityFromStats(current), candidate.identity)) {
@@ -256,7 +256,7 @@ export class ReconcileService {
             });
             return false;
           }
-          await trashFile(candidate.path);
+          await deleteFile(candidate.path);
           deletedPaths.push(candidate.path);
           return true;
         } catch (error) {
@@ -269,12 +269,12 @@ export class ReconcileService {
       };
 
       for (const entry of authorized) {
-        if (!(await trashPlannedFile(entry.file))) {
+        if (!(await deletePlannedFile(entry.file))) {
           continue;
         }
         plan.files.delete(entry.file.path);
         for (const sidecar of entry.sidecars) {
-          await trashPlannedFile(sidecar);
+          await deletePlannedFile(sidecar);
         }
       }
       return {

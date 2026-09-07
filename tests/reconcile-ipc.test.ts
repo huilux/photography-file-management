@@ -1,5 +1,9 @@
 import path from 'node:path';
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { ReconcileService } from '../src/main/services/reconcile';
+import type { ReconcileDeleteResult } from '../src/shared/contracts';
 import { registerIpcHandlers } from '../src/main/ipc';
 import { IPC } from '../src/shared/ipc-channels';
 
@@ -49,10 +53,67 @@ function makeServices() {
 
 beforeEach(() => {
   electronMocks.handlers.clear();
-  electronMocks.trashItem.mockClear();
+  electronMocks.trashItem.mockReset();
+});
+
+const temporaryDirectories: string[] = [];
+afterEach(async () => {
+  await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
 });
 
 describe('reconcile IPC plan gate', () => {
+  test.each(['permanent', 'trash'] as const)('%s 删除经过真实计划，回收站失败不永久删除', async (mode) => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'reconcile-mode-'));
+    temporaryDirectories.push(directory);
+    const directoryA = path.join(directory, 'a');
+    const directoryB = path.join(directory, 'b');
+    await fs.mkdir(directoryA);
+    await fs.mkdir(directoryB);
+    const media = path.join(directoryA, 'ONLY.JPG');
+    const sidecar = `${media}.xmp`;
+    await fs.writeFile(media, 'photo');
+    await fs.writeFile(sidecar, 'sidecar');
+    const reconcile = new ReconcileService();
+    const plan = await reconcile.reconcile({ directoryA, directoryB, extensionsA: ['JPG'], extensionsB: ['RW2'], sidecarExtensions: ['XMP'] });
+    registerIpcHandlers(() => null, { ...makeServices(), reconcile } as never);
+    electronMocks.trashItem.mockRejectedValue(new Error('Failed to move item to trash'));
+    const response = await electronMocks.handlers.get(IPC.reconcileDelete)?.(undefined, { planId: plan.planId, paths: [media], mode }) as ReconcileDeleteResult;
+    if (mode === 'permanent') {
+      expect(response).toEqual({ deletedPaths: [media, sidecar], failures: [] });
+      await expect(fs.stat(media)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(fs.stat(sidecar)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(electronMocks.trashItem).not.toHaveBeenCalled();
+    } else {
+      expect(response.deletedPaths).toEqual([]);
+      expect(response.failures[0].reason).toContain('回收站');
+      await expect(fs.readFile(media, 'utf8')).resolves.toBe('photo');
+      await expect(fs.readFile(sidecar, 'utf8')).resolves.toBe('sidecar');
+    }
+  });
+
+  test('拒绝未知删除模式', async () => {
+    const services = makeServices();
+    registerIpcHandlers(() => null, services as never);
+    await expect(electronMocks.handlers.get(IPC.reconcileDelete)?.(undefined, {
+      planId: '11111111-1111-4111-8111-111111111111', paths: ['/tmp/file'], mode: 'invalid',
+    })).rejects.toThrow();
+    expect(services.reconcile.delete).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['EROFS', '磁盘为只读'],
+    ['EACCES', '无删除权限'],
+    ['EPERM', '无删除权限'],
+  ])('回收站错误 %s 保留原始原因并提供中文提示', async (code, hint) => {
+    registerIpcHandlers(() => null, makeServices() as never);
+    electronMocks.trashItem.mockRejectedValue(Object.assign(new Error('original failure'), { code }));
+    await expect(electronMocks.handlers.get(IPC.reconcileDelete)?.(undefined, {
+      planId: '11111111-1111-4111-8111-111111111111', paths: ['/tmp/file'], mode: 'trash',
+    })).rejects.toThrow(`${hint}`);
+    await expect(electronMocks.handlers.get(IPC.reconcileDelete)?.(undefined, {
+      planId: '11111111-1111-4111-8111-111111111111', paths: ['/tmp/file'], mode: 'trash',
+    })).rejects.toThrow('original failure');
+  });
   test('对账运行由主进程计划服务创建计划', async () => {
     const services = makeServices();
     registerIpcHandlers(() => null, services as never);

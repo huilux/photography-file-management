@@ -64,6 +64,7 @@ export interface ReconcileResult {
 export interface ReconcileDeleteRequest {
   planId: string;
   paths: string[];
+  mode?: 'trash' | 'permanent';
 }
 
 export interface ReconcileDeleteResult {

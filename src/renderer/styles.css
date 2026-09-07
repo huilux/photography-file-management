@@ -1312,10 +1312,76 @@ select:focus {
   padding-right: 14px;
 }
 
-.diff-file-stack.is-conflict .diff-file:nth-child(n + 2) {
-  margin-top: -74px;
-  margin-left: 34px;
-  transform: translate(4px, 4px);
+.diff-file-choice {
+  position: relative;
+  min-width: 0;
+}
+
+.diff-file-choice > .diff-file {
+  width: 100%;
+}
+
+.diff-file-choice.is-checked > .diff-file {
+  border-color: var(--amber);
+  background: #29261e;
+}
+
+.diff-file-choice__checkbox {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--amber);
+  cursor: pointer;
+}
+
+.reconcile-selection {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.reconcile-selection__side,
+.reconcile-selection__side label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.reconcile-selection__side label,
+.reconcile-selection__side small {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.reconcile-selection__side input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--amber);
+}
+
+.deletion-file-list {
+  margin: 12px 0;
+  font-size: 0.78rem;
+}
+
+.deletion-file-list ul {
+  max-height: 160px;
+  overflow: auto;
+  padding-left: 20px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+  .reconcile-selection {
+    grid-template-columns: 1fr;
+  }
 }
 
 .diff-file {
@@ -3372,6 +3438,37 @@ button.diff-file:hover {
 .confirmation-dialog > p {
   color: var(--muted);
   font-size: 0.78rem;
+}
+
+.deletion-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin: 18px 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.deletion-modes legend {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.deletion-modes label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.deletion-modes input {
+  width: auto;
+  accent-color: var(--amber);
+}
+
+.deletion-modes:disabled {
+  opacity: 0.6;
 }
 
 .confirmation-dialog dl,

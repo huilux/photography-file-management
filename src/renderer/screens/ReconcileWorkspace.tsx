@@ -57,11 +57,17 @@ function FileCell({
   side,
   status,
   onOpen,
+  checkedPaths,
+  onToggleFile,
+  deleteDisabled,
 }: {
   files: FileDescriptor[];
   side: 'A' | 'B';
   status: ReconcileStatus;
   onOpen: () => void;
+  checkedPaths: ReadonlySet<string>;
+  onToggleFile: (filePath: string) => void;
+  deleteDisabled: boolean;
 }) {
   const isMissing =
     files.length === 0 && (status === 'only-a' || status === 'only-b');
@@ -82,11 +88,27 @@ function FileCell({
   return (
     <div className={`diff-file-stack ${files.length > 1 ? 'is-conflict' : ''}`}>
       {files.map((file) => (
+        <div className={`diff-file-choice ${checkedPaths.has(file.path) ? 'is-checked' : ''}`} key={file.path}>
+          {status !== 'matched' ? (
+            <input
+              className="diff-file-choice__checkbox"
+              type="checkbox"
+              aria-label={`选择 ${side} 侧 ${file.name}`}
+              checked={checkedPaths.has(file.path)}
+              disabled={deleteDisabled}
+              onClick={(event) => event.stopPropagation()}
+              onChange={() => onToggleFile(file.path)}
+            />
+          ) : null}
         <button
           className="diff-file"
-          key={file.path}
+          disabled={deleteDisabled}
+          aria-pressed={status !== 'matched' ? checkedPaths.has(file.path) : undefined}
+          onClick={() => {
+            if (status !== 'matched') onToggleFile(file.path);
+          }}
           onDoubleClick={onOpen}
-          title="双击进入大图对比"
+          title={status === 'matched' ? '双击进入大图对比' : '单击勾选或取消，双击进入大图对比'}
         >
           <div className="diff-file__thumb">
             <Thumbnail path={file.path} kind={file.kind} size={420} alt={file.name} />
@@ -103,6 +125,7 @@ function FileCell({
             </span>
           </div>
         </button>
+        </div>
       ))}
     </div>
   );
@@ -115,6 +138,8 @@ function DiffRow({
   onOpen,
   onDeleteSide,
   deleteDisabled,
+  checkedPaths,
+  onToggleFile,
 }: {
   row: ReconcileRow;
   selected: boolean;
@@ -122,6 +147,8 @@ function DiffRow({
   onOpen: () => void;
   onDeleteSide: (side: 'A' | 'B') => void;
   deleteDisabled: boolean;
+  checkedPaths: ReadonlySet<string>;
+  onToggleFile: (filePath: string) => void;
 }) {
   const copy = statusCopy[row.status];
   const StatusIcon = copy.icon;
@@ -138,7 +165,7 @@ function DiffRow({
       tabIndex={0}
       aria-label={`${row.displayStem}：${copy.label}`}
     >
-      <FileCell files={row.filesA} side="A" status={row.status} onOpen={onOpen} />
+      <FileCell files={row.filesA} side="A" status={row.status} onOpen={onOpen} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
       <div className="diff-track">
         <span className="diff-track__stem">{row.displayStem}</span>
         <span className="diff-track__badge">
@@ -152,7 +179,7 @@ function DiffRow({
                 key={side}
                 className="diff-track__delete"
                 disabled={deleteDisabled}
-                title={`把目录 ${side} 的这些文件移入系统回收站`}
+                title={`选择删除目录 ${side} 文件的方式`}
                 onClick={(event) => {
                   event.stopPropagation();
                   onDeleteSide(side);
@@ -165,7 +192,7 @@ function DiffRow({
           </div>
         ) : null}
       </div>
-      <FileCell files={row.filesB} side="B" status={row.status} onOpen={onOpen} />
+      <FileCell files={row.filesB} side="B" status={row.status} onOpen={onOpen} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
     </article>
   );
 }
@@ -498,8 +525,11 @@ export function ReconcileWorkspace({
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<'name' | 'modified'>('name');
   const [selectedKey, setSelectedKey] = useState('');
+  const [checkedPaths, setCheckedPaths] = useState<Set<string>>(new Set());
   const [previewRow, setPreviewRow] = useState<ReconcileRow | null>(null);
   const [pendingDeletion, setPendingDeletion] = useState<PendingDeletion | null>(null);
+  const [deletionMode, setDeletionMode] = useState<'trash' | 'permanent'>('trash');
+  const lastConfirmedDeletionMode = useRef<'trash' | 'permanent'>('trash');
   const [deleting, setDeleting] = useState(false);
   const [deletionNotice, setDeletionNotice] = useState<{
     tone: 'success' | 'danger';
@@ -515,13 +545,47 @@ export function ReconcileWorkspace({
     if (side === 'A') setDirectoryA(choice.path);
     else setDirectoryB(choice.path);
     setResult(null);
+    setCheckedPaths(new Set());
     setDeletionNotice(null);
   }
 
   function requestRowDeletion(row: ReconcileRow, side: 'A' | 'B') {
     const files = side === 'A' ? row.filesA : row.filesB;
+    setDeletionMode(lastConfirmedDeletionMode.current);
     setPendingDeletion({
       headline: `删除 ${row.displayStem} 在目录 ${side} 的文件`,
+      targetLabel: `${directoryLabel(side === 'A' ? directoryA : directoryB)} · 目录 ${side}`,
+      files,
+    });
+  }
+
+  function toggleFiles(files: FileDescriptor[], checked: boolean) {
+    if (deleting || loading) return;
+    setCheckedPaths((current) => {
+      const next = new Set(current);
+      for (const file of files) {
+        if (checked) next.add(file.path);
+        else next.delete(file.path);
+      }
+      return next;
+    });
+  }
+
+  function toggleFile(filePath: string) {
+    if (deleting || loading) return;
+    setCheckedPaths((current) => {
+      const next = new Set(current);
+      if (next.has(filePath)) next.delete(filePath);
+      else next.add(filePath);
+      return next;
+    });
+  }
+
+  function requestSelectedDeletion(side: 'A' | 'B', files: FileDescriptor[]) {
+    if (files.length === 0 || deleting || loading) return;
+    setDeletionMode(lastConfirmedDeletionMode.current);
+    setPendingDeletion({
+      headline: `删除目录 ${side} 已选的 ${files.length} 个文件`,
       targetLabel: `${directoryLabel(side === 'A' ? directoryA : directoryB)} · 目录 ${side}`,
       files,
     });
@@ -531,6 +595,7 @@ export function ReconcileWorkspace({
     if (!result) return;
     const files = sideOnlyFiles(result, side);
     if (files.length === 0) return;
+    setDeletionMode(lastConfirmedDeletionMode.current);
     setPendingDeletion({
       headline: `清理目录 ${side} 全部单侧素材`,
       targetLabel: `${directoryLabel(side === 'A' ? directoryA : directoryB)} · 目录 ${side}`,
@@ -539,18 +604,25 @@ export function ReconcileWorkspace({
   }
 
   async function executeDeletion() {
-    if (!pendingDeletion || !result) return;
+    if (!pendingDeletion || !result || deleting) return;
+    lastConfirmedDeletionMode.current = deletionMode;
     setDeleting(true);
     setError('');
     try {
       const request: ReconcileDeleteRequest = {
         planId: result.planId,
         paths: pendingDeletion.files.map((file) => file.path),
+        mode: deletionMode,
       };
       const response = await window.photography.reconcileDelete(request);
       setResult((current) =>
         current ? applyDeletedPaths(current, response.deletedPaths) : current,
       );
+      setCheckedPaths((current) => {
+        const next = new Set(current);
+        for (const filePath of response.deletedPaths) next.delete(filePath);
+        return next;
+      });
       setSelectedKey('');
       setPreviewRow(null);
       setPendingDeletion(null);
@@ -558,13 +630,15 @@ export function ReconcileWorkspace({
         response.failures.length > 0
           ? {
               tone: 'danger',
-              text: `${response.deletedPaths.length} 个文件已移入回收站，${response.failures.length} 个失败：${response.failures
+              text: `${response.deletedPaths.length} 个文件已${deletionMode === 'permanent' ? '永久删除' : '移入回收站'}，${response.failures.length} 个失败：${response.failures
                 .map((failure) => `${failure.path}（${failure.reason}）`)
                 .join('；')}`,
             }
           : {
               tone: 'success',
-              text: `已把 ${response.deletedPaths.length} 个文件移入回收站，清空回收站前都可以找回。`,
+              text: deletionMode === 'permanent'
+                ? `已永久删除 ${response.deletedPaths.length} 个文件，无法从回收站恢复。`
+                : `已把 ${response.deletedPaths.length} 个文件移入回收站，清空回收站前都可以找回。`,
             },
       );
     } catch (caught) {
@@ -582,6 +656,7 @@ export function ReconcileWorkspace({
       return;
     }
     setLoading(true);
+    setCheckedPaths(new Set());
     setError('');
     setDeletionNotice(null);
     try {
@@ -716,7 +791,7 @@ export function ReconcileWorkspace({
               <button
                 className="segmented-action segmented-action--danger"
                 disabled={deleting || loading || result.summary.onlyA === 0}
-                title={`把目录 A 中 ${result.summary.onlyA} 个单侧文件移入回收站`}
+                title={`选择删除目录 A 中 ${result.summary.onlyA} 个单侧文件的方式`}
                 onClick={() => requestSideCleanup('A')}
               >
                 <Trash2 size={15} />
@@ -725,7 +800,7 @@ export function ReconcileWorkspace({
               <button
                 className="segmented-action segmented-action--danger"
                 disabled={deleting || loading || result.summary.onlyB === 0}
-                title={`把目录 B 中 ${result.summary.onlyB} 个单侧文件移入回收站`}
+                title={`选择删除目录 B 中 ${result.summary.onlyB} 个单侧文件的方式`}
                 onClick={() => requestSideCleanup('B')}
               >
                 <Trash2 size={15} />
@@ -769,6 +844,50 @@ export function ReconcileWorkspace({
             </div>
           </div>
 
+          <div className="reconcile-selection" aria-label="批量选择文件">
+            {(['A', 'B'] as const).map((side) => {
+              const filesOnSide = (rows: ReconcileRow[]) => rows
+                .filter((row) => row.status !== 'matched')
+                .flatMap((row) => side === 'A' ? row.filesA : row.filesB);
+              const visibleFiles = filesOnSide(visibleRows);
+              const selectedFiles = filesOnSide(result.rows).filter((file) => checkedPaths.has(file.path));
+              const visibleSelectedCount = visibleFiles.filter((file) => checkedPaths.has(file.path)).length;
+              const allChecked = visibleFiles.length > 0 && visibleSelectedCount === visibleFiles.length;
+              const hiddenSelectedCount = selectedFiles.length - visibleSelectedCount;
+              return (
+                <div className="reconcile-selection__side" key={side}>
+                  <label>
+                    <input
+                      type="checkbox"
+                      aria-label={`全选 ${side} 侧当前筛选文件`}
+                      checked={allChecked}
+                      ref={(element) => { if (element) element.indeterminate = visibleSelectedCount > 0 && !allChecked; }}
+                      disabled={deleting || loading || visibleFiles.length === 0}
+                      onChange={(event) => toggleFiles(visibleFiles, event.target.checked)}
+                    />
+                    全选 {side} 侧当前筛选
+                  </label>
+                  <button
+                    className="segmented-action segmented-action--danger"
+                    disabled={deleting || loading || selectedFiles.length === 0}
+                    onClick={() => requestSelectedDeletion(side, selectedFiles)}
+                  >
+                    <Trash2 size={15} />
+                    删除 {side} 侧已选 {selectedFiles.length}
+                  </button>
+                  <button
+                    className="segmented-action"
+                    disabled={deleting || loading || selectedFiles.length === 0}
+                    onClick={() => toggleFiles(selectedFiles, false)}
+                  >
+                    清空 {side} 侧选择
+                  </button>
+                  {hiddenSelectedCount > 0 ? <small>含当前筛选外 {hiddenSelectedCount} 个</small> : null}
+                </div>
+              );
+            })}
+          </div>
+
           <div className="diff-list">
             {visibleRows.length === 0 ? (
               <div className="inline-empty">
@@ -785,6 +904,8 @@ export function ReconcileWorkspace({
                   onOpen={() => setPreviewRow(row)}
                   onDeleteSide={(side) => requestRowDeletion(row, side)}
                   deleteDisabled={deleting || loading}
+                  checkedPaths={checkedPaths}
+                  onToggleFile={toggleFile}
                 />
               ))
             )}
@@ -797,16 +918,32 @@ export function ReconcileWorkspace({
       ) : null}
 
       {pendingDeletion ? (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reconcile-delete-title">
           <div className="confirmation-dialog">
             <div className="confirmation-dialog__mark">
               <Trash2 size={25} />
             </div>
             <span className="eyebrow">删除确认</span>
-            <h2>{pendingDeletion.headline}</h2>
+            <h2 id="reconcile-delete-title">{pendingDeletion.headline}</h2>
+            <fieldset className="deletion-modes" disabled={deleting}>
+              <legend>删除方式</legend>
+              <label>
+                <input type="radio" name="deletion-mode" value="trash" checked={deletionMode === 'trash'} disabled={deleting} onChange={() => setDeletionMode('trash')} />
+                移入回收站
+              </label>
+              <label>
+                <input type="radio" name="deletion-mode" value="permanent" checked={deletionMode === 'permanent'} disabled={deleting} onChange={() => setDeletionMode('permanent')} />
+                永久删除
+              </label>
+            </fieldset>
+            <p aria-live="polite">
+              {deletionMode === 'permanent'
+                ? '直接删除文件，无法从回收站恢复。'
+                : '文件将移入系统回收站，清空回收站前可以找回。'}
+            </p>
+            <p>本次进入目录对账期间，将沿用上次确认的删除方式。</p>
             <p>
-              文件将移入系统回收站，清空回收站前都可以找回，不会直接从磁盘抹除。能够唯一归属的附属文件（例如
-              XMP）会一并移入；归属不明确的附属文件保持原位。
+              能够唯一归属的附属文件（例如 XMP）会按所选方式一并处理；归属不明确的附属文件保持原位。
             </p>
             <dl>
               <div>
@@ -826,17 +963,23 @@ export function ReconcileWorkspace({
                 </dd>
               </div>
             </dl>
+            <details className="deletion-file-list" open>
+              <summary>本次删除的素材文件（{pendingDeletion.files.length} 个）</summary>
+              <ul>
+                {pendingDeletion.files.map((file) => <li key={file.path}>{file.path}</li>)}
+              </ul>
+            </details>
             <div className="modal-actions">
               <Button tone="quiet" disabled={deleting} onClick={() => setPendingDeletion(null)}>
                 取消
               </Button>
               <Button tone="danger" disabled={deleting} onClick={() => void executeDeletion()}>
                 {deleting ? (
-                  <Spinner label="正在移入回收站" />
+                  <Spinner label={deletionMode === 'permanent' ? '正在永久删除' : '正在移入回收站'} />
                 ) : (
                   <>
                     <Trash2 size={16} />
-                    移入回收站
+                    {deletionMode === 'permanent' ? '永久删除' : '移入回收站'}
                   </>
                 )}
               </Button>
