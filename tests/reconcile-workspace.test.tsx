@@ -37,6 +37,9 @@ beforeEach(async () => {
     updatePreferences: vi.fn().mockResolvedValue(preferences),
     reconcileDelete: deleteFiles,
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
+    getMetadata: vi.fn().mockResolvedValue({ path: '/a/ONLY.JPG', summary: Array.from({ length: 12 }, (_, index) => ({ group: '拍摄', label: index === 10 ? 'ISO' : `字段${index}`, value: index === 10 ? '1600' : 'long metadata value' })), fields: [], source: 'filesystem' }),
+    listOpenApplications: vi.fn().mockResolvedValue({ applications: [{ id: '/apps/viewer.desktop', name: '看图软件' }], defaultApplicationId: null }),
+    openWith: vi.fn().mockResolvedValue(undefined),
   } as unknown as PhotographyApi;
   root = createRoot(document.body.appendChild(document.createElement('div')));
   await act(async () => root.render(<ReconcileWorkspace preferences={preferences} setPreferences={vi.fn()} />));
@@ -222,4 +225,35 @@ test('批量永久删除执行期间禁止切换和重复提交，失败项保�
   expect(document.body.textContent).toContain('0 个文件已永久删除');
   expect(document.body.textContent).toContain('磁盘为只读');
   expect(button('删除 A 侧')).toBeTruthy();
+});
+
+test('预览显示第九项以后的 ISO，并提供选择应用入口', async () => {
+  await act(async () => document.querySelector('.diff-file button, button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(document.querySelector('.compare-preview__metadata')?.textContent).toContain('ISO');
+  expect(document.querySelector('.compare-preview__metadata')?.textContent).toContain('1600');
+  expect(document.querySelector('button[aria-label="选择打开应用"]')).not.toBeNull();
+});
+
+test('预览中选择应用并设为该后缀默认值，取消不打开应用', async () => {
+  await act(async () => document.querySelector('button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
+  const select = document.querySelector<HTMLSelectElement>('select[aria-label="打开应用"]')!;
+  await act(async () => { select.value = '/apps/viewer.desktop'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click(document.querySelector<HTMLInputElement>('.open-with-remember input')!);
+  await click(button('打开'));
+  expect(window.photography.openWith).toHaveBeenCalledWith({ path: '/a/ONLY.JPG', applicationId: '/apps/viewer.desktop', remember: true });
+  expect(document.querySelector('.open-with-overlay')).toBeNull();
+  expect(document.querySelector('.preview-overlay')).not.toBeNull();
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
+  await click(button('取消'));
+  expect(window.photography.openWith).toHaveBeenCalledTimes(1);
+});
+
+test('双击冲突行的具体文件，预览和打开应用针对该文件', async () => {
+  await loadMultipleFiles();
+  const card = checkbox('选择 A 侧 CONFLICT.JPEG').closest('.diff-file-choice')!.querySelector('button')!;
+  await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(window.photography.getMetadata).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
+  expect(window.photography.listOpenApplications).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
 });

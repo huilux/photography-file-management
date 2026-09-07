@@ -35,6 +35,7 @@ import type {
   ReconcileStatus,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
+import { OpenWithDialog } from '../components/OpenWithDialog';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
   errorMessage,
@@ -66,7 +67,7 @@ function FileCell({
   files: FileDescriptor[];
   side: 'A' | 'B';
   status: ReconcileStatus;
-  onOpen: () => void;
+  onOpen: (filePath: string) => void;
   checkedPaths: ReadonlySet<string>;
   onToggleFile: (filePath: string) => void;
   deleteDisabled: boolean;
@@ -109,7 +110,7 @@ function FileCell({
           onClick={() => {
             if (status !== 'matched') onToggleFile(file.path);
           }}
-          onDoubleClick={onOpen}
+          onDoubleClick={() => onOpen(file.path)}
           title={status === 'matched' ? '双击进入大图对比' : '单击勾选或取消，双击进入大图对比'}
         >
           <div className="diff-file__thumb">
@@ -146,7 +147,7 @@ const DiffRow = memo(function DiffRow({
   row: ReconcileRow;
   selected: boolean;
   onSelect: (key: string) => void;
-  onOpen: (row: ReconcileRow) => void;
+  onOpen: (row: ReconcileRow, filePath?: string) => void;
   onDeleteSide: (row: ReconcileRow, side: 'A' | 'B') => void;
   deleteDisabled: boolean;
   checkedPaths: ReadonlySet<string>;
@@ -167,7 +168,7 @@ const DiffRow = memo(function DiffRow({
       tabIndex={0}
       aria-label={`${row.displayStem}：${copy.label}`}
     >
-      <FileCell files={row.filesA} side="A" status={row.status} onOpen={() => onOpen(row)} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
+      <FileCell files={row.filesA} side="A" status={row.status} onOpen={(filePath) => onOpen(row, filePath)} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
       <div className="diff-track">
         <span className="diff-track__stem">{row.displayStem}</span>
         <span className="diff-track__badge">
@@ -194,7 +195,7 @@ const DiffRow = memo(function DiffRow({
           </div>
         ) : null}
       </div>
-      <FileCell files={row.filesB} side="B" status={row.status} onOpen={() => onOpen(row)} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
+      <FileCell files={row.filesB} side="B" status={row.status} onOpen={(filePath) => onOpen(row, filePath)} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
     </article>
   );
 }, (previous, next) => {
@@ -224,6 +225,8 @@ function PreviewPanel({
   onViewChange: (updater: (current: CompareView) => CompareView) => void;
 }) {
   const dragOrigin = useRef<{ x: number; y: number } | null>(null);
+  const [chooseApplication, setChooseApplication] = useState(false);
+  const [openError, setOpenError] = useState('');
 
   if (!file) {
     return (
@@ -311,19 +314,34 @@ function PreviewPanel({
           <IconButton label="在文件管理器中显示" onClick={() => void window.photography.showInFolder(file.path)}>
             <FolderSearch size={17} />
           </IconButton>
-          <IconButton label="用默认应用打开" onClick={() => void window.photography.openPath(file.path)}>
+          <IconButton label="用默认应用打开" onClick={() => {
+            setOpenError('');
+            void window.photography.openPath(file.path).then((error) => { if (error) setOpenError(error); }).catch((error) => setOpenError(errorMessage(error)));
+          }}>
             <SquareArrowOutUpRight size={17} />
           </IconButton>
+          <IconButton label="选择打开应用" onClick={() => setChooseApplication(true)}><Columns2 size={17} /></IconButton>
         </div>
       </div>
+      <div className="compare-preview__information">
+      {openError ? <Notice tone="danger">{openError}</Notice> : null}
+      {metadata?.warning ? <Notice tone="danger">{metadata.warning}</Notice> : null}
       <div className="compare-preview__metadata">
-        {(metadata?.summary ?? []).slice(0, 9).map((field) => (
+        {(metadata?.summary ?? []).map((field) => (
           <div key={`${field.group}:${field.label}`}>
             <span>{field.label}</span>
-            <strong>{field.value}</strong>
+            <strong title={field.value}>{field.value}</strong>
           </div>
         ))}
       </div>
+      {metadata?.fields.length ? <details>
+        <summary>全部元数据（{metadata.fields.length} 项）</summary>
+        <div className="compare-preview__metadata">
+          {metadata.fields.map((field, index) => <div key={`${field.group}:${field.label}:${index}`}><span>{field.label}</span><strong>{field.value}</strong></div>)}
+        </div>
+      </details> : null}
+      </div>
+      {chooseApplication ? <OpenWithDialog path={file.path} onClose={() => setChooseApplication(false)} /> : null}
     </div>
   );
 }
@@ -346,13 +364,15 @@ function initialCompareView(mode: CompareView['mode'] = 'fit'): CompareView {
 
 function ComparePreview({
   row,
+  initialPath,
   onClose,
 }: {
   row: ReconcileRow;
+  initialPath?: string;
   onClose: () => void;
 }) {
-  const fileA = row.filesA[0];
-  const fileB = row.filesB[0];
+  const fileA = row.filesA.find((file) => file.path === initialPath) ?? row.filesA[0];
+  const fileB = row.filesB.find((file) => file.path === initialPath) ?? row.filesB[0];
   const [metadataA, setMetadataA] = useState<MediaMetadata | null>(null);
   const [metadataB, setMetadataB] = useState<MediaMetadata | null>(null);
   const [synchronized, setSynchronized] = useState(true);
@@ -363,6 +383,7 @@ function ComparePreview({
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
+      if (document.querySelector('.open-with-overlay')) return;
       if (event.key === 'Escape') onClose();
       if (event.key === '0') {
         setViews({
@@ -386,12 +407,12 @@ function ComparePreview({
     if (fileA) {
       void window.photography.getMetadata(fileA.path).then((value) => {
         if (active) setMetadataA(value);
-      });
+      }).catch((error) => { if (active) setMetadataA({ path: fileA.path, summary: [], fields: [], source: 'filesystem', warning: errorMessage(error) }); });
     }
     if (fileB) {
       void window.photography.getMetadata(fileB.path).then((value) => {
         if (active) setMetadataB(value);
-      });
+      }).catch((error) => { if (active) setMetadataB({ path: fileB.path, summary: [], fields: [], source: 'filesystem', warning: errorMessage(error) }); });
     }
     return () => {
       active = false;
@@ -540,6 +561,11 @@ export function ReconcileWorkspace({
   const [selectedKey, setSelectedKey] = useState('');
   const [checkedPaths, setCheckedPaths] = useState<Set<string>>(new Set());
   const [previewRow, setPreviewRow] = useState<ReconcileRow | null>(null);
+  const [previewPath, setPreviewPath] = useState<string>();
+  const openPreview = useCallback((row: ReconcileRow, filePath?: string) => {
+    setPreviewRow(row);
+    setPreviewPath(filePath);
+  }, []);
   const [pendingDeletion, setPendingDeletion] = useState<PendingDeletion | null>(null);
   const [deletionMode, setDeletionMode] = useState<'trash' | 'permanent'>('trash');
   const lastConfirmedDeletionMode = useRef<'trash' | 'permanent'>('trash');
@@ -735,13 +761,13 @@ export function ReconcileWorkspace({
       row={row}
       selected={selectedKey === row.key}
       onSelect={setSelectedKey}
-      onOpen={setPreviewRow}
+      onOpen={openPreview}
       onDeleteSide={requestRowDeletion}
       deleteDisabled={deleting || loading}
       checkedPaths={checkedPaths}
       onToggleFile={toggleFile}
     />
-  )), [visibleRows, selectedKey, requestRowDeletion, deleting, loading, checkedPaths, toggleFile]);
+  )), [visibleRows, selectedKey, requestRowDeletion, deleting, loading, checkedPaths, toggleFile, openPreview]);
 
   const sideSelections = useMemo(() => (['A', 'B'] as const).map((side) => {
     const filesOnSide = (rows: ReconcileRow[]) => rows
@@ -935,7 +961,7 @@ export function ReconcileWorkspace({
       )}
 
       {previewRow ? (
-        <ComparePreview row={previewRow} onClose={() => setPreviewRow(null)} />
+        <ComparePreview row={previewRow} initialPath={previewPath} onClose={() => setPreviewRow(null)} />
       ) : null}
 
       {pendingDeletion ? (

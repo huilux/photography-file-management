@@ -74,17 +74,7 @@ function pickExivValue(
   return undefined;
 }
 
-async function imageMetadata(
-  filePath: string,
-  base: MetadataField[],
-): Promise<MediaMetadata> {
-  try {
-    const { stdout } = await execFileAsync('/usr/bin/exiv2', ['-pa', filePath], {
-      encoding: 'utf8',
-      maxBuffer: 16 * 1024 * 1024,
-      timeout: 20_000,
-    });
-    const parsed = parseExiv2(stdout);
+export function imageSummary(parsed: Array<{ key: string; value: string }>, base: MetadataField[]): MetadataField[] {
     const fieldMap: Array<[string, readonly string[]]> = [
       ['拍摄时间', ['Exif.Photo.DateTimeOriginal', 'Exif.Image.DateTime']],
       ['相机', ['Exif.Image.Model']],
@@ -93,15 +83,35 @@ async function imageMetadata(
       ['光圈', ['Exif.Photo.FNumber']],
       ['ISO', ['Exif.Photo.PhotographicSensitivity', 'Exif.Photo.ISOSpeedRatings']],
       ['焦距', ['Exif.Photo.FocalLength']],
-      ['尺寸', ['Exif.Photo.PixelXDimension']],
+      ['等效焦距', ['Exif.Photo.FocalLengthIn35mmFilm']],
+      ['曝光补偿', ['Exif.Photo.ExposureBiasValue']],
+      ['曝光模式', ['Exif.Photo.ExposureProgram', 'Exif.Photo.ExposureMode']],
+      ['测光模式', ['Exif.Photo.MeteringMode']],
+      ['白平衡', ['Exif.Photo.WhiteBalance']],
+      ['闪光灯', ['Exif.Photo.Flash']],
+      ['色彩空间', ['Exif.Photo.ColorSpace']],
+      ['方向', ['Exif.Image.Orientation']],
     ];
-    const summary = [...base];
+    const summary: MetadataField[] = [];
     for (const [label, keys] of fieldMap) {
       const value = pickExivValue(parsed, keys);
       if (value) {
         summary.push({ group: '拍摄', label, value });
       }
     }
+    const width = pickExivValue(parsed, ['Exif.Photo.PixelXDimension', 'Exif.Image.ImageWidth', 'Exif.PanasonicRaw.ImageWidth']);
+    const height = pickExivValue(parsed, ['Exif.Photo.PixelYDimension', 'Exif.Image.ImageLength', 'Exif.PanasonicRaw.ImageHeight']);
+    if (width && height) summary.push({ group: '拍摄', label: '尺寸', value: `${width} × ${height}` });
+    return [...summary, ...base];
+}
+
+async function imageMetadata(filePath: string, base: MetadataField[]): Promise<MediaMetadata> {
+  try {
+    const { stdout } = await execFileAsync('/usr/bin/exiv2', ['-pa', filePath], {
+      encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 20_000,
+    });
+    const parsed = parseExiv2(stdout);
+    const summary = imageSummary(parsed, base);
     const fields: MetadataField[] = [
       ...base,
       ...parsed.map(({ key, value }) => {
@@ -109,7 +119,7 @@ async function imageMetadata(
         return { group, label: key, value };
       }),
     ];
-    return { path: filePath, summary, fields, source: 'exiftool' };
+    return { path: filePath, summary, fields, source: 'exiv2' };
   } catch (error) {
     return {
       path: filePath,
@@ -232,4 +242,3 @@ export async function getMediaMetadata(filePath: string): Promise<MediaMetadata>
   }
   return { path: filePath, summary: base, fields: base, source: 'filesystem' };
 }
-

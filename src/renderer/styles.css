@@ -3143,7 +3143,7 @@ button.diff-file:hover {
   display: grid;
   min-width: 0;
   min-height: 0;
-  grid-template-rows: minmax(260px, 1fr) auto auto;
+  grid-template-rows: minmax(160px, 1fr) auto minmax(100px, 30%);
   border-right: 1px solid var(--line);
   background: #080c0f;
 }
@@ -3228,6 +3228,8 @@ button.diff-file:hover {
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   background: #10161a;
+  max-height: 22vh;
+  overflow: auto;
 }
 
 .compare-preview__caption > div:first-child {
@@ -3237,9 +3239,8 @@ button.diff-file:hover {
 .compare-preview__caption strong,
 .compare-preview__caption small {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .compare-preview__caption strong {
@@ -3275,9 +3276,8 @@ button.diff-file:hover {
 .compare-preview__metadata span,
 .compare-preview__metadata strong {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .compare-preview__metadata span {
@@ -3289,6 +3289,38 @@ button.diff-file:hover {
   margin-top: 2px;
   font-family: var(--mono);
   font-size: 0.65rem;
+}
+
+.compare-preview__information {
+  min-height: 0;
+  overflow: auto;
+  user-select: text;
+}
+
+.compare-preview__information summary {
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.open-with-overlay {
+  z-index: 200;
+}
+
+.open-with-path {
+  overflow-wrap: anywhere;
+}
+
+.open-with-remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.open-with-remember input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--amber);
 }
 
 .compare-preview__panel--missing {
