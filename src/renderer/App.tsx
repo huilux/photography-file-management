@@ -272,7 +272,7 @@ export function App() {
         </div>
       </aside>
 
-      <main className="workspace-shell">
+      <main className={`workspace-shell workspace-shell--${activeWorkspace}`}>
         <header className={`workspace-heading workspace-heading--${activeWorkspace}`}>
           <div className="workspace-heading__identity">
             <span className="workspace-heading__mark" aria-hidden="true">

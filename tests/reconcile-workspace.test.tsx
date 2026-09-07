@@ -186,7 +186,7 @@ test('仅记住确认执行的删除方式，重新进入后恢复回收站', as
 
 test('全选不会包含已配对文件，清空 A 侧保留 B 侧选择', async () => {
   await loadMultipleFiles();
-  await click(document.querySelector<HTMLInputElement>('.switch-control input')!);
+  await click(button('全部'));
   expect(document.querySelector('input[aria-label="选择 A 侧 MATCHED.JPG"]')).toBeNull();
   await click(checkbox('全选 A 侧当前筛选文件'));
   await click(checkbox('全选 B 侧当前筛选文件'));
@@ -195,6 +195,51 @@ test('全选不会包含已配对文件，清空 A 侧保留 B 侧选择', async
   await click(button('清空 A 侧选择'));
   expect(button('删除 A 侧已选 0').disabled).toBe(true);
   expect(checkbox('选择 B 侧 B.RW2').checked).toBe(true);
+});
+
+test('按状态筛选对账结果，已配对项仍不能勾选删除', async () => {
+  await loadMultipleFiles();
+  await click(button('仅 A'));
+  expect(document.querySelectorAll('.diff-row')).toHaveLength(3);
+  await click(button('仅 B'));
+  expect(document.querySelectorAll('.diff-row')).toHaveLength(1);
+  await click(button('冲突'));
+  expect(document.querySelector('.diff-row')?.textContent).toContain('CONFLICT');
+  await click(button('已配对'));
+  expect(document.querySelector('.diff-row')?.textContent).toContain('MATCHED');
+  expect(document.querySelector('.diff-list input[type="checkbox"]')).toBeNull();
+});
+
+test('预览显示第九项以后的 ISO，并提供选择应用入口', async () => {
+  await act(async () => document.querySelector('.diff-file button, button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(document.querySelector('.compare-preview__metadata')?.textContent).toContain('ISO');
+  expect(document.querySelector('.compare-preview__metadata')?.textContent).toContain('1600');
+  expect(document.querySelector('button[aria-label="选择打开应用"]')).not.toBeNull();
+});
+
+
+test('预览中选择应用并设为该后缀默认值，取消不打开应用', async () => {
+  await act(async () => document.querySelector('button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
+  const select = document.querySelector<HTMLSelectElement>('select[aria-label="打开应用"]')!;
+  await act(async () => { select.value = '/apps/viewer.desktop'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click(document.querySelector<HTMLInputElement>('.open-with-remember input')!);
+  await click(button('打开'));
+  expect(window.photography.openWith).toHaveBeenCalledWith({ path: '/a/ONLY.JPG', applicationId: '/apps/viewer.desktop', remember: true });
+  expect(document.querySelector('.open-with-overlay')).toBeNull();
+  expect(document.querySelector('.preview-overlay')).not.toBeNull();
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
+  await click(button('取消'));
+  expect(window.photography.openWith).toHaveBeenCalledTimes(1);
+});
+
+test('双击冲突行的具体文件，预览和打开应用针对该文件', async () => {
+  await loadMultipleFiles();
+  const card = checkbox('选择 A 侧 CONFLICT.JPEG').closest('.diff-file-choice')!.querySelector('button')!;
+  await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(window.photography.getMetadata).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
+  expect(window.photography.listOpenApplications).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
 });
 
 test('取消不删除，重新打开恢复回收站默认值，单个删除传递默认模式', async () => {
@@ -225,35 +270,4 @@ test('批量永久删除执行期间禁止切换和重复提交，失败项保�
   expect(document.body.textContent).toContain('0 个文件已永久删除');
   expect(document.body.textContent).toContain('磁盘为只读');
   expect(button('删除 A 侧')).toBeTruthy();
-});
-
-test('预览显示第九项以后的 ISO，并提供选择应用入口', async () => {
-  await act(async () => document.querySelector('.diff-file button, button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
-  expect(document.querySelector('.compare-preview__metadata')?.textContent).toContain('ISO');
-  expect(document.querySelector('.compare-preview__metadata')?.textContent).toContain('1600');
-  expect(document.querySelector('button[aria-label="选择打开应用"]')).not.toBeNull();
-});
-
-test('预览中选择应用并设为该后缀默认值，取消不打开应用', async () => {
-  await act(async () => document.querySelector('button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
-  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
-  const select = document.querySelector<HTMLSelectElement>('select[aria-label="打开应用"]')!;
-  await act(async () => { select.value = '/apps/viewer.desktop'; select.dispatchEvent(new Event('change', { bubbles: true })); });
-  await click(document.querySelector<HTMLInputElement>('.open-with-remember input')!);
-  await click(button('打开'));
-  expect(window.photography.openWith).toHaveBeenCalledWith({ path: '/a/ONLY.JPG', applicationId: '/apps/viewer.desktop', remember: true });
-  expect(document.querySelector('.open-with-overlay')).toBeNull();
-  expect(document.querySelector('.preview-overlay')).not.toBeNull();
-  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
-  await click(button('取消'));
-  expect(window.photography.openWith).toHaveBeenCalledTimes(1);
-});
-
-test('双击冲突行的具体文件，预览和打开应用针对该文件', async () => {
-  await loadMultipleFiles();
-  const card = checkbox('选择 A 侧 CONFLICT.JPEG').closest('.diff-file-choice')!.querySelector('button')!;
-  await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
-  expect(window.photography.getMetadata).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
-  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
-  expect(window.photography.listOpenApplications).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
 });

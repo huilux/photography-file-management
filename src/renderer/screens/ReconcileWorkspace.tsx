@@ -555,7 +555,8 @@ export function ReconcileWorkspace({
   const [extensionsA, setExtensionsA] = useState(preferences.reconcile.extensionsA.join(', '));
   const [extensionsB, setExtensionsB] = useState(preferences.reconcile.extensionsB.join(', '));
   const [result, setResult] = useState<ReconcileResult | null>(null);
-  const [showAll, setShowAll] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<ReconcileStatus | 'differences' | 'all'>('differences');
+  const [setupExpanded, setSetupExpanded] = useState(true);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<'name' | 'modified'>('name');
   const [selectedKey, setSelectedKey] = useState('');
@@ -718,6 +719,7 @@ export function ReconcileWorkspace({
       ]);
       setPreferences(saved);
       setResult(nextResult);
+      setSetupExpanded(false);
       const firstDifference = nextResult.rows.find((row) => row.status !== 'matched');
       setSelectedKey(firstDifference?.key ?? nextResult.rows[0]?.key ?? '');
     } catch (caught) {
@@ -732,7 +734,7 @@ export function ReconcileWorkspace({
     const normalizedSearch = search.trim().toLocaleLowerCase('zh-CN');
     const rows = result.rows.filter(
       (row) =>
-        (showAll || row.status !== 'matched') &&
+        (statusFilter === 'all' || (statusFilter === 'differences' ? row.status !== 'matched' : row.status === statusFilter)) &&
         (!normalizedSearch ||
           row.displayStem.toLocaleLowerCase('zh-CN').includes(normalizedSearch) ||
           [...row.filesA, ...row.filesB].some((file) =>
@@ -753,7 +755,7 @@ export function ReconcileWorkspace({
       }
       return naturalCollator.compare(left.displayStem, right.displayStem);
     });
-  }, [result, search, showAll, sort]);
+  }, [result, search, statusFilter, sort]);
 
   const fileRows = useMemo(() => visibleRows.map((row) => (
     <DiffRow
@@ -785,7 +787,14 @@ export function ReconcileWorkspace({
 
   return (
     <>
-      <div className="reconcile-setup">
+      <div className="reconcile-setup-summary">
+        <div title={`${directoryA}\n${directoryB}`}>A · {directoryLabel(directoryA) || '未选择'} <span>↔</span> B · {directoryLabel(directoryB) || '未选择'}</div>
+        <Button tone="quiet" aria-expanded={setupExpanded} onClick={() => setSetupExpanded((value) => !value)}>{setupExpanded ? '收起目录设置' : '展开目录设置'}</Button>
+        <Button tone="primary" disabled={loading || deleting} onClick={() => void runReconcile()}>
+          {loading ? <Spinner label="正在读取目录" /> : <><RefreshCw size={17} />开始对账</>}
+        </Button>
+      </div>
+      <div className="reconcile-setup" hidden={!setupExpanded}>
         <div className="reconcile-side">
           <PathPicker label="目录 A" path={directoryA} onChoose={() => void choose('A')} />
           <label className="field">
@@ -818,14 +827,6 @@ export function ReconcileWorkspace({
             />
           </label>
         </div>
-        <Button
-          tone="primary"
-          className="reconcile-run"
-          disabled={loading || deleting}
-          onClick={() => void runReconcile()}
-        >
-          {loading ? <Spinner label="正在读取目录" /> : <><RefreshCw size={17} />开始对账</>}
-        </Button>
       </div>
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
@@ -843,17 +844,8 @@ export function ReconcileWorkspace({
       ) : (
         <div className="reconcile-results">
           <div className="results-toolbar">
-            <div className="result-counts" aria-label="对账统计">
-              <span className="result-count result-count--difference">
-                <strong>{result.summary.onlyA + result.summary.onlyB}</strong> 单侧
-              </span>
-              <span className="result-count result-count--conflict">
-                <strong>{result.summary.conflicts}</strong> 冲突
-              </span>
-              <span className="result-count result-count--matched">
-                <strong>{result.summary.matched}</strong> 已配对
-              </span>
-            </div>
+            <details className="reconcile-cleanup-menu">
+            <summary>整侧清理</summary>
             <div className="cleanup-actions">
               <button
                 className="segmented-action segmented-action--danger"
@@ -874,6 +866,7 @@ export function ReconcileWorkspace({
                 清理 B 侧 {result.summary.onlyB}
               </button>
             </div>
+            </details>
             <label className="search-field">
               <Search size={16} />
               <input
@@ -886,15 +879,16 @@ export function ReconcileWorkspace({
               {sort === 'name' ? <ArrowDownAZ size={16} /> : <ArrowDownWideNarrow size={16} />}
               {sort === 'name' ? '文件名' : '修改时间'}
             </button>
-            <label className="switch-control">
-              <input
-                type="checkbox"
-                checked={showAll}
-                onChange={(event) => setShowAll(event.target.checked)}
-              />
-              <span />
-              显示全部
-            </label>
+            <div className="reconcile-status-filter" role="group" aria-label="对账状态筛选">
+              {([
+                ['differences', '全部差异'], ['only-a', '仅 A'], ['only-b', '仅 B'],
+                ['conflict', '冲突'], ['matched', '已配对'], ['all', '全部'],
+              ] as const).map(([value, label]) => (
+                <button className="segmented-action" key={value} aria-label={label}
+                  data-count={value === 'only-a' ? result.summary.onlyA : value === 'only-b' ? result.summary.onlyB : value === 'matched' ? result.summary.matched : value === 'conflict' ? result.summary.conflicts : value === 'all' ? result.rows.length : result.rows.length - result.summary.matched}
+                  aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)} title={value === 'conflict' ? '同一文件名主体在任意一侧有多个文件，无法唯一配对' : undefined}>{label}</button>
+              ))}
+            </div>
           </div>
 
           <div className="diff-column-headings">
