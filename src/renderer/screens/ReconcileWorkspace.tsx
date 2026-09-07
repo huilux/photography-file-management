@@ -36,6 +36,7 @@ import type {
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
 import { OpenWithDialog } from '../components/OpenWithDialog';
+import { DirectoryExtensions } from '../components/DirectoryExtensions';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
   errorMessage,
@@ -557,6 +558,7 @@ export function ReconcileWorkspace({
   const [result, setResult] = useState<ReconcileResult | null>(null);
   const [statusFilter, setStatusFilter] = useState<ReconcileStatus | 'differences' | 'all'>('differences');
   const [setupExpanded, setSetupExpanded] = useState(true);
+  const [extensionBusy, setExtensionBusy] = useState({ A: false, B: false });
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<'name' | 'modified'>('name');
   const [selectedKey, setSelectedKey] = useState('');
@@ -790,24 +792,16 @@ export function ReconcileWorkspace({
       <div className="reconcile-setup-summary">
         <div title={`${directoryA}\n${directoryB}`}>A · {directoryLabel(directoryA) || '未选择'} <span>↔</span> B · {directoryLabel(directoryB) || '未选择'}</div>
         <Button tone="quiet" aria-expanded={setupExpanded} onClick={() => setSetupExpanded((value) => !value)}>{setupExpanded ? '收起目录设置' : '展开目录设置'}</Button>
-        <Button tone="primary" disabled={loading || deleting} onClick={() => void runReconcile()}>
+        <Button tone="primary" disabled={loading || deleting || extensionBusy.A || extensionBusy.B} onClick={() => void runReconcile()}>
           {loading ? <Spinner label="正在读取目录" /> : <><RefreshCw size={17} />开始对账</>}
         </Button>
       </div>
       <div className="reconcile-setup" hidden={!setupExpanded}>
         <div className="reconcile-side">
           <PathPicker label="目录 A" path={directoryA} onChoose={() => void choose('A')} />
-          <label className="field">
-            <span>参与后缀</span>
-            <input
-              value={extensionsA}
-              onChange={(event) => {
-                setExtensionsA(event.target.value);
-                setResult(null);
-              }}
-              placeholder="JPG, JPEG"
-            />
-          </label>
+          <DirectoryExtensions directory={directoryA} side="A" value={extensionsA} sidecarExtensions={preferences.sidecarExtensions}
+            onChange={(value) => { setExtensionsA(value); setResult(null); setCheckedPaths(new Set()); }}
+            onBusy={(busy) => setExtensionBusy((current) => ({ ...current, A: busy }))} />
         </div>
         <div className="reconcile-join" aria-hidden="true">
           <Columns2 size={19} />
@@ -815,17 +809,9 @@ export function ReconcileWorkspace({
         </div>
         <div className="reconcile-side">
           <PathPicker label="目录 B" path={directoryB} onChoose={() => void choose('B')} />
-          <label className="field">
-            <span>参与后缀</span>
-            <input
-              value={extensionsB}
-              onChange={(event) => {
-                setExtensionsB(event.target.value);
-                setResult(null);
-              }}
-              placeholder="RW2"
-            />
-          </label>
+          <DirectoryExtensions directory={directoryB} side="B" value={extensionsB} sidecarExtensions={preferences.sidecarExtensions}
+            onChange={(value) => { setExtensionsB(value); setResult(null); setCheckedPaths(new Set()); }}
+            onBusy={(busy) => setExtensionBusy((current) => ({ ...current, B: busy }))} />
         </div>
       </div>
 

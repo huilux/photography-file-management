@@ -38,6 +38,7 @@ beforeEach(async () => {
     reconcileDelete: deleteFiles,
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
     getMetadata: vi.fn().mockResolvedValue({ path: '/a/ONLY.JPG', summary: Array.from({ length: 12 }, (_, index) => ({ group: '拍摄', label: index === 10 ? 'ISO' : `字段${index}`, value: index === 10 ? '1600' : 'long metadata value' })), fields: [], source: 'filesystem' }),
+    detectExtensions: vi.fn().mockImplementation(async ({ root }) => ({ extensions: [{ extension: root === '/a' ? 'JPG' : 'RW2', count: 1 }], warnings: [] })),
     listOpenApplications: vi.fn().mockResolvedValue({ applications: [{ id: '/apps/viewer.desktop', name: '看图软件' }], defaultApplicationId: null }),
     openWith: vi.fn().mockResolvedValue(undefined),
   } as unknown as PhotographyApi;
@@ -217,6 +218,20 @@ test('预览显示第九项以后的 ISO，并提供选择应用入口', async (
   expect(document.querySelector('button[aria-label="选择打开应用"]')).not.toBeNull();
 });
 
+test('目录枚举后缀并支持勾选，对账完成自动收起设置', async () => {
+  expect(document.querySelector('.reconcile-setup')?.hasAttribute('hidden')).toBe(true);
+  await click(button('展开目录设置'));
+  window.photography.chooseDirectory = vi.fn().mockResolvedValue({ path: '/new', name: 'new' });
+  vi.mocked(window.photography.detectExtensions).mockResolvedValue({ extensions: [{ extension: 'JPG', count: 5 }, { extension: 'NEF', count: 2 }, { extension: 'XMP', count: 3 }], warnings: [] });
+  await click(document.querySelector<HTMLButtonElement>('.reconcile-side .path-picker button')!);
+  expect(window.photography.detectExtensions).toHaveBeenCalledWith({ root: '/new', recursive: false, includeHidden: false });
+  expect(checkbox('目录 A 参与 JPG').checked).toBe(true);
+  expect(checkbox('目录 A 参与 NEF').checked).toBe(false);
+  expect(document.querySelector('input[aria-label="目录 A 参与 XMP"]')).toBeNull();
+  await click(checkbox('目录 A 参与 NEF'));
+  await click(button('开始对账'));
+  expect(window.photography.reconcile).toHaveBeenLastCalledWith(expect.objectContaining({ directoryA: '/new', extensionsA: ['JPG', 'NEF'] }));
+});
 
 test('预览中选择应用并设为该后缀默认值，取消不打开应用', async () => {
   await act(async () => document.querySelector('button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));

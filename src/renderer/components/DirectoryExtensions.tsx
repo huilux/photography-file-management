@@ -1,0 +1,56 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ExtensionCount } from '../../shared/contracts';
+import { parseExtensionInput, errorMessage } from '../lib/format';
+
+export function DirectoryExtensions({ directory, side, value, sidecarExtensions, onChange, onBusy }: {
+  directory: string; side: 'A' | 'B'; value: string; sidecarExtensions: string[];
+  onChange: (value: string) => void; onBusy: (busy: boolean) => void;
+}) {
+  const [extensions, setExtensions] = useState<ExtensionCount[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [warning, setWarning] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const latest = useRef({ value, onChange, onBusy });
+  latest.current = { value, onChange, onBusy };
+  const sidecarKey = sidecarExtensions.join(',');
+  useEffect(() => {
+    let active = true;
+    setExtensions([]);
+    setWarning('');
+    if (!directory) return;
+    setBusy(true);
+    latest.current.onBusy(true);
+    void window.photography.detectExtensions({ root: directory, recursive: false, includeHidden: false }).then((result) => {
+      if (!active) return;
+      const sidecars = new Set(parseExtensionInput(sidecarKey));
+      const available = result.extensions.filter(({ extension }) => extension !== '（无后缀）' && !sidecars.has(extension));
+      setExtensions(available);
+      const previous = new Set(parseExtensionInput(latest.current.value));
+      const retained = available.filter(({ extension }) => previous.has(extension));
+      const next = (retained.length > 0 ? retained : available).map(({ extension }) => extension).join(', ');
+      if (next !== latest.current.value) latest.current.onChange(next);
+      if (result.warnings.length) setWarning(result.warnings.map((item) => `${item.path}：${item.reason}`).join('；'));
+    }).catch((error) => {
+      if (active) { setWarning(errorMessage(error)); latest.current.onChange(''); }
+    }).finally(() => {
+      if (active) { setBusy(false); latest.current.onBusy(false); }
+    });
+    return () => { active = false; };
+  }, [directory, sidecarKey, refresh]);
+  const selected = new Set(parseExtensionInput(value));
+  return <div className="directory-extensions">
+    <div className="directory-extensions__heading"><span>参与后缀</span><button className="segmented-action" disabled={!directory || busy} onClick={() => setRefresh((current) => current + 1)}>刷新后缀</button></div>
+    {busy ? <small>正在枚举文件后缀…</small> : <div className="extension-options">
+      {extensions.map(({ extension, count }) => <label key={extension}>
+        <input type="checkbox" aria-label={`目录 ${side} 参与 ${extension}`} checked={selected.has(extension)} onChange={(event) => {
+          const next = new Set(selected);
+          if (event.target.checked) next.add(extension); else next.delete(extension);
+          onChange([...next].join(', '));
+        }} />
+        {extension} <small>{count}</small>
+      </label>)}
+      {extensions.length === 0 ? <small>{directory ? '没有可参与对账的后缀' : '选择目录后自动枚举'}</small> : null}
+    </div>}
+    {warning ? <small role="alert">{warning}</small> : null}
+  </div>;
+}

@@ -3317,7 +3317,8 @@ button.diff-file:hover {
   margin: 14px 0;
 }
 
-.open-with-remember input {
+.open-with-remember input,
+.extension-options input {
   width: 16px;
   height: 16px;
   accent-color: var(--amber);
@@ -3370,6 +3371,38 @@ button.diff-file:hover {
 .workspace--reconcile .reconcile-side {
   grid-template-columns: minmax(0, 1fr);
 }
+
+.directory-extensions__heading,
+.extension-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.directory-extensions__heading {
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.extension-options {
+  flex-wrap: wrap;
+  max-height: 80px;
+  overflow: auto;
+}
+
+.extension-options label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 0.75rem;
+}
+
+.extension-options small { color: var(--muted); }
 
 .workspace--reconcile .reconcile-results {
   min-height: 180px;
