@@ -16,6 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -131,7 +133,7 @@ function FileCell({
   );
 }
 
-function DiffRow({
+const DiffRow = memo(function DiffRow({
   row,
   selected,
   onSelect,
@@ -143,9 +145,9 @@ function DiffRow({
 }: {
   row: ReconcileRow;
   selected: boolean;
-  onSelect: () => void;
-  onOpen: () => void;
-  onDeleteSide: (side: 'A' | 'B') => void;
+  onSelect: (key: string) => void;
+  onOpen: (row: ReconcileRow) => void;
+  onDeleteSide: (row: ReconcileRow, side: 'A' | 'B') => void;
   deleteDisabled: boolean;
   checkedPaths: ReadonlySet<string>;
   onToggleFile: (filePath: string) => void;
@@ -158,14 +160,14 @@ function DiffRow({
   return (
     <article
       className={`diff-row diff-row--${row.status} ${selected ? 'is-selected' : ''}`}
-      onClick={onSelect}
+      onClick={() => onSelect(row.key)}
       onKeyDown={(event) => {
-        if (event.key === 'Enter' && event.target === event.currentTarget) onOpen();
+        if (event.key === 'Enter' && event.target === event.currentTarget) onOpen(row);
       }}
       tabIndex={0}
       aria-label={`${row.displayStem}：${copy.label}`}
     >
-      <FileCell files={row.filesA} side="A" status={row.status} onOpen={onOpen} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
+      <FileCell files={row.filesA} side="A" status={row.status} onOpen={() => onOpen(row)} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
       <div className="diff-track">
         <span className="diff-track__stem">{row.displayStem}</span>
         <span className="diff-track__badge">
@@ -182,7 +184,7 @@ function DiffRow({
                 title={`选择删除目录 ${side} 文件的方式`}
                 onClick={(event) => {
                   event.stopPropagation();
-                  onDeleteSide(side);
+                  onDeleteSide(row, side);
                 }}
               >
                 <Trash2 size={12} />
@@ -192,10 +194,21 @@ function DiffRow({
           </div>
         ) : null}
       </div>
-      <FileCell files={row.filesB} side="B" status={row.status} onOpen={onOpen} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
+      <FileCell files={row.filesB} side="B" status={row.status} onOpen={() => onOpen(row)} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
     </article>
   );
-}
+}, (previous, next) => {
+  if (
+    previous.row !== next.row || previous.selected !== next.selected ||
+    previous.deleteDisabled !== next.deleteDisabled || previous.onSelect !== next.onSelect ||
+    previous.onOpen !== next.onOpen || previous.onDeleteSide !== next.onDeleteSide ||
+    previous.onToggleFile !== next.onToggleFile
+  ) return false;
+  if (previous.checkedPaths === next.checkedPaths) return true;
+  return [...next.row.filesA, ...next.row.filesB].every(
+    (file) => previous.checkedPaths.has(file.path) === next.checkedPaths.has(file.path),
+  );
+});
 
 function PreviewPanel({
   label,
@@ -549,7 +562,7 @@ export function ReconcileWorkspace({
     setDeletionNotice(null);
   }
 
-  function requestRowDeletion(row: ReconcileRow, side: 'A' | 'B') {
+  const requestRowDeletion = useCallback((row: ReconcileRow, side: 'A' | 'B') => {
     const files = side === 'A' ? row.filesA : row.filesB;
     setDeletionMode(lastConfirmedDeletionMode.current);
     setPendingDeletion({
@@ -557,7 +570,7 @@ export function ReconcileWorkspace({
       targetLabel: `${directoryLabel(side === 'A' ? directoryA : directoryB)} · 目录 ${side}`,
       files,
     });
-  }
+  }, [directoryA, directoryB]);
 
   function toggleFiles(files: FileDescriptor[], checked: boolean) {
     if (deleting || loading) return;
@@ -571,7 +584,7 @@ export function ReconcileWorkspace({
     });
   }
 
-  function toggleFile(filePath: string) {
+  const toggleFile = useCallback((filePath: string) => {
     if (deleting || loading) return;
     setCheckedPaths((current) => {
       const next = new Set(current);
@@ -579,7 +592,7 @@ export function ReconcileWorkspace({
       else next.add(filePath);
       return next;
     });
-  }
+  }, [deleting, loading]);
 
   function requestSelectedDeletion(side: 'A' | 'B', files: FileDescriptor[]) {
     if (files.length === 0 || deleting || loading) return;
@@ -716,6 +729,34 @@ export function ReconcileWorkspace({
     });
   }, [result, search, showAll, sort]);
 
+  const fileRows = useMemo(() => visibleRows.map((row) => (
+    <DiffRow
+      key={row.key}
+      row={row}
+      selected={selectedKey === row.key}
+      onSelect={setSelectedKey}
+      onOpen={setPreviewRow}
+      onDeleteSide={requestRowDeletion}
+      deleteDisabled={deleting || loading}
+      checkedPaths={checkedPaths}
+      onToggleFile={toggleFile}
+    />
+  )), [visibleRows, selectedKey, requestRowDeletion, deleting, loading, checkedPaths, toggleFile]);
+
+  const sideSelections = useMemo(() => (['A', 'B'] as const).map((side) => {
+    const filesOnSide = (rows: ReconcileRow[]) => rows
+      .filter((row) => row.status !== 'matched')
+      .flatMap((row) => side === 'A' ? row.filesA : row.filesB);
+    const visibleFiles = filesOnSide(visibleRows);
+    const selectedFiles = filesOnSide(result?.rows ?? []).filter((file) => checkedPaths.has(file.path));
+    const visibleSelectedCount = visibleFiles.filter((file) => checkedPaths.has(file.path)).length;
+    return {
+      side, visibleFiles, selectedFiles, visibleSelectedCount,
+      allChecked: visibleFiles.length > 0 && visibleSelectedCount === visibleFiles.length,
+      hiddenSelectedCount: selectedFiles.length - visibleSelectedCount,
+    };
+  }), [visibleRows, result, checkedPaths]);
+
   return (
     <>
       <div className="reconcile-setup">
@@ -845,15 +886,7 @@ export function ReconcileWorkspace({
           </div>
 
           <div className="reconcile-selection" aria-label="批量选择文件">
-            {(['A', 'B'] as const).map((side) => {
-              const filesOnSide = (rows: ReconcileRow[]) => rows
-                .filter((row) => row.status !== 'matched')
-                .flatMap((row) => side === 'A' ? row.filesA : row.filesB);
-              const visibleFiles = filesOnSide(visibleRows);
-              const selectedFiles = filesOnSide(result.rows).filter((file) => checkedPaths.has(file.path));
-              const visibleSelectedCount = visibleFiles.filter((file) => checkedPaths.has(file.path)).length;
-              const allChecked = visibleFiles.length > 0 && visibleSelectedCount === visibleFiles.length;
-              const hiddenSelectedCount = selectedFiles.length - visibleSelectedCount;
+            {sideSelections.map(({ side, visibleFiles, selectedFiles, visibleSelectedCount, allChecked, hiddenSelectedCount }) => {
               return (
                 <div className="reconcile-selection__side" key={side}>
                   <label>
@@ -895,19 +928,7 @@ export function ReconcileWorkspace({
                 当前筛选下没有素材项
               </div>
             ) : (
-              visibleRows.map((row) => (
-                <DiffRow
-                  key={row.key}
-                  row={row}
-                  selected={selectedKey === row.key}
-                  onSelect={() => setSelectedKey(row.key)}
-                  onOpen={() => setPreviewRow(row)}
-                  onDeleteSide={(side) => requestRowDeletion(row, side)}
-                  deleteDisabled={deleting || loading}
-                  checkedPaths={checkedPaths}
-                  onToggleFile={toggleFile}
-                />
-              ))
+              fileRows
             )}
           </div>
         </div>

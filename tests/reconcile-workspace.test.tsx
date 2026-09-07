@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ReconcileWorkspace } from '../src/renderer/screens/ReconcileWorkspace';
+import * as formatting from '../src/renderer/lib/format';
 import type { AppPreferences, PhotographyApi, ReconcileDeleteResult, ReconcileResult } from '../src/shared/contracts';
 
 const preferences: AppPreferences = {
@@ -86,6 +87,35 @@ test('点击文件卡片的缩略图和文件名切换勾选，复选框不会�
   expect(selection.checked).toBe(true);
   await click(card.querySelector<HTMLButtonElement>('button')!);
   expect(selection.checked).toBe(false);
+});
+
+test('大量文件下打开确认框不重绘文件卡片，勾选只更新受影响的行', async () => {
+  const count = 500;
+  const rows = Array.from({ length: count }, (_, index) => {
+    const name = `PERF_${String(index).padStart(4, '0')}`;
+    return {
+      ...result.rows[0], key: name, displayStem: name,
+      filesA: [{ ...result.rows[0].filesA[0], name: `${name}.JPG`, stem: name, path: `/a/${name}.JPG` }],
+    };
+  });
+  vi.mocked(window.photography.reconcile).mockResolvedValue({ ...result, rows, summary: { onlyA: count, onlyB: 0, matched: 0, conflicts: 0 } });
+  await click(button('开始对账'));
+  // Spy through to the real formatter: each file-card render formats its date.
+  const dates = vi.spyOn(formatting, 'formatDate');
+  try {
+    const started = performance.now();
+    await click(document.querySelector<HTMLButtonElement>('.diff-track__delete')!);
+    console.info(`500-file dialog: ${(performance.now() - started).toFixed(1)} ms, ${dates.mock.calls.length} file date renders`);
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(dates.mock.calls.length).toBe(0);
+    await click(button('取消'));
+    dates.mockClear();
+    await click(checkbox('选择 A 侧 PERF_0001.JPG'));
+    expect(checkbox('选择 A 侧 PERF_0001.JPG').checked).toBe(true);
+    expect(dates.mock.calls.length).toBeLessThanOrEqual(2);
+  } finally {
+    dates.mockRestore();
+  }
 });
 
 test('只删除 A 侧勾选的部分文件，保留未选中项和 B 侧选中项', async () => {
