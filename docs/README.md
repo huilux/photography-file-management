@@ -11,6 +11,10 @@
 5. [目录对账概念稿](mockups/directory-reconciliation-dual-pane-v2.png)：展示左右双栏缩略图 Diff 的视觉方向。
 6. [架构决策记录](adr/)：解释关键且不易逆转的技术和产品取舍。
 
+## 性能检查
+
+- [大目录预览性能检查](performance-review.md)：本次修复、验证范围与其他模块的后续关注项。
+
 ## 架构决策
 
 - [0001：采用本地桌面 GUI](adr/0001-local-desktop-gui.md)

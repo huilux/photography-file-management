@@ -5763,3 +5763,20 @@ button.diff-file:hover {
 .single-file-preview__tools { padding: 5px 12px; }
 .compare-preview__caption { padding: 6px 12px; max-height: 52px; }
 .compare-preview__caption small { display: none; }
+
+/* Keep the full scroll range while mounting only nearby filmstrip cards. */
+.filmstrip__spacer {
+  position: relative;
+  height: 72px;
+  flex: 0 0 auto;
+}
+.filmstrip__spacer > button { position: absolute; top: 0; }
+
+.media-grid--virtual { display: block; }
+.media-grid__row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: 10px;
+}

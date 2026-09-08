@@ -3,6 +3,36 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { MediaKind, ThumbnailResult } from '../../shared/contracts';
 
 const cache = new Map<string, ThumbnailResult>();
+const pending = new Map<string, Promise<ThumbnailResult>>();
+let cacheBytes = 0;
+const resultBytes = (result: ThumbnailResult) => (result.dataUrl?.length ?? 0) * 2;
+
+function readCache(key: string): ThumbnailResult | undefined {
+  const value = cache.get(key);
+  if (value) {
+    cache.delete(key);
+    cache.set(key, value);
+  }
+  return value;
+}
+
+function requestThumbnail(key: string, path: string, size: number): Promise<ThumbnailResult> {
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const request = window.photography.getThumbnail(path, size).then((value) => {
+    cache.set(key, value);
+    cacheBytes += resultBytes(value);
+    // Bound both base64 storage and the number of tiny/unavailable results.
+    while (cache.size > 128 || cacheBytes > 24 * 1024 * 1024) {
+      const oldest = cache.keys().next().value!;
+      cacheBytes -= resultBytes(cache.get(oldest)!);
+      cache.delete(oldest);
+    }
+    return value;
+  }).finally(() => pending.delete(key));
+  pending.set(key, request);
+  return request;
+}
 
 interface ThumbnailProps {
   path: string;
@@ -49,7 +79,7 @@ export function Thumbnail({
   root = null,
 }: ThumbnailProps) {
   const key = `${path}:${size}`;
-  const [result, setResult] = useState<ThumbnailResult | null>(() => cache.get(key) ?? null);
+  const [result, setResult] = useState<ThumbnailResult | null>(() => readCache(key) ?? null);
   const [loading, setLoading] = useState(!cache.has(key));
   const { ref: placeholderRef, inView } = useInView(lazy, root);
   const shouldLoad = !lazy || inView;
@@ -57,7 +87,7 @@ export function Thumbnail({
   useEffect(() => {
     if (!shouldLoad) return;
     let active = true;
-    const cached = cache.get(key);
+    const cached = readCache(key);
     if (cached) {
       setResult(cached);
       setLoading(false);
@@ -66,11 +96,10 @@ export function Thumbnail({
       };
     }
 
+    setResult(null);
     setLoading(true);
-    void window.photography
-      .getThumbnail(path, size)
+    void requestThumbnail(key, path, size)
       .then((thumbnail) => {
-        cache.set(key, thumbnail);
         if (active) setResult(thumbnail);
       })
       .catch(() => {

@@ -33,6 +33,7 @@ import type {
   SortDirection,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
+import { VirtualMediaGrid } from '../components/VirtualMediaGrid';
 import { MediaPreview } from '../components/MediaPreview';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
@@ -111,6 +112,7 @@ export function BrowserWorkspace({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const gridRef = useRef<HTMLDivElement>(null);
+  const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, number | null> }>({ listing: null, values: {} });
 
   async function loadDirectory(directory: string, saveRoot = false) {
     setLoading(true);
@@ -164,27 +166,36 @@ export function BrowserWorkspace({
   }, [selectedPath]);
 
   useEffect(() => {
-    if (sortField !== 'captureTime' || !listing) return;
-    const missing = listing.files.filter((file) => !(file.path in captureTimes));
-    if (missing.length === 0) return;
+    if (sortField !== 'captureTime' || !listing) {
+      setCaptureLoading(false);
+      return;
+    }
     let active = true;
+    let cursor = 0;
+    if (captureCache.current.listing !== listing) {
+      captureCache.current = { listing, values: {} };
+    }
+    const values = captureCache.current.values;
     setCaptureLoading(true);
-    void Promise.all(
-      missing.map(async (file) => {
-        const value = await window.photography.getMetadata(file.path);
-        return [file.path, captureTimestamp(value)] as const;
-      }),
-    )
-      .then((values) => {
-        if (active) setCaptureTimes((current) => ({ ...current, ...Object.fromEntries(values) }));
-      })
-      .finally(() => {
-        if (active) setCaptureLoading(false);
-      });
-    return () => {
-      active = false;
+    const worker = async () => {
+      while (active && cursor < listing.files.length) {
+        const file = listing.files[cursor++];
+        if (file.path in values) continue;
+        try {
+          values[file.path] = captureTimestamp(await window.photography.getMetadata(file.path));
+        } catch {
+          values[file.path] = null;
+        }
+      }
     };
-  }, [captureTimes, listing, sortField]);
+    void Promise.all(Array.from({ length: 4 }, worker)).then(() => {
+      if (active) {
+        setCaptureTimes({ ...values });
+        setCaptureLoading(false);
+      }
+    });
+    return () => { active = false; };
+  }, [listing, sortField]);
 
   async function chooseRoot() {
     const choice = await window.photography.chooseDirectory('选择素材浏览起点', root || undefined);
@@ -322,12 +333,8 @@ export function BrowserWorkspace({
           ) : visibleFiles.length === 0 ? (
             <div className="inline-empty"><File size={21} />当前筛选下没有素材</div>
           ) : (
-            <div
-              className="media-grid"
-              ref={gridRef}
-              style={{ '--thumb-size': `${thumbSize}px` } as React.CSSProperties}
-            >
-              {visibleFiles.map((file) => (
+            <VirtualMediaGrid files={visibleFiles} thumbSize={thumbSize} gridRef={gridRef}
+              renderFile={(file) => (
                 <button
                   key={file.path}
                   className={`media-card ${selectedPath === file.path ? 'is-selected' : ''}`}
@@ -335,7 +342,7 @@ export function BrowserWorkspace({
                   onDoubleClick={() => setPreviewPath(file.path)}
                 >
                   <div className="media-card__visual">
-                    <Thumbnail path={file.path} kind={file.kind} size={520} alt={file.name} lazy root={gridRef} />
+                    <Thumbnail path={file.path} kind={file.kind} size={Math.min(512, Math.ceil(thumbSize * 2))} alt={file.name} lazy root={gridRef} />
                     <span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span>
                     {file.sidecars.length > 0 ? (
                       <span className="sidecar-badge" title={`${file.sidecars.length} 个附属文件`}>
@@ -349,8 +356,8 @@ export function BrowserWorkspace({
                     {sortField === 'captureTime' && captureTimes[file.path] == null ? ' · 无拍摄时间' : ''}
                   </span>
                 </button>
-              ))}
-            </div>
+              )}
+            />
           )}
         </section>
 

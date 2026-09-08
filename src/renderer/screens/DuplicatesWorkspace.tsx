@@ -236,7 +236,7 @@ export function DuplicatesWorkspace({
                 return (
                   <article className="duplicate-group" key={group.id}>
                     <div className="duplicate-group__visual" onDoubleClick={() => setPreview({ files: group.files, path: exemplar.path })}>
-                      <Thumbnail path={exemplar.path} kind={exemplar.kind} size={520} alt={exemplar.name} />
+                      <Thumbnail path={exemplar.path} kind={exemplar.kind} size={512} alt={exemplar.name} lazy />
                       <span className="duplicate-group__number">{String(index + 1).padStart(2, '0')}</span>
                     </div>
                     <div className="duplicate-group__content">

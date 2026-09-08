@@ -53,7 +53,7 @@ describe('thumbnail service', () => {
     expect(render.mock.calls.length).toBe(1);
   });
 
-  test('per-path serialization: concurrent same-bucket requests render once', async () => {
+  test('concurrent same-bucket requests share one render', async () => {
     const dir = await tmp();
     const file = await writeImage(dir, 'b.png');
     const render = vi.fn(renderThumbnail);
@@ -64,9 +64,7 @@ describe('thumbnail service', () => {
       svc.getThumbnail(file, 520),
     ]);
 
-    // Serializing same-path requests means the second hits the cache the
-    // first wrote – render runs exactly once. Without serialization both
-    // would miss concurrently and render twice.
+    // Concurrent consumers of the same path and bucket share one job.
     expect(a.dataUrl).toEqual(b.dataUrl);
     expect(render.mock.calls.length).toBe(1);
   });
@@ -93,4 +91,24 @@ describe('thumbnail service', () => {
     const svc = service(dir);
     await expect(svc.getThumbnail(path.join(dir, 'nope.png'), 256)).rejects.toThrow();
   });
+});
+
+test('large preview of a queued file bypasses the folder backlog', async () => {
+  const dir = await tmp();
+  const file = await writeImage(dir, 'priority.png');
+  const queue = createThumbnailQueue(1);
+  let release!: () => void;
+  const blocker = queue.run(() => new Promise<void>((resolve) => { release = resolve; }));
+  await Promise.resolve();
+  const sizes: number[] = [];
+  const svc = createThumbnailService({ cache: createThumbnailCache(path.join(dir, 'cache')), queue,
+    render: async (source, bucket) => { sizes.push(bucket); return renderThumbnail(source, bucket); },
+  });
+  const small = svc.getThumbnail(file, 160);
+  const large = svc.getThumbnail(file, 2048);
+  // Allow the service to submit requests while the only worker is occupied.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  release();
+  await Promise.all([blocker, small, large]);
+  expect(sizes).toEqual([2048, 256]);
 });

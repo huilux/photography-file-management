@@ -79,7 +79,7 @@ async function embeddedRawPreview(filePath: string): Promise<Buffer | null> {
 export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
   const { cache, queue } = deps;
   const render = deps.render ?? renderThumbnail;
-  const chains = new Map<string, Promise<unknown>>();
+  const pending = new Map<string, Promise<ThumbnailResult>>();
 
   async function produce(
     filePath: string,
@@ -157,23 +157,20 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
 
   return {
     getThumbnail(filePath, size) {
-      const key = path.resolve(filePath);
-      const prev = chains.get(key) ?? Promise.resolve();
-      // A previous rejection (e.g. missing file) must NOT cascade into the next
-      // request for the same path — swallow the prior rejection before chaining.
-      const next = prev
-        .catch(() => undefined)
-        .then(() =>
-          queue.run(async () => {
-            const stats = await assertRealFile(filePath);
-            const bucket = bucketFor(size);
-            return produce(filePath, bucket, stats);
-          }),
-        );
+      const bucket = bucketFor(size);
+      const key = `${path.resolve(filePath)}:${bucket}`;
+      const existing = pending.get(key);
+      if (existing) return existing;
+      // Separate buckets have separate cache files. Do not make a full preview
+      // wait for this file's small thumbnail at the back of the folder queue.
+      const next = queue.run(async () => {
+        const stats = await assertRealFile(filePath);
+        return produce(filePath, bucket, stats);
+      }, bucket === 2048 ? 2 : bucket === 1024 ? 1 : 0);
       const settled = next.finally(() => {
-        if (chains.get(key) === settled) chains.delete(key);
+        if (pending.get(key) === settled) pending.delete(key);
       });
-      chains.set(key, settled);
+      pending.set(key, settled);
       return settled;
     },
   };

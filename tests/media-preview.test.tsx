@@ -62,3 +62,16 @@ test('右侧元数据栏可收起，再展开时保留完整内容', async () =>
   await click('显示元数据');
   expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('Camera');
 });
+
+test('万张目录只渲染视口附近的胶片，跳转仍能显示当前项', async () => {
+  const many = Array.from({ length: 10_000 }, (_, i) => ({ ...files[0], path: `/large/${i}.jpg`, name: `${i}.jpg` }));
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  vi.mocked(window.photography.getThumbnail).mockClear();
+  await act(async () => root.render(<MediaPreview files={many} initialPath={many[5000].path} onClose={onClose} />));
+  expect(document.querySelectorAll('.filmstrip button').length).toBeLessThan(40);
+  expect(document.querySelector('.filmstrip .is-active')?.getAttribute('title')).toBe('5000.jpg');
+  expect(vi.mocked(window.photography.getThumbnail).mock.calls.length).toBeLessThan(40);
+  await click('下一张');
+  expect(document.querySelector('.filmstrip .is-active')?.getAttribute('title')).toBe('5001.jpg');
+});

@@ -28,3 +28,17 @@ describe('thumbnail-queue', () => {
     await expect(queue.run(async () => 'ok')).resolves.toBe('ok');
   });
 });
+
+test('foreground work overtakes queued thumbnails without interrupting active work', async () => {
+  const queue = createThumbnailQueue(1);
+  const order: string[] = [];
+  let release!: () => void;
+  const first = queue.run(() => new Promise<void>((resolve) => { release = resolve; }));
+  await Promise.resolve();
+  await Promise.resolve();
+  const background = queue.run(async () => { order.push('background'); });
+  const foreground = queue.run(async () => { order.push('preview'); }, 1);
+  release();
+  await Promise.all([first, background, foreground]);
+  expect(order).toEqual(['preview', 'background']);
+});

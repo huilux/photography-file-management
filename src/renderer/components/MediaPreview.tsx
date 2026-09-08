@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FileDescriptor } from '../../shared/contracts';
-import { Thumbnail } from './Thumbnail';
+import { VirtualFilmstrip } from './VirtualFilmstrip';
 import { SingleFilePreview } from './SingleFilePreview';
 import { IconButton } from './Ui';
 
@@ -16,8 +16,7 @@ export function MediaPreview({
   onSelect?: (file: FileDescriptor) => void;
   onClose: () => void;
 }) {
-  const initialIndex = Math.max(0, files.findIndex((file) => file.path === initialPath));
-  const [index, setIndex] = useState(initialIndex);
+  const [index, setIndex] = useState(() => Math.max(0, files.findIndex((file) => file.path === initialPath)));
   const file = files[index];
 
   useEffect(() => {
@@ -69,19 +68,7 @@ export function MediaPreview({
           <ChevronRight />
         </button>
       </div>
-      <div className="filmstrip" aria-label="当前筛选结果">
-        {files.map((item, itemIndex) => (
-          <button
-            key={item.path}
-            className={itemIndex === index ? 'is-active' : ''}
-            onClick={() => setIndex(itemIndex)}
-            title={item.name}
-          >
-            <Thumbnail path={item.path} kind={item.kind} size={160} alt="" />
-            <span>{itemIndex + 1}</span>
-          </button>
-        ))}
-      </div>
+      <VirtualFilmstrip files={files} index={index} onSelect={setIndex} />
     </div>
   );
 }

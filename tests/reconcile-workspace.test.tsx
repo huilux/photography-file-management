@@ -30,7 +30,7 @@ function button(text: string) {
 async function click(element: HTMLElement) { await act(async () => element.click()); }
 function radio(mode: string) { return document.querySelector<HTMLInputElement>(`input[value="${mode}"]`)!; }
 beforeEach(async () => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IntersectionObserver: class { observe() {} disconnect() {} } });
   deleteFiles.mockReset().mockResolvedValue({ deletedPaths: ['/a/ONLY.JPG'], failures: [] });
   window.photography = {
     reconcile: vi.fn().mockResolvedValue(result),
@@ -330,4 +330,14 @@ test('双图共用右侧信息栏，可切换 A/B 并收起', async () => {
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="收起元数据"]')!);
   expect(document.querySelector('aside[aria-label="元数据"]')).toBeNull();
   expect(document.querySelectorAll('.compare-preview__canvas')).toHaveLength(2);
+});
+
+
+test('对账结果不为视口外卡片提交缩略图任务', async () => {
+  vi.mocked(window.photography.getThumbnail).mockClear();
+  vi.mocked(window.photography.reconcile).mockResolvedValue({ ...result, rows: [{
+    ...result.rows[0], filesA: [{ ...result.rows[0].filesA[0], path: '/offscreen-new.JPG' }],
+  }] });
+  await click(button('开始对账'));
+  expect(window.photography.getThumbnail).not.toHaveBeenCalled();
 });

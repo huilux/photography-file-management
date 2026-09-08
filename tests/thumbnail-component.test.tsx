@@ -3,9 +3,10 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot, type Root } from 'react-dom/client';
 import { Thumbnail } from '../src/renderer/components/Thumbnail';
 
+const roots: Root[] = [];
 let observerCbs: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = [];
 
 beforeEach(() => {
@@ -32,13 +33,16 @@ beforeEach(() => {
   };
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await act(async () => { for (const root of roots.splice(0)) root.unmount(); });
   document.body.innerHTML = '';
 });
 
 function mount(node: React.ReactNode): Promise<void> {
   return act(async () => {
-    createRoot(document.body.appendChild(document.createElement('div'))).render(node);
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    roots.push(root);
+    root.render(node);
     // Flush the render, effects, and the getThumbnail promise chain so all
     // state updates land inside act().
     await Promise.resolve();
@@ -65,4 +69,30 @@ describe('Thumbnail lazy loading', () => {
     await mount(<Thumbnail path="/x/b.png" kind="image" size={256} />);
     expect(api.getThumbnail.mock.calls.length).toBe(1);
   });
+});
+
+test('simultaneous thumbnails share a single IPC request', async () => {
+  await mount(<><Thumbnail path="/dedup.jpg" kind="image" /><Thumbnail path="/dedup.jpg" kind="image" /></>);
+  expect(window.photography.getThumbnail).toHaveBeenCalledTimes(1);
+});
+
+test('long browsing evicts old thumbnails from renderer memory', async () => {
+  await mount(<Thumbnail path="/evict-first.jpg" kind="image" />);
+  for (let batch = 0; batch < 8; batch++) {
+    await mount(<>{Array.from({ length: 32 }, (_, i) => <Thumbnail key={i} path={`/evict/${batch}/${i}.jpg`} kind="image" />)}</>);
+  }
+  vi.mocked(window.photography.getThumbnail).mockClear();
+  await mount(<Thumbnail path="/evict-first.jpg" kind="image" />);
+  expect(window.photography.getThumbnail).toHaveBeenCalledTimes(1);
+});
+
+test('switching the inspector file clears the old image while the new preview loads', async () => {
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  roots.push(root);
+  await act(async () => root.render(<Thumbnail path="/switch/first.jpg" kind="image" />));
+  expect(document.querySelector('img')).not.toBeNull();
+  vi.mocked(window.photography.getThumbnail).mockImplementation(() => new Promise(() => {}));
+  await act(async () => root.render(<Thumbnail path="/switch/second.jpg" kind="image" />));
+  expect(document.querySelector('img')).toBeNull();
+  expect(document.querySelector('[aria-label="正在生成缩略图"]')).not.toBeNull();
 });
