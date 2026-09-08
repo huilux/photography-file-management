@@ -6,6 +6,8 @@ export type WorkspaceId =
   | 'duplicates'
   | 'settings';
 
+export type AppTheme = 'dark' | 'light';
+
 export type MediaKind = 'image' | 'raw' | 'video' | 'sidecar' | 'other';
 
 export type SortDirection = 'asc' | 'desc';
@@ -444,6 +446,7 @@ export interface RecoverySummary {
 
 export interface AppPreferences {
   lastWorkspace: WorkspaceId;
+  theme: AppTheme;
   reconcile: {
     extensionsA: string[];
     extensionsB: string[];
@@ -471,6 +474,7 @@ export interface AppPreferences {
 
 export interface PreferencesPatch {
   lastWorkspace?: WorkspaceId;
+  theme?: AppTheme;
   reconcile?: Partial<AppPreferences['reconcile']>;
   browser?: Partial<AppPreferences['browser']>;
   duplicates?: Partial<AppPreferences['duplicates']>;

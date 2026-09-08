@@ -7,6 +7,7 @@ import { DEFAULT_SIDECAR_EXTENSIONS, normalizeExtensionList } from '../../shared
 
 const preferencesSchema: z.ZodType<AppPreferences> = z.object({
   lastWorkspace: z.enum(['reconcile', 'browser', 'classify', 'import', 'duplicates', 'settings']),
+  theme: z.enum(['dark', 'light']).default('dark'),
   reconcile: z.object({
     extensionsA: z.array(z.string()),
     extensionsB: z.array(z.string()),
@@ -34,6 +35,7 @@ const preferencesSchema: z.ZodType<AppPreferences> = z.object({
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
   lastWorkspace: 'reconcile',
+  theme: 'dark',
   reconcile: {
     extensionsA: ['JPG', 'JPEG'],
     extensionsB: ['RW2'],

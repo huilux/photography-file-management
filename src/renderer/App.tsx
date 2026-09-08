@@ -4,13 +4,16 @@ import {
   FolderDown,
   FolderInput,
   Images,
+  Moon,
   PanelsTopLeft,
   Settings,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AppPreferences,
+  AppTheme,
   ImportRecoverySummary,
   RecoverySummary,
   WorkspaceId,
@@ -137,8 +140,23 @@ export function App() {
     }
   }, [importExecuting, preferences]);
 
-  const openClassification = useCallback((destinationRoot: string) => {
-    setClassificationHandoff({ token: crypto.randomUUID(), root: destinationRoot });
+  useEffect(() => {
+    document.documentElement.dataset.theme = preferences?.theme ?? 'dark';
+  }, [preferences?.theme]);
+
+  const toggleTheme = useCallback(async () => {
+    if (!preferences || importExecuting) return;
+    const theme: AppTheme = preferences.theme === 'dark' ? 'light' : 'dark';
+    const optimistic = { ...preferences, theme };
+    setPreferences(optimistic);
+    try {
+      setPreferences(await window.photography.updatePreferences({ theme }));
+    } catch {
+      setPreferences(preferences);
+    }
+  }, [importExecuting, preferences]);
+
+  const openClassification = useCallback((destinationRoot: string) => {    setClassificationHandoff({ token: crypto.randomUUID(), root: destinationRoot });
     void switchWorkspace('classify');
   }, [switchWorkspace]);
 
@@ -264,11 +282,31 @@ export function App() {
         </nav>
 
         <div className="sidebar__footer">
-          <span className="read-only-dot" />
-          <span>
-            <strong>本地工作</strong>
-            <small>素材不离开此设备</small>
-          </span>
+          <button
+            className="theme-toggle"
+            onClick={() => void toggleTheme()}
+            title="切换浅色 / 深色主题"
+            aria-label="切换主题"
+          >
+            <span className="theme-toggle__icon" aria-hidden="true">
+              {preferences.theme === 'dark' ? (
+                <Sun size={15} strokeWidth={1.8} />
+              ) : (
+                <Moon size={15} strokeWidth={1.8} />
+              )}
+            </span>
+            <span className="theme-toggle__copy">
+              <strong>{preferences.theme === 'dark' ? '浅色主题' : '深色主题'}</strong>
+              <small>点击切换外观</small>
+            </span>
+          </button>
+          <div className="sidebar__status">
+            <span className="read-only-dot" />
+            <span>
+              <strong>本地工作</strong>
+              <small>素材不离开此设备</small>
+            </span>
+          </div>
         </div>
       </aside>
 

@@ -40,6 +40,7 @@ export const workspaceSchema = z.enum([
 export const preferencesPatchSchema = z
   .object({
     lastWorkspace: workspaceSchema.optional(),
+    theme: z.enum(['dark', 'light']).optional(),
     reconcile: z
       .object({
         extensionsA: extensionListSchema.optional(),
