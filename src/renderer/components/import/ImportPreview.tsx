@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, File, X } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import type { ImportSourceFile } from '../../../shared/contracts';
 import { formatBytes, formatDate } from '../../lib/format';
-import { Thumbnail } from '../Thumbnail';
+import { SingleFilePreview } from '../SingleFilePreview';
 import { IconButton } from '../Ui';
 import { VideoDuration } from './VideoDuration';
 
@@ -34,6 +34,7 @@ export function ImportPreview({
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
+      if (document.querySelector('.open-with-overlay')) return;
       if (event.key === 'Escape') onClose();
       if (event.key === 'ArrowLeft') move(-1);
       if (event.key === 'ArrowRight') move(1);
@@ -105,19 +106,11 @@ export function ImportPreview({
         <IconButton label="上一个文件" disabled={index === 0} onClick={() => move(-1)}>
           <ArrowLeft size={22} />
         </IconButton>
-        <div className={`import-preview__paper ${canPreview ? '' : 'is-generic'}`}>
-          {canPreview ? (
-            <Thumbnail path={file.path} kind={file.kind} size={1800} alt={file.name} />
-          ) : (
-            <div className="import-preview__generic">
-              <File size={68} strokeWidth={1.2} />
-              <strong>{file.extension || '无后缀'}</strong>
-              <span>此格式使用通用文件预览</span>
-            </div>
-          )}
-          {file.kind === 'raw' ? <span className="import-preview__raw">RAW 内嵌预览</span> : null}
-          {file.kind === 'video' ? <span className="import-preview__poster">视频海报帧 · 不自动播放</span> : null}
-        </div>
+        {canPreview ? <SingleFilePreview key={file.path} file={file} /> : (
+          <div className="import-preview__paper is-generic"><div className="import-preview__generic">
+            <File size={68} strokeWidth={1.2} /><strong>{file.extension || '无后缀'}</strong><span>此格式使用通用文件预览</span>
+          </div></div>
+        )}
         <IconButton
           label="下一个文件"
           disabled={index === orderedFileIds.length - 1}

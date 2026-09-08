@@ -779,6 +779,9 @@ describe('mounted-media import workspace', () => {
     const nextButton = document.querySelector<HTMLButtonElement>('[aria-label="下一个文件"]');
     const background = document.querySelector<HTMLElement>('.import-selection__body');
     expect(dialog?.textContent).toContain('clip.MP4');
+    expect(dialog?.textContent).toContain('适应窗口');
+    expect(dialog?.querySelector('[aria-label="选择打开应用"]')).not.toBeNull();
+    expect(dialog?.querySelector('[aria-label="复制路径"]')).not.toBeNull();
     expect(document.activeElement).toBe(closeButton);
     expect(background?.inert).toBe(true);
     expect(background?.getAttribute('aria-hidden')).toBe('true');
@@ -798,7 +801,7 @@ describe('mounted-media import workspace', () => {
       await Promise.resolve();
     });
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('stem.JPG');
-    expect(api.getThumbnail).toHaveBeenCalledWith('/media/CARD/A/sub/stem.JPG', 1800);
+    expect(api.getThumbnail).toHaveBeenCalledWith('/media/CARD/A/sub/stem.JPG', 2048);
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

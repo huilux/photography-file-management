@@ -236,8 +236,7 @@ test('目录枚举后缀并支持勾选，对账完成自动收起设置', async
 test('预览中选择应用并设为该后缀默认值，取消不打开应用', async () => {
   await act(async () => document.querySelector('button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
-  const select = document.querySelector<HTMLSelectElement>('select[aria-label="打开应用"]')!;
-  await act(async () => { select.value = '/apps/viewer.desktop'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择应用 看图软件"]')!);
   await click(document.querySelector<HTMLInputElement>('.open-with-remember input')!);
   await click(button('打开'));
   expect(window.photography.openWith).toHaveBeenCalledWith({ path: '/a/ONLY.JPG', applicationId: '/apps/viewer.desktop', remember: true });
@@ -285,4 +284,50 @@ test('批量永久删除执行期间禁止切换和重复提交，失败项保�
   expect(document.body.textContent).toContain('0 个文件已永久删除');
   expect(document.body.textContent).toContain('磁盘为只读');
   expect(button('删除 A 侧')).toBeTruthy();
+});
+
+test('打开应用支持名称搜索和分类筛选，失败后可重试', async () => {
+  vi.mocked(window.photography.listOpenApplications).mockResolvedValue({ applications: [
+    { id: '/apps/player.desktop', name: '播放器', searchNames: ['Video Player'], categories: ['AudioVideo'] },
+    { id: '/apps/system.desktop', name: '系统工具', categories: ['System'] },
+  ], defaultApplicationId: null });
+  await act(async () => document.querySelector('button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="搜索应用"]');
+  expect(search).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'player');
+    search!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const select = document.querySelector<HTMLElement>('[aria-label="应用列表"]')!;
+  expect(select.textContent).toContain('播放器');
+  expect(select.textContent).not.toContain('系统工具');
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="分类 系统应用"]')!);
+  expect(document.body.textContent).toContain('没有匹配的应用');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, '');
+    search!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(select.textContent).toContain('系统工具');
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择应用 系统工具"]')!);
+  vi.mocked(window.photography.openWith).mockRejectedValueOnce(new Error('启动失败'));
+  await click(button('打开'));
+  expect(document.body.textContent).toContain('启动失败');
+  expect(button('打开').disabled).toBe(false);
+  await click(button('打开'));
+  expect(document.querySelector('.open-with-overlay')).toBeNull();
+});
+
+test('双图共用右侧信息栏，可切换 A/B 并收起', async () => {
+  await loadMultipleFiles();
+  await click(button('全部'));
+  const card = document.querySelector('strong[title="MATCHED.JPG"]')!.closest('button')!;
+  await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(document.querySelectorAll('aside[aria-label="元数据"]')).toHaveLength(1);
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('/a/MATCHED.JPG');
+  await click(button('目录 B'));
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('/b/MATCHED.RW2');
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="收起元数据"]')!);
+  expect(document.querySelector('aside[aria-label="元数据"]')).toBeNull();
+  expect(document.querySelectorAll('.compare-preview__canvas')).toHaveLength(2);
 });

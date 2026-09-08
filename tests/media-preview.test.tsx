@@ -1,0 +1,64 @@
+/** @vitest-environment jsdom */
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { MediaPreview } from '../src/renderer/components/MediaPreview';
+import type { FileDescriptor, PhotographyApi } from '../src/shared/contracts';
+
+let root: Root;
+const onClose = vi.fn();
+const files: FileDescriptor[] = ['image', 'video'].map((kind, index) => ({
+  path: `/media/${index}.jpg`, name: `${index}.jpg`, stem: `${index}`, extension: 'JPG', kind: kind as FileDescriptor['kind'], size: 10, mtimeMs: 1, identity: { size: 10, mtimeMs: 1, ino: index, dev: 1 },
+}));
+async function click(label: string) {
+  const element = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  expect(element).not.toBeNull();
+  await act(async () => { element!.focus(); element!.click(); });
+}
+beforeEach(async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  onClose.mockClear();
+  window.photography = {
+    getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
+    getMetadata: vi.fn().mockImplementation(async (path) => ({ path, summary: [], fields: [{ label: '相机', group: 'EXIF', value: 'Camera' }], source: 'filesystem' })),
+    copyPath: vi.fn().mockResolvedValue(undefined),
+    openPath: vi.fn().mockResolvedValue('无法打开'),
+    listOpenApplications: vi.fn().mockResolvedValue({ applications: [], defaultApplicationId: null }),
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root.render(<MediaPreview files={files} initialPath={files[0].path} onClose={onClose} />));
+});
+afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
+
+test('共用预览缩放、切换重置、全部元数据和文件操作针对当前文件', async () => {
+  const canvas = document.querySelector('.compare-preview__canvas')!;
+  await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })));
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
+  await click('下一张');
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+  expect(document.body.textContent).toContain('视频海报帧');
+  expect(document.querySelector('details')?.textContent).toContain('Camera');
+  await click('复制路径');
+  expect(window.photography.copyPath).toHaveBeenCalledWith(files[1].path);
+  await click('用默认应用打开');
+  expect(document.body.textContent).toContain('无法打开');
+});
+
+test('应用选择弹层的快捷键不会切换文件或关闭底层预览', async () => {
+  await click('选择打开应用');
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('搜索应用');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })));
+  expect(document.querySelector('.compare-preview__caption strong')?.textContent).toBe(files[0].name);
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('.open-with-overlay')).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('选择打开应用');
+});
+
+test('右侧元数据栏可收起，再展开时保留完整内容', async () => {
+  expect(document.querySelector('aside[aria-label="元数据"]')).not.toBeNull();
+  await click('收起元数据');
+  expect(document.querySelector('aside[aria-label="元数据"]')).toBeNull();
+  await click('显示元数据');
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('Camera');
+});

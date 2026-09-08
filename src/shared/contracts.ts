@@ -121,7 +121,7 @@ export interface MediaMetadata {
   warning?: string;
 }
 
-export interface DesktopApplication { id: string; name: string }
+export interface DesktopApplication { id: string; name: string; categories?: string[]; searchNames?: string[] }
 export interface OpenWithChoices {
   applications: DesktopApplication[];
   defaultApplicationId: string | null;

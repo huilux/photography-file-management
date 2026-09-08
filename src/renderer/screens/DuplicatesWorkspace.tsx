@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Copy,
   Files,
+  Maximize2,
   FolderOpen,
   FolderSearch,
   HardDrive,
@@ -18,9 +19,11 @@ import {
 import type {
   AppPreferences,
   DuplicateScanResult,
+  FileDescriptor,
   ExtensionCount,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
+import { MediaPreview } from '../components/MediaPreview';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import { errorMessage, formatBytes, naturalCollator } from '../lib/format';
 
@@ -46,6 +49,7 @@ export function DuplicatesWorkspace({
   const [detecting, setDetecting] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState('');
+  const [preview, setPreview] = useState<{ files: FileDescriptor[]; path: string } | null>(null);
 
   async function detect(directory: string, hidden = includeHidden) {
     setDetecting(true);
@@ -231,7 +235,7 @@ export function DuplicatesWorkspace({
                 const exemplar = group.files[0];
                 return (
                   <article className="duplicate-group" key={group.id}>
-                    <div className="duplicate-group__visual">
+                    <div className="duplicate-group__visual" onDoubleClick={() => setPreview({ files: group.files, path: exemplar.path })}>
                       <Thumbnail path={exemplar.path} kind={exemplar.kind} size={520} alt={exemplar.name} />
                       <span className="duplicate-group__number">{String(index + 1).padStart(2, '0')}</span>
                     </div>
@@ -250,7 +254,8 @@ export function DuplicatesWorkspace({
                         {group.files.map((file) => (
                           <div key={file.path}>
                             <FolderOpen size={15} />
-                            <span title={file.path}>{file.path}</span>
+                            <span title={file.path} onDoubleClick={() => setPreview({ files: group.files, path: file.path })}>{file.path}</span>
+                            <IconButton label="预览文件" onClick={() => setPreview({ files: group.files, path: file.path })}><Maximize2 size={15} /></IconButton>
                             <small>{file.extension || 'FILE'}</small>
                             <IconButton label="复制路径" onClick={() => void window.photography.copyPath(file.path)}><Copy size={15} /></IconButton>
                             <IconButton label="在文件管理器中显示" onClick={() => void window.photography.showInFolder(file.path)}><FolderSearch size={15} /></IconButton>
@@ -278,6 +283,7 @@ export function DuplicatesWorkspace({
           ) : null}
         </div>
       )}
+      {preview ? <MediaPreview files={preview.files} initialPath={preview.path} onClose={() => setPreview(null)} /> : null}
     </>
   );
 }

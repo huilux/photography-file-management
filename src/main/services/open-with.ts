@@ -1,12 +1,27 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { DesktopApplication } from '../../shared/contracts';
 import { assertRealFile } from './filesystem';
 
-const execute = promisify(execFile);
+/** GIO is a short-lived launcher. Its children must not keep IPC pending via pipes. */
+export function launchDesktopApplication(command: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { detached: true, stdio: 'ignore' });
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error('启动应用超时，请重试或选择其他应用'));
+    }, 15_000);
+    child.once('error', (error) => { clearTimeout(timer); reject(error); });
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(`无法启动所选应用（退出状态 ${code ?? '已终止'}），请检查应用是否可用`));
+    });
+    child.unref();
+  });
+}
 
 function applicationDirectories(): string[] {
   return [
@@ -20,7 +35,7 @@ export class DesktopApplications {
   constructor(
     private readonly directories = applicationDirectories(),
     private readonly launch: (command: string, args: string[]) => Promise<unknown> =
-      (command, args) => execute(command, args, { timeout: 15_000 }),
+      launchDesktopApplication,
   ) {}
 
   async list(): Promise<DesktopApplication[]> {
@@ -45,7 +60,7 @@ export class DesktopApplications {
           }
           if (values.get('Type') !== 'Application' || values.get('Hidden') === 'true' || values.get('NoDisplay') === 'true' || !values.has('Exec')) continue;
           const label = values.get('Name[zh_CN]') || values.get('Name[zh]') || values.get('Name');
-          if (label) applications.push({ id, name: label });
+          if (label) applications.push({ id, name: label, categories: (values.get('Categories') || '').split(';').filter(Boolean), searchNames: [...new Set([values.get('Name'), label].filter((value): value is string => Boolean(value)))] });
         } catch { /* A removed or unreadable desktop entry is not a launch candidate. */ }
       }
     }

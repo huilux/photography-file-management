@@ -15,7 +15,6 @@ import {
   Search,
   SlidersHorizontal,
   SquareArrowOutUpRight,
-  X,
 } from 'lucide-react';
 import {
   useEffect,
@@ -34,6 +33,7 @@ import type {
   SortDirection,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
+import { MediaPreview } from '../components/MediaPreview';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
   errorMessage,
@@ -81,118 +81,6 @@ function MetadataList({
         ))}
       </dl>
     </>
-  );
-}
-
-function MediaPreview({
-  files,
-  initialPath,
-  onSelect,
-  onClose,
-}: {
-  files: BrowserFile[];
-  initialPath: string;
-  onSelect: (file: BrowserFile) => void;
-  onClose: () => void;
-}) {
-  const initialIndex = Math.max(0, files.findIndex((file) => file.path === initialPath));
-  const [index, setIndex] = useState(initialIndex);
-  const [showInspector, setShowInspector] = useState(true);
-  const [metadata, setMetadata] = useState<MediaMetadata | null>(null);
-  const file = files[index];
-
-  useEffect(() => {
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-      if (event.key === 'ArrowLeft') setIndex((value) => Math.max(0, value - 1));
-      if (event.key === 'ArrowRight') {
-        setIndex((value) => Math.min(files.length - 1, value + 1));
-      }
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [files.length, onClose]);
-
-  useEffect(() => {
-    setMetadata(null);
-    let active = true;
-    if (file) {
-      onSelect(file);
-      void window.photography.getMetadata(file.path).then((value) => {
-        if (active) setMetadata(value);
-      });
-    }
-    return () => {
-      active = false;
-    };
-  }, [file, onSelect]);
-
-  if (!file) return null;
-
-  return (
-    <div className="preview-overlay media-lightbox" role="dialog" aria-modal="true">
-      <header className="preview-overlay__bar">
-        <div>
-          <span className="eyebrow">{file.kind === 'raw' ? 'RAW 内嵌预览' : '全窗口预览'}</span>
-          <strong>{file.name}</strong>
-        </div>
-        <div className="preview-overlay__tools">
-          {file.kind === 'video' ? (
-            <Button tone="primary" onClick={() => void window.photography.openPath(file.path)}>
-              <Film size={16} />
-              使用系统播放器打开
-            </Button>
-          ) : null}
-          <Button tone="quiet" onClick={() => setShowInspector((value) => !value)}>
-            <SlidersHorizontal size={16} />
-            {showInspector ? '收起检查器' : '显示检查器'}
-          </Button>
-          <IconButton label="关闭预览" onClick={onClose}>
-            <X size={20} />
-          </IconButton>
-        </div>
-      </header>
-      <div className={`media-lightbox__body ${showInspector ? 'has-inspector' : ''}`}>
-        <button
-          className="lightbox-arrow lightbox-arrow--left"
-          disabled={index === 0}
-          onClick={() => setIndex((value) => Math.max(0, value - 1))}
-          aria-label="上一张"
-        >
-          <ChevronLeft />
-        </button>
-        <div className="media-lightbox__canvas">
-          <Thumbnail path={file.path} kind={file.kind} size={1800} alt={file.name} />
-        </div>
-        <button
-          className="lightbox-arrow lightbox-arrow--right"
-          disabled={index === files.length - 1}
-          onClick={() => setIndex((value) => Math.min(files.length - 1, value + 1))}
-          aria-label="下一张"
-        >
-          <ChevronRight />
-        </button>
-        {showInspector ? (
-          <aside className="media-lightbox__inspector">
-            <span className="eyebrow">概要元数据</span>
-            <MetadataList metadata={metadata} mode="summary" />
-          </aside>
-        ) : null}
-      </div>
-      <div className="filmstrip" aria-label="当前筛选结果">
-        {files.map((item, itemIndex) => (
-          <button
-            key={item.path}
-            className={itemIndex === index ? 'is-active' : ''}
-            onClick={() => setIndex(itemIndex)}
-            title={item.name}
-          >
-            <Thumbnail path={item.path} kind={item.kind} size={160} alt="" />
-            <span>{itemIndex + 1}</span>
-          </button>
-        ))}
-      </div>
-    </div>
   );
 }
 

@@ -6,12 +6,11 @@ import {
   CircleAlert,
   Columns2,
   Copy,
-  FolderSearch,
   Link2,
   Maximize2,
+  PanelRightOpen,
   RefreshCw,
   Search,
-  SquareArrowOutUpRight,
   Trash2,
   X,
 } from 'lucide-react';
@@ -35,7 +34,8 @@ import type {
   ReconcileStatus,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
-import { OpenWithDialog } from '../components/OpenWithDialog';
+import { MetadataInspector } from '../components/MetadataInspector';
+import { PreviewPanel, initialCompareView, type CompareView } from '../components/PreviewPanel';
 import { DirectoryExtensions } from '../components/DirectoryExtensions';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
@@ -212,157 +212,6 @@ const DiffRow = memo(function DiffRow({
   );
 });
 
-function PreviewPanel({
-  label,
-  file,
-  metadata,
-  view,
-  onViewChange,
-}: {
-  label: 'A' | 'B';
-  file?: FileDescriptor;
-  metadata: MediaMetadata | null;
-  view: CompareView;
-  onViewChange: (updater: (current: CompareView) => CompareView) => void;
-}) {
-  const dragOrigin = useRef<{ x: number; y: number } | null>(null);
-  const [chooseApplication, setChooseApplication] = useState(false);
-  const [openError, setOpenError] = useState('');
-
-  if (!file) {
-    return (
-      <div className="compare-preview__panel compare-preview__panel--missing">
-        <X size={34} />
-        <strong>{label} 缺少对应文件</strong>
-        <span>当前磁盘上没有同名主体</span>
-      </div>
-    );
-  }
-
-  return (
-    <div className="compare-preview__panel">
-      <div
-        className={`compare-preview__canvas ${
-          dragOrigin.current ? 'is-dragging' : ''
-        }`}
-        onWheel={(event) => {
-          event.preventDefault();
-          const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
-          onViewChange((current) => ({
-            ...current,
-            scale: Math.min(8, Math.max(0.25, current.scale * factor)),
-          }));
-        }}
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          event.currentTarget.setPointerCapture(event.pointerId);
-          dragOrigin.current = { x: event.clientX, y: event.clientY };
-          event.currentTarget.classList.add('is-dragging');
-        }}
-        onPointerMove={(event) => {
-          if (!dragOrigin.current) return;
-          const deltaX = event.clientX - dragOrigin.current.x;
-          const deltaY = event.clientY - dragOrigin.current.y;
-          dragOrigin.current = { x: event.clientX, y: event.clientY };
-          onViewChange((current) => ({
-            ...current,
-            offsetX: current.offsetX + deltaX,
-            offsetY: current.offsetY + deltaY,
-          }));
-        }}
-        onPointerUp={(event) => {
-          dragOrigin.current = null;
-          event.currentTarget.classList.remove('is-dragging');
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-          }
-        }}
-        onPointerCancel={(event) => {
-          dragOrigin.current = null;
-          event.currentTarget.classList.remove('is-dragging');
-        }}
-        onDoubleClick={() =>
-          onViewChange((current) => ({
-            ...current,
-            scale: 1,
-            offsetX: 0,
-            offsetY: 0,
-          }))
-        }
-      >
-        <div
-          className={`compare-preview__media compare-preview__media--${view.mode}`}
-          style={{
-            transform: `translate3d(${view.offsetX}px, ${view.offsetY}px, 0) scale(${view.scale})`,
-          }}
-        >
-          <Thumbnail path={file.path} kind={file.kind} size={2048} alt={file.name} />
-        </div>
-        <span className="compare-preview__zoom-readout">
-          {view.mode === 'fit' ? '适应' : '100% 预览'} · {Math.round(view.scale * 100)}%
-        </span>
-      </div>
-      <div className="compare-preview__caption">
-        <div>
-          <span className="eyebrow">目录 {label}</span>
-          <strong>{file.name}</strong>
-          <small>{file.path}</small>
-        </div>
-        <div className="compare-preview__actions">
-          <IconButton label="复制路径" onClick={() => void window.photography.copyPath(file.path)}>
-            <Copy size={17} />
-          </IconButton>
-          <IconButton label="在文件管理器中显示" onClick={() => void window.photography.showInFolder(file.path)}>
-            <FolderSearch size={17} />
-          </IconButton>
-          <IconButton label="用默认应用打开" onClick={() => {
-            setOpenError('');
-            void window.photography.openPath(file.path).then((error) => { if (error) setOpenError(error); }).catch((error) => setOpenError(errorMessage(error)));
-          }}>
-            <SquareArrowOutUpRight size={17} />
-          </IconButton>
-          <IconButton label="选择打开应用" onClick={() => setChooseApplication(true)}><Columns2 size={17} /></IconButton>
-        </div>
-      </div>
-      <div className="compare-preview__information">
-      {openError ? <Notice tone="danger">{openError}</Notice> : null}
-      {metadata?.warning ? <Notice tone="danger">{metadata.warning}</Notice> : null}
-      <div className="compare-preview__metadata">
-        {(metadata?.summary ?? []).map((field) => (
-          <div key={`${field.group}:${field.label}`}>
-            <span>{field.label}</span>
-            <strong title={field.value}>{field.value}</strong>
-          </div>
-        ))}
-      </div>
-      {metadata?.fields.length ? <details>
-        <summary>全部元数据（{metadata.fields.length} 项）</summary>
-        <div className="compare-preview__metadata">
-          {metadata.fields.map((field, index) => <div key={`${field.group}:${field.label}:${index}`}><span>{field.label}</span><strong>{field.value}</strong></div>)}
-        </div>
-      </details> : null}
-      </div>
-      {chooseApplication ? <OpenWithDialog path={file.path} onClose={() => setChooseApplication(false)} /> : null}
-    </div>
-  );
-}
-
-interface CompareView {
-  mode: 'fit' | 'actual';
-  scale: number;
-  offsetX: number;
-  offsetY: number;
-}
-
-function initialCompareView(mode: CompareView['mode'] = 'fit'): CompareView {
-  return {
-    mode,
-    scale: 1,
-    offsetX: 0,
-    offsetY: 0,
-  };
-}
-
 function ComparePreview({
   row,
   initialPath,
@@ -376,6 +225,8 @@ function ComparePreview({
   const fileB = row.filesB.find((file) => file.path === initialPath) ?? row.filesB[0];
   const [metadataA, setMetadataA] = useState<MediaMetadata | null>(null);
   const [metadataB, setMetadataB] = useState<MediaMetadata | null>(null);
+  const [showInspector, setShowInspector] = useState(true);
+  const [inspectorSide, setInspectorSide] = useState<'A' | 'B'>(fileB?.path === initialPath || !fileA ? 'B' : 'A');
   const [synchronized, setSynchronized] = useState(true);
   const [views, setViews] = useState<{ A: CompareView; B: CompareView }>({
     A: initialCompareView(),
@@ -472,13 +323,15 @@ function ComparePreview({
           <Button tone="quiet" onClick={() => resetViews('actual')} title="快捷键 1">
             100%
           </Button>
+          <IconButton label={showInspector ? '收起元数据' : '显示元数据'} aria-expanded={showInspector} onClick={() => setShowInspector((value) => !value)}><PanelRightOpen size={18} /></IconButton>
           <IconButton label="关闭大图对比" onClick={onClose}>
             <X size={20} />
           </IconButton>
         </div>
       </header>
-      <div className="compare-preview">
+      <div className={`compare-preview ${showInspector ? 'has-inspector' : ''}`}>
         <PreviewPanel
+          externalInspector
           label="A"
           file={fileA}
           metadata={metadataA}
@@ -486,12 +339,18 @@ function ComparePreview({
           onViewChange={(updater) => updateView('A', updater)}
         />
         <PreviewPanel
+          externalInspector
           label="B"
           file={fileB}
           metadata={metadataB}
           view={views.B}
           onViewChange={(updater) => updateView('B', updater)}
         />
+        {showInspector ? <MetadataInspector file={inspectorSide === 'A' ? fileA : fileB} metadata={inspectorSide === 'A' ? metadataA : metadataB} onClose={() => setShowInspector(false)}>
+          <div className="preview-inspector__sides" aria-label="查看哪侧元数据">
+            {(['A', 'B'] as const).map((side) => <button key={side} aria-pressed={inspectorSide === side} disabled={side === 'A' ? !fileA : !fileB} onClick={() => setInspectorSide(side)}>目录 {side}</button>)}
+          </div>
+        </MetadataInspector> : null}
       </div>
     </div>
   );

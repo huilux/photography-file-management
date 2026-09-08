@@ -7,3 +7,7 @@ dist/
 .DS_Store
 .worktrees/
 .superpowers/
+
+# Local design drafts and temporary UI verification pages
+/design-preview/
+/.preview-ux-qa.html
