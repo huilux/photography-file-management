@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, File, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, File, X } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import type { ImportSourceFile } from '../../../shared/contracts';
 import { formatBytes, formatDate } from '../../lib/format';
@@ -91,41 +91,52 @@ export function ImportPreview({
     };
   }, []);
 
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.contains(document.activeElement)) {
+      dialog.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')?.focus();
+    }
+  }, [activeFileId]);
+
   if (!file) return null;
+
+  const navigation = <div className="import-preview__navigation" aria-label="切换预览文件">
+    <IconButton
+      label="上一项"
+      title="上一项（←）"
+      disabled={index === 0}
+      onClick={() => move(-1)}
+    ><ChevronLeft size={19} /></IconButton>
+    <span className="import-preview__position" aria-live="polite">{index + 1} / {orderedFileIds.length}</span>
+    <IconButton
+      label="下一项"
+      title="下一项（→）"
+      disabled={index === orderedFileIds.length - 1}
+      onClick={() => move(1)}
+    ><ChevronRight size={19} /></IconButton>
+  </div>;
+  const identity = <div className="import-preview__identity" title={file.path}>
+    <code>
+      {file.folderRelativePath ? <span>{file.folderRelativePath}/</span> : null}
+      <strong>{file.name}</strong>
+    </code>
+    <span className="import-preview__stat">{formatBytes(file.size)}</span>
+    {file.kind === 'video' ? <VideoDuration path={file.path} labelled /> : null}
+    <span className="import-preview__stat">{formatDate(file.mtimeMs)}</span>
+  </div>;
 
   return (
     <div ref={dialogRef} className="import-preview" role="dialog" aria-modal="true" aria-label="快速预览">
-      <header className="import-preview__bar">
-        <div>
-          <span className="eyebrow">QUICK CONTACT / {index + 1} OF {orderedFileIds.length}</span>
-          <strong>{file.name}</strong>
-        </div>
-        <IconButton label="关闭快速预览" onClick={onClose}><X size={19} /></IconButton>
-      </header>
       <div className="import-preview__body">
-        <IconButton label="上一个文件" disabled={index === 0} onClick={() => move(-1)}>
-          <ArrowLeft size={22} />
-        </IconButton>
-        {canPreview ? <SingleFilePreview key={file.path} file={file} /> : (
-          <div className="import-preview__paper is-generic"><div className="import-preview__generic">
-            <File size={68} strokeWidth={1.2} /><strong>{file.extension || '无后缀'}</strong><span>此格式使用通用文件预览</span>
-          </div></div>
+        {canPreview ? <SingleFilePreview key={file.path} file={file} compact toolbarInfo={<>{navigation}{identity}</>} onClose={onClose} /> : (
+          <div className="import-preview__generic-layout">
+            <header className="import-preview__generic-bar">{navigation}{identity}<IconButton label="关闭快速预览" onClick={onClose}><X size={19} /></IconButton></header>
+            <div className="import-preview__paper is-generic"><div className="import-preview__generic">
+              <File size={68} strokeWidth={1.2} /><strong>{file.extension || '无后缀'}</strong><span>此格式使用通用文件预览</span>
+            </div></div>
+          </div>
         )}
-        <IconButton
-          label="下一个文件"
-          disabled={index === orderedFileIds.length - 1}
-          onClick={() => move(1)}
-        >
-          <ArrowRight size={22} />
-        </IconButton>
       </div>
-      <footer className="import-preview__meta">
-        <code>{file.relativePath}</code>
-        <span>{file.extension || '无后缀'}</span>
-        <span>{formatBytes(file.size)}</span>
-        {file.kind === 'video' ? <VideoDuration path={file.path} labelled /> : null}
-        <span>{formatDate(file.mtimeMs)}</span>
-      </footer>
     </div>
   );
 }

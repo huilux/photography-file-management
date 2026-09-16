@@ -1,11 +1,23 @@
 import { Columns2, Copy, FolderSearch, SquareArrowOutUpRight, PanelRightOpen, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
 import { Thumbnail } from './Thumbnail';
 import { MetadataInspector } from './MetadataInspector';
 import { OpenWithDialog } from './OpenWithDialog';
 import { IconButton, Notice } from './Ui';
 import { errorMessage } from '../lib/format';
+
+const importInspectorStorageKey = 'photography.importPreview.showInspector';
+let importInspectorVisibilityInMemory = false;
+
+function initialInspectorVisibility(compact: boolean): boolean {
+  if (!compact) return true;
+  try {
+    return window.localStorage.getItem(importInspectorStorageKey) === 'true';
+  } catch {
+    return importInspectorVisibilityInMemory;
+  }
+}
 
 export function PreviewPanel({
   label,
@@ -14,9 +26,15 @@ export function PreviewPanel({
   view,
   onViewChange,
   externalInspector = false,
+  compact = false,
+  toolbar,
+  onClose,
 }: {
   label?: string;
   externalInspector?: boolean;
+  compact?: boolean;
+  toolbar?: ReactNode;
+  onClose?: () => void;
   file?: FileDescriptor;
   metadata: MediaMetadata | null;
   view: CompareView;
@@ -25,7 +43,18 @@ export function PreviewPanel({
   const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const [chooseApplication, setChooseApplication] = useState(false);
   const [openError, setOpenError] = useState('');
-  const [showInspector, setShowInspector] = useState(true);
+  const [showInspector, setShowInspector] = useState(() => initialInspectorVisibility(compact));
+  const quarterTurn = view.rotation % 180 !== 0;
+  const changeInspectorVisibility = (visible: boolean) => {
+    setShowInspector(visible);
+    if (!compact) return;
+    importInspectorVisibilityInMemory = visible;
+    try {
+      window.localStorage.setItem(importInspectorStorageKey, String(visible));
+    } catch {
+      // Keep the choice for this session when persistent storage is unavailable.
+    }
+  };
 
   if (!file) {
     return (
@@ -38,7 +67,7 @@ export function PreviewPanel({
   }
 
   return (
-    <div className={`compare-preview__panel ${!externalInspector && showInspector ? 'has-inspector' : ''}`}>
+    <div className={`compare-preview__panel ${!externalInspector && showInspector ? 'has-inspector' : ''} ${compact ? 'is-compact' : ''}`}>
       <div
         className={`compare-preview__canvas ${
           dragOrigin.current ? 'is-dragging' : ''
@@ -89,31 +118,42 @@ export function PreviewPanel({
         }
       >
         <div
-          className={`compare-preview__media compare-preview__media--${view.mode}`}
+          className={`compare-preview__media compare-preview__media--${view.mode} ${quarterTurn ? 'is-quarter-turn' : ''}`}
           style={{
-            transform: `translate3d(${view.offsetX}px, ${view.offsetY}px, 0) scale(${view.scale})`,
+            transform: quarterTurn
+              ? `translate3d(calc(-50% + ${view.offsetX}px), calc(-50% + ${view.offsetY}px), 0) rotate(${view.rotation}deg) scale(${view.scale})`
+              : `translate3d(${view.offsetX}px, ${view.offsetY}px, 0) rotate(${view.rotation}deg) scale(${view.scale})`,
           }}
         >
           <Thumbnail path={file.path} kind={file.kind} size={2048} alt={file.name} />
         </div>
         <span className="compare-preview__zoom-readout">
-          {view.mode === 'fit' ? '适应' : '100% 预览'} · {Math.round(view.scale * 100)}%
+          {view.mode === 'fit' ? '适应' : '100% 预览'} · {Math.round(view.scale * 100)}%{view.rotation ? ` · ${view.rotation}°` : ''}
         </span>
       </div>
       <div className="compare-preview__caption">
-        <div>
+        {toolbar ?? <div>
           <span className="eyebrow">{label ? `目录 ${label}` : file.kind === 'video' ? '视频海报帧 · 不自动播放' : file.kind === 'raw' ? 'RAW 内嵌预览' : '图片预览'}</span>
           <strong>{file.name}</strong>
           <small title={file.path}>{file.path}</small>
-        </div>
+        </div>}
+        {!externalInspector && (compact || !showInspector) ? (
+          <div className="compare-preview__view-actions">
+            <IconButton
+              label={showInspector ? '收起元数据' : '显示元数据'}
+              aria-pressed={showInspector}
+              onClick={() => changeInspectorVisibility(!showInspector)}
+            ><PanelRightOpen size={17} /></IconButton>
+          </div>
+        ) : null}
         <div className="compare-preview__actions">
-          {!externalInspector && !showInspector ? <IconButton label="显示元数据" onClick={() => setShowInspector(true)}><PanelRightOpen size={17} /></IconButton> : null}
-          <IconButton label="复制路径" onClick={() => void window.photography.copyPath(file.path)}>
-            <Copy size={17} />
-          </IconButton>
           <IconButton label="在文件管理器中显示" onClick={() => void window.photography.showInFolder(file.path)}>
             <FolderSearch size={17} />
           </IconButton>
+          <IconButton label="复制路径" onClick={() => void window.photography.copyPath(file.path)}>
+            <Copy size={17} />
+          </IconButton>
+          <span className="compare-preview__action-divider" aria-hidden="true" />
           <IconButton label="用默认应用打开" onClick={() => {
             setOpenError('');
             void window.photography.openPath(file.path).then((error) => { if (error) setOpenError(error); }).catch((error) => setOpenError(errorMessage(error)));
@@ -122,9 +162,10 @@ export function PreviewPanel({
           </IconButton>
           <IconButton label="选择打开应用" onClick={() => setChooseApplication(true)}><Columns2 size={17} /></IconButton>
         </div>
+        {onClose ? <IconButton label="关闭快速预览" onClick={onClose}><X size={19} /></IconButton> : null}
       </div>
       {openError ? <div className="preview-open-error" role="alert"><Notice tone="danger">{openError}</Notice></div> : null}
-      {!externalInspector && showInspector ? <MetadataInspector file={file} metadata={metadata} onClose={() => setShowInspector(false)} /> : null}
+      {!externalInspector && showInspector ? <MetadataInspector file={file} metadata={metadata} onClose={() => changeInspectorVisibility(false)} /> : null}
       {chooseApplication ? <OpenWithDialog path={file.path} onClose={() => setChooseApplication(false)} /> : null}
     </div>
   );
@@ -135,6 +176,7 @@ export interface CompareView {
   scale: number;
   offsetX: number;
   offsetY: number;
+  rotation: 0 | 90 | 180 | 270;
 }
 
 export function initialCompareView(mode: CompareView['mode'] = 'fit'): CompareView {
@@ -143,5 +185,6 @@ export function initialCompareView(mode: CompareView['mode'] = 'fit'): CompareVi
     scale: 1,
     offsetX: 0,
     offsetY: 0,
+    rotation: 0,
   };
 }

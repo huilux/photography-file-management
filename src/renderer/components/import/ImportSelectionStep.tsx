@@ -1,5 +1,14 @@
 import { Folder } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Dispatch,
+  type PointerEvent as ReactPointerEvent,
+  type SetStateAction,
+} from 'react';
 import type {
   ExtensionCount,
   ImportIssue,
@@ -101,6 +110,8 @@ export function ImportSelectionStep({
   extensions,
   issues,
   selected,
+  treeWidth,
+  onTreeWidthChange,
   onSelectedChange,
 }: {
   sourceRoot: string;
@@ -109,10 +120,35 @@ export function ImportSelectionStep({
   extensions: readonly ExtensionCount[];
   issues: readonly ImportIssue[];
   selected: ReadonlySet<string>;
+  treeWidth: number;
+  onTreeWidthChange: Dispatch<SetStateAction<number>>;
   onSelectedChange: (selected: Set<string>) => void;
 }) {
   const [folderNavigation, setFolderNavigation] = useState({ id: '', activation: 0 });
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+  const [bodyWidth, setBodyWidth] = useState(537);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const draggingTreeRef = useRef(false);
+  const maxTreeWidth = () => Math.max(160, bodyWidth - 327);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? body.clientWidth;
+      if (width <= 0) return;
+      setBodyWidth(width);
+      onTreeWidthChange((current) => Math.min(current, Math.max(160, width - 327)));
+    });
+    observer.observe(body);
+    return () => observer.disconnect();
+  }, [onTreeWidthChange]);
+  const setClampedTreeWidth = (width: number) => {
+    onTreeWidthChange(Math.round(Math.min(maxTreeWidth(), Math.max(160, width))));
+  };
+  const handleTreePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!draggingTreeRef.current || !bodyRef.current) return;
+    setClampedTreeWidth(event.clientX - bodyRef.current.getBoundingClientRect().left);
+  };
   const rootFolder = useMemo<ImportSourceFolderNode>(() => {
     const directFileIds = [...filesById.values()]
       .filter((file) => file.folderRelativePath === '')
@@ -186,8 +222,12 @@ export function ImportSelectionStep({
         </Notice>
       ) : null}
 
-      <div className="import-selection__body">
-        <aside className="import-folder-tree" aria-label="来源文件夹">
+      <div
+        ref={bodyRef}
+        className="import-selection__body"
+        style={{ '--import-tree-width': `${treeWidth}px` } as CSSProperties}
+      >
+        <aside id="import-folder-tree" className="import-folder-tree" aria-label="来源文件夹">
           <header><span className="eyebrow">SOURCE TREE</span><strong>文件夹范围</strong></header>
           <ul>
             <FolderBranch
@@ -203,6 +243,40 @@ export function ImportSelectionStep({
             />
           </ul>
         </aside>
+
+        <div
+          className="import-folder-resizer"
+          role="separator"
+          aria-label="调整文件树宽度"
+          title="拖动调整文件树宽度"
+          aria-orientation="vertical"
+          aria-controls="import-folder-tree"
+          aria-valuemin={160}
+          aria-valuemax={maxTreeWidth()}
+          aria-valuenow={treeWidth}
+          tabIndex={0}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            draggingTreeRef.current = true;
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={handleTreePointerMove}
+          onPointerUp={(event) => {
+            draggingTreeRef.current = false;
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }
+          }}
+          onPointerCancel={() => { draggingTreeRef.current = false; }}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') setClampedTreeWidth(treeWidth - 20);
+            else if (event.key === 'ArrowRight') setClampedTreeWidth(treeWidth + 20);
+            else if (event.key === 'Home') setClampedTreeWidth(160);
+            else if (event.key === 'End') setClampedTreeWidth(maxTreeWidth());
+            else return;
+            event.preventDefault();
+          }}
+        />
 
         <VirtualFolderGallery
           projection={projection}

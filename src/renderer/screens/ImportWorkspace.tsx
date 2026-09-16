@@ -1,4 +1,4 @@
-import { ArrowRight, HardDriveDownload } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronUp, HardDriveDownload } from 'lucide-react';
 import {
   useEffect,
   useReducer,
@@ -136,6 +136,8 @@ export function ImportWorkspace({
   const [result, setResult] = useState<ImportExecutionResult | null>(null);
   const [recoverySummary, setRecoverySummary] = useState<ImportRecoverySummary | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [pathsExpanded, setPathsExpanded] = useState(false);
+  const [folderTreeWidth, setFolderTreeWidth] = useState(210);
   const activeScanIdRef = useRef<string | null>(null);
   const planRequestRef = useRef(0);
   const scanningRef = useRef(false);
@@ -236,6 +238,7 @@ export function ImportWorkspace({
     activeScanIdRef.current = scanId;
     scanningRef.current = true;
     scannedBeforeRef.current = true;
+    setPathsExpanded(false);
     setSelected(new Set());
     dispatch({ type: 'scan-started', scanId });
     try {
@@ -344,21 +347,36 @@ export function ImportWorkspace({
       : state.phase === 'executing' || state.phase === 'result'
         ? 4
         : 1;
+  const canTogglePaths = state.phase === 'selection' || state.phase === 'planning' || state.phase === 'plan';
+  const showPaths = state.phase === 'paths' || state.phase === 'scanning' || (canTogglePaths && pathsExpanded);
 
   return (
-    <div className={`import-workspace import-workspace--${state.phase}`}>
-      <ol className="import-stepper" aria-label="素材导入步骤">
-        {['选择路径', '挑选素材', '检查计划', '复制结果'].map((label, index) => {
-          const step = index + 1;
-          return (
-            <li key={label} className={step === activeStep ? 'is-active' : step < activeStep ? 'is-complete' : ''}>
-              <span>{String(step).padStart(2, '0')}</span>
-              <strong>{label}</strong>
-            </li>
-          );
-        })}
-      </ol>
-      {state.phase !== 'executing' && state.phase !== 'result' ? (
+    <div className={`import-workspace import-workspace--${state.phase} ${showPaths ? 'has-paths' : ''}`}>
+      <div className="import-workspace__topline">
+        <ol className="import-stepper" aria-label="素材导入步骤">
+          {['选择路径', '挑选素材', '检查计划', '复制结果'].map((label, index) => {
+            const step = index + 1;
+            return (
+              <li key={label} className={step === activeStep ? 'is-active' : step < activeStep ? 'is-complete' : ''}>
+                <span>{String(step).padStart(2, '0')}</span>
+                <strong>{label}</strong>
+              </li>
+            );
+          })}
+        </ol>
+        {canTogglePaths ? (
+          <button
+            type="button"
+            className="import-path-toggle"
+            aria-expanded={pathsExpanded}
+            onClick={() => setPathsExpanded((current) => !current)}
+          >
+            {pathsExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+            {pathsExpanded ? '隐藏路径选择' : '显示路径选择'}
+          </button>
+        ) : null}
+      </div>
+      {showPaths && state.phase !== 'executing' && state.phase !== 'result' ? (
         <ImportPathStep
           preferences={preferences}
           sourceRoot={sourceRoot}
@@ -404,6 +422,8 @@ export function ImportWorkspace({
             extensions={state.extensions}
             issues={state.issues}
             selected={selected}
+            treeWidth={folderTreeWidth}
+            onTreeWidthChange={setFolderTreeWidth}
             onSelectedChange={(nextSelected) => {
               setSelected(nextSelected);
               invalidatePlanOnly();

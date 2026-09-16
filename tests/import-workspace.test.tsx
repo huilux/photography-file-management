@@ -205,6 +205,7 @@ async function choosePathsAndScan(api: {
 
 beforeEach(async () => {
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  window.localStorage.removeItem('photography.importPreview.showInspector');
   listener = undefined;
   progressListener = undefined;
   openClassification = vi.fn();
@@ -630,6 +631,70 @@ describe('mounted-media import workspace', () => {
     expect(document.body.textContent).toContain('600 B');
   });
 
+  test('selection gives gallery space back when paths are hidden and lets the file tree resize', async () => {
+    const api = window.photography as unknown as { chooseDirectory: ReturnType<typeof vi.fn> };
+    await choosePathsAndScan(api);
+    await emit(completeEvent());
+
+    expect(document.querySelector('.import-path-step')).toBeNull();
+    const pathToggle = button('显示路径选择');
+    expect(pathToggle.getAttribute('aria-expanded')).toBe('false');
+    await click(pathToggle);
+    expect(document.querySelectorAll('.import-path-step .path-picker')).toHaveLength(2);
+    expect(button('隐藏路径选择').getAttribute('aria-expanded')).toBe('true');
+    await click(button('隐藏路径选择'));
+    expect(document.querySelector('.import-path-step')).toBeNull();
+
+    const separator = document.querySelector<HTMLElement>('[role="separator"][aria-label="调整文件树宽度"]');
+    expect(separator?.getAttribute('aria-valuenow')).toBe('210');
+    await act(async () => {
+      separator?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(separator?.getAttribute('aria-valuenow')).toBe('230');
+    const body = document.querySelector<HTMLElement>('.import-selection__body');
+    expect(body?.style.getPropertyValue('--import-tree-width')).toBe('230px');
+    if (!separator || !body) throw new Error('Expected the resizable file tree');
+    separator.setPointerCapture = vi.fn();
+    separator.hasPointerCapture = vi.fn(() => false);
+    body.getBoundingClientRect = vi.fn(() => ({ left: 100 }) as DOMRect);
+    await act(async () => {
+      separator.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 330 }));
+      separator.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 390 }));
+      separator.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+    });
+    expect(body.style.getPropertyValue('--import-tree-width')).toBe('290px');
+
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(button('检查复制计划'));
+    await click(button('返回挑选'));
+    expect(document.querySelector<HTMLElement>('.import-selection__body')?.style.getPropertyValue('--import-tree-width')).toBe('290px');
+  });
+
+  test('selection summary stays in its own bottom row when there are no scan issues', async () => {
+    const api = window.photography as unknown as { chooseDirectory: ReturnType<typeof vi.fn> };
+    await choosePathsAndScan(api);
+    await emit(completeEvent());
+
+    const galleryBody = document.querySelector<HTMLElement>('.import-selection__body');
+    const summary = document.querySelector<HTMLElement>('.import-selection-summary');
+    expect(galleryBody).not.toBeNull();
+    expect(summary).not.toBeNull();
+    expect(document.querySelector('.import-selection > .notice')).toBeNull();
+    expect(getComputedStyle(galleryBody!).gridRow).toBe('4');
+    expect(getComputedStyle(summary!).gridRow).toBe('5');
+    expect(getComputedStyle(document.querySelector('.import-selection')!).gridTemplateRows).toContain('minmax(54px, auto)');
+
+    await emit({
+      ...completeEvent(),
+      issues: [{ id: 'skipped-link', severity: 'notice', code: 'symlink-skipped', message: '已跳过符号链接' }],
+    });
+    const notice = document.querySelector<HTMLElement>('.import-selection > .notice');
+    expect(notice).not.toBeNull();
+    expect(getComputedStyle(notice!).gridRow).toBe('3');
+    expect(getComputedStyle(document.querySelector<HTMLElement>('.import-selection__body')!).gridRow).toBe('4');
+    expect(getComputedStyle(document.querySelector<HTMLElement>('.import-selection-summary')!).gridRow).toBe('5');
+  });
+
   test('changing hidden scope cancels the old scan, clears selection, and waits for an explicit rescan', async () => {
     const api = window.photography as unknown as {
       chooseDirectory: ReturnType<typeof vi.fn>;
@@ -641,6 +706,7 @@ describe('mounted-media import workspace', () => {
     await emit(completeEvent());
     await click(checkbox('选择格式 MP4（2 个文件）'));
 
+    await click(button('显示路径选择'));
     await click(checkbox('显示隐藏项目'));
 
     expect(api.cancelImportScan).toHaveBeenCalledWith(scanId);
@@ -704,6 +770,16 @@ describe('mounted-media import workspace', () => {
     expect(checkbox('选择文件 stem.RW2').checked).toBe(true);
     expect(checkbox('选择文件 second.MP4').checked).toBe(true);
     expect(document.body.textContent).toContain('已选 5 个文件');
+
+    const genericCard = document.querySelector<HTMLElement>('[data-file-id="README.TXT"]');
+    await act(async () => {
+      genericCard?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(document.querySelector('.import-preview__generic-layout')).not.toBeNull();
+    expect(document.querySelector('.import-preview__identity code')?.textContent).toBe('README.TXT');
+    expect(document.querySelector('[aria-label="上一项"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="下一项"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="关闭快速预览"]')).not.toBeNull();
   });
 
   test('re-activating a folder scrolls again and reduced motion requests an immediate jump', async () => {
@@ -776,10 +852,25 @@ describe('mounted-media import workspace', () => {
     });
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     const closeButton = document.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]');
-    const nextButton = document.querySelector<HTMLButtonElement>('[aria-label="下一个文件"]');
     const background = document.querySelector<HTMLElement>('.import-selection__body');
     expect(dialog?.textContent).toContain('clip.MP4');
     expect(dialog?.textContent).toContain('适应窗口');
+    expect(dialog?.querySelector('.import-preview__identity code')?.textContent).toBe('A/clip.MP4');
+    expect(dialog?.querySelector('.compare-preview__panel.is-compact')).not.toBeNull();
+    expect(dialog?.querySelector('.import-preview__meta')).toBeNull();
+    const previousButton = dialog?.querySelector<HTMLButtonElement>('[aria-label="上一项"]');
+    const nextButton = dialog?.querySelector<HTMLButtonElement>('[aria-label="下一项"]');
+    expect(previousButton?.disabled).toBe(true);
+    expect(nextButton?.disabled).toBe(false);
+    expect([...dialog!.querySelectorAll<HTMLButtonElement>('.compare-preview__caption button')]
+      .map((item) => item.getAttribute('aria-label') ?? item.textContent?.trim())).toEqual([
+      '上一项', '下一项', '适应窗口', '100%', '逆时针旋转 90°', '顺时针旋转 90°', '显示元数据',
+      '在文件管理器中显示', '复制路径', '用默认应用打开', '选择打开应用', '关闭快速预览',
+    ]);
+    expect(dialog?.querySelector('aside[aria-label="元数据"]')).toBeNull();
+    expect(dialog?.querySelector('[aria-label="显示元数据"]')).not.toBeNull();
+    expect(getComputedStyle(dialog!.querySelector('.import-preview__body')!).padding).toBe('0px');
+    expect(getComputedStyle(dialog!.querySelector('.compare-preview__canvas')!).padding).toBe('0px');
     expect(dialog?.querySelector('[aria-label="选择打开应用"]')).not.toBeNull();
     expect(dialog?.querySelector('[aria-label="复制路径"]')).not.toBeNull();
     expect(document.activeElement).toBe(closeButton);
@@ -790,11 +881,16 @@ describe('mounted-media import workspace', () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
     });
-    expect(document.activeElement).toBe(nextButton);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('选择打开应用');
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     });
     expect(document.activeElement).toBe(closeButton);
+
+    await click(nextButton!);
+    expect(document.querySelector('.import-preview__identity code')?.textContent).toBe('A/sub/stem.JPG');
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="上一项"]')!);
+    expect(document.querySelector('.import-preview__identity code')?.textContent).toBe('A/clip.MP4');
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
@@ -802,6 +898,12 @@ describe('mounted-media import workspace', () => {
     });
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('stem.JPG');
     expect(api.getThumbnail).toHaveBeenCalledWith('/media/CARD/A/sub/stem.JPG', 2048);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('关闭快速预览');
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(document.querySelector('.import-preview__identity code')?.textContent).toBe('A/clip.MP4');
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -811,6 +913,94 @@ describe('mounted-media import workspace', () => {
     expect(background?.inert).toBe(false);
     expect(background?.hasAttribute('aria-hidden')).toBe(false);
     expect(checkbox('选择文件 clip.MP4').checked).toBe(false);
+  });
+
+  test('rotates the current preview in 90-degree steps while keeping fit controls and file navigation usable', async () => {
+    const api = window.photography as unknown as { chooseDirectory: ReturnType<typeof vi.fn> };
+    await choosePathsAndScan(api);
+    await emit({
+      type: 'progress',
+      scanId,
+      files: [files.raw, files.jpeg, files.bVideo],
+      scannedFiles: 4,
+      scannedBytes: 1_000,
+    });
+    await emit(completeEvent());
+
+    const card = document.querySelector<HTMLElement>('[data-file-id="A/clip.MP4"]');
+    await act(async () => {
+      card?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const rotateClockwise = () => click(document.querySelector<HTMLButtonElement>('[aria-label="顺时针旋转 90°"]')!);
+    const rotateCounterClockwise = () => click(document.querySelector<HTMLButtonElement>('[aria-label="逆时针旋转 90°"]')!);
+
+    await rotateCounterClockwise();
+    expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(270deg)');
+    expect(document.querySelector('.compare-preview__media')?.classList.contains('is-quarter-turn')).toBe(true);
+    await rotateClockwise();
+    expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(0deg)');
+    await rotateClockwise();
+    expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
+    expect(document.querySelector('.compare-preview__media')?.classList.contains('is-quarter-turn')).toBe(true);
+    expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('90°');
+    await click(button('100%'));
+    expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
+    await click(button('适应窗口'));
+    expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
+
+    await rotateClockwise();
+    await rotateClockwise();
+    await rotateClockwise();
+    expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(0deg)');
+    expect(document.querySelector('.compare-preview__media')?.classList.contains('is-quarter-turn')).toBe(false);
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true }));
+    });
+    expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'R', shiftKey: true, bubbles: true }));
+    });
+    expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(0deg)');
+    await rotateClockwise();
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="下一项"]')!);
+    expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(0deg)');
+  });
+
+  test('quick preview remembers metadata visibility after closing and opening another file', async () => {
+    const api = window.photography as unknown as { chooseDirectory: ReturnType<typeof vi.fn> };
+    await choosePathsAndScan(api);
+    await emit({
+      type: 'progress',
+      scanId,
+      files: [files.raw, files.jpeg, files.bVideo],
+      scannedFiles: 4,
+      scannedBytes: 1_000,
+    });
+    await emit(completeEvent());
+
+    const openCard = async (fileId: string) => {
+      const card = document.querySelector<HTMLElement>(`[data-file-id="${fileId}"]`);
+      if (!card) throw new Error(`Missing gallery card: ${fileId}`);
+      await act(async () => {
+        card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      });
+    };
+
+    await openCard('A/clip.MP4');
+    expect(document.querySelector('aside[aria-label="元数据"]')).toBeNull();
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="显示元数据"]')!);
+    expect(document.querySelector('aside[aria-label="元数据"]')).not.toBeNull();
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')!);
+
+    await openCard('A/sub/stem.JPG');
+    expect(document.querySelector('aside[aria-label="元数据"]')).not.toBeNull();
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="收起元数据"]')!);
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')!);
+
+    await openCard('A/clip.MP4');
+    expect(document.querySelector('aside[aria-label="元数据"]')).toBeNull();
+    expect(document.querySelector('[aria-label="显示元数据"]')).not.toBeNull();
   });
 
   test('loads video duration only for visible gallery cards and the opened preview', async () => {
