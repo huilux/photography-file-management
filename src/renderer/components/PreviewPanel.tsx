@@ -1,21 +1,23 @@
-import { Columns2, Copy, FolderSearch, SquareArrowOutUpRight, PanelRightOpen, X } from 'lucide-react';
+import { PanelRightOpen, X } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
 import { Thumbnail } from './Thumbnail';
 import { MetadataInspector } from './MetadataInspector';
 import { OpenWithDialog } from './OpenWithDialog';
+import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
-import { errorMessage } from '../lib/format';
 
-const importInspectorStorageKey = 'photography.importPreview.showInspector';
-let importInspectorVisibilityInMemory = false;
+const inspectorStorageKey = 'photography.preview.showInspector';
+const legacyImportInspectorStorageKey = 'photography.importPreview.showInspector';
+let inspectorVisibilityInMemory = false;
 
 function initialInspectorVisibility(compact: boolean): boolean {
   if (!compact) return true;
   try {
-    return window.localStorage.getItem(importInspectorStorageKey) === 'true';
+    return (window.localStorage.getItem(inspectorStorageKey)
+      ?? window.localStorage.getItem(legacyImportInspectorStorageKey)) === 'true';
   } catch {
-    return importInspectorVisibilityInMemory;
+    return inspectorVisibilityInMemory;
   }
 }
 
@@ -48,9 +50,9 @@ export function PreviewPanel({
   const changeInspectorVisibility = (visible: boolean) => {
     setShowInspector(visible);
     if (!compact) return;
-    importInspectorVisibilityInMemory = visible;
+    inspectorVisibilityInMemory = visible;
     try {
-      window.localStorage.setItem(importInspectorStorageKey, String(visible));
+      window.localStorage.setItem(inspectorStorageKey, String(visible));
     } catch {
       // Keep the choice for this session when persistent storage is unavailable.
     }
@@ -146,22 +148,7 @@ export function PreviewPanel({
             ><PanelRightOpen size={17} /></IconButton>
           </div>
         ) : null}
-        <div className="compare-preview__actions">
-          <IconButton label="在文件管理器中显示" onClick={() => void window.photography.showInFolder(file.path)}>
-            <FolderSearch size={17} />
-          </IconButton>
-          <IconButton label="复制路径" onClick={() => void window.photography.copyPath(file.path)}>
-            <Copy size={17} />
-          </IconButton>
-          <span className="compare-preview__action-divider" aria-hidden="true" />
-          <IconButton label="用默认应用打开" onClick={() => {
-            setOpenError('');
-            void window.photography.openPath(file.path).then((error) => { if (error) setOpenError(error); }).catch((error) => setOpenError(errorMessage(error)));
-          }}>
-            <SquareArrowOutUpRight size={17} />
-          </IconButton>
-          <IconButton label="选择打开应用" onClick={() => setChooseApplication(true)}><Columns2 size={17} /></IconButton>
-        </div>
+        <PreviewFileActions path={file.path} onError={setOpenError} onChooseApplication={() => setChooseApplication(true)} />
         {onClose ? <IconButton label="关闭快速预览" onClick={onClose}><X size={19} /></IconButton> : null}
       </div>
       {openError ? <div className="preview-open-error" role="alert"><Notice tone="danger">{openError}</Notice></div> : null}

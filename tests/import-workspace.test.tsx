@@ -206,6 +206,7 @@ async function choosePathsAndScan(api: {
 beforeEach(async () => {
   (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   window.localStorage.removeItem('photography.importPreview.showInspector');
+  window.localStorage.removeItem('photography.preview.showInspector');
   listener = undefined;
   progressListener = undefined;
   openClassification = vi.fn();
@@ -775,8 +776,10 @@ describe('mounted-media import workspace', () => {
     await act(async () => {
       genericCard?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     });
-    expect(document.querySelector('.import-preview__generic-layout')).not.toBeNull();
-    expect(document.querySelector('.import-preview__identity code')?.textContent).toBe('README.TXT');
+    expect(document.querySelector('.file-preview__generic-layout')).not.toBeNull();
+    expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('README.TXT');
+    expect(document.querySelector('.file-preview__generic-bar [aria-label="复制路径"]')).not.toBeNull();
+    expect(document.querySelector('.file-preview__generic-bar [aria-label="选择打开应用"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="上一项"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="下一项"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="关闭快速预览"]')).not.toBeNull();
@@ -855,9 +858,8 @@ describe('mounted-media import workspace', () => {
     const background = document.querySelector<HTMLElement>('.import-selection__body');
     expect(dialog?.textContent).toContain('clip.MP4');
     expect(dialog?.textContent).toContain('适应窗口');
-    expect(dialog?.querySelector('.import-preview__identity code')?.textContent).toBe('A/clip.MP4');
+    expect(dialog?.querySelector('.file-preview__identity code')?.textContent).toBe('A/clip.MP4');
     expect(dialog?.querySelector('.compare-preview__panel.is-compact')).not.toBeNull();
-    expect(dialog?.querySelector('.import-preview__meta')).toBeNull();
     const previousButton = dialog?.querySelector<HTMLButtonElement>('[aria-label="上一项"]');
     const nextButton = dialog?.querySelector<HTMLButtonElement>('[aria-label="下一项"]');
     expect(previousButton?.disabled).toBe(true);
@@ -869,7 +871,7 @@ describe('mounted-media import workspace', () => {
     ]);
     expect(dialog?.querySelector('aside[aria-label="元数据"]')).toBeNull();
     expect(dialog?.querySelector('[aria-label="显示元数据"]')).not.toBeNull();
-    expect(getComputedStyle(dialog!.querySelector('.import-preview__body')!).padding).toBe('0px');
+    expect(getComputedStyle(dialog!.querySelector('.file-preview-dialog__body')!).padding).toBe('0px');
     expect(getComputedStyle(dialog!.querySelector('.compare-preview__canvas')!).padding).toBe('0px');
     expect(dialog?.querySelector('[aria-label="选择打开应用"]')).not.toBeNull();
     expect(dialog?.querySelector('[aria-label="复制路径"]')).not.toBeNull();
@@ -888,9 +890,9 @@ describe('mounted-media import workspace', () => {
     expect(document.activeElement).toBe(closeButton);
 
     await click(nextButton!);
-    expect(document.querySelector('.import-preview__identity code')?.textContent).toBe('A/sub/stem.JPG');
+    expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('A/sub/stem.JPG');
     await click(document.querySelector<HTMLButtonElement>('[aria-label="上一项"]')!);
-    expect(document.querySelector('.import-preview__identity code')?.textContent).toBe('A/clip.MP4');
+    expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('A/clip.MP4');
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
@@ -903,7 +905,7 @@ describe('mounted-media import workspace', () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     });
-    expect(document.querySelector('.import-preview__identity code')?.textContent).toBe('A/clip.MP4');
+    expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('A/clip.MP4');
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

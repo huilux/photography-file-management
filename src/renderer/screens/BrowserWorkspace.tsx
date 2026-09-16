@@ -1,11 +1,12 @@
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   File,
-  Film,
   Folder,
   FolderOpen,
   FolderSearch,
@@ -13,7 +14,6 @@ import {
   Maximize2,
   Paperclip,
   Search,
-  SlidersHorizontal,
   SquareArrowOutUpRight,
 } from 'lucide-react';
 import {
@@ -21,7 +21,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type Dispatch,
+  type PointerEvent as ReactPointerEvent,
   type SetStateAction,
 } from 'react';
 import type {
@@ -109,10 +111,36 @@ export function BrowserWorkspace({
   const [search, setSearch] = useState('');
   const [thumbSize, setThumbSize] = useState(184);
   const [previewPath, setPreviewPath] = useState('');
+  const [pathsExpanded, setPathsExpanded] = useState(false);
+  const [treeWidth, setTreeWidth] = useState(178);
+  const [layoutWidth, setLayoutWidth] = useState(1000);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const gridRef = useRef<HTMLDivElement>(null);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const draggingTreeRef = useRef(false);
   const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, number | null> }>({ listing: null, values: {} });
+
+  const maxTreeWidth = () => Math.max(150, layoutWidth - (window.innerWidth <= 920 ? 317 : window.innerWidth <= 1260 ? 577 : 611));
+  const setClampedTreeWidth = (width: number) => setTreeWidth(Math.round(Math.min(maxTreeWidth(), Math.max(150, width))));
+  const handleTreePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!draggingTreeRef.current || !layoutRef.current) return;
+    setClampedTreeWidth(event.clientX - layoutRef.current.getBoundingClientRect().left);
+  };
+
+  useEffect(() => {
+    const layout = layoutRef.current;
+    if (!layout || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width ?? layout.clientWidth;
+      if (width <= 0) return;
+      setLayoutWidth(width);
+      const reserved = window.innerWidth <= 920 ? 317 : window.innerWidth <= 1260 ? 577 : 611;
+      setTreeWidth((current) => Math.min(current, Math.max(150, width - reserved)));
+    });
+    observer.observe(layout);
+    return () => observer.disconnect();
+  }, [root]);
 
   async function loadDirectory(directory: string, saveRoot = false) {
     setLoading(true);
@@ -259,44 +287,55 @@ export function BrowserWorkspace({
   return (
     <>
       <div className="browser-toolbar">
-        <PathPicker label="浏览起点" path={root} onChoose={() => void chooseRoot()} compact />
-        <label className="search-field">
-          <Search size={16} />
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索当前目录" />
-        </label>
-        <select value={kindFilter} onChange={(event) => setKindFilter(event.target.value as KindFilter)} aria-label="文件类型">
-          <option value="all">全部类型</option>
-          <option value="image">普通图片</option>
-          <option value="raw">RAW</option>
-          <option value="video">视频</option>
-          <option value="other">其他文件</option>
-        </select>
-        <select
-          value={sortField}
-          onChange={(event) => void changeSort(event.target.value as BrowserSortField, sortDirection)}
-          aria-label="排序字段"
-        >
-          <option value="name">文件名</option>
-          <option value="captureTime">拍摄时间</option>
-          <option value="modifiedTime">修改时间</option>
-        </select>
-        <IconButton
-          label={sortDirection === 'asc' ? '当前升序，点击改为降序' : '当前降序，点击改为升序'}
-          onClick={() => void changeSort(sortField, sortDirection === 'asc' ? 'desc' : 'asc')}
-        >
-          {sortDirection === 'asc' ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
-        </IconButton>
-        <label className="thumbnail-size">
-          <span>缩略图</span>
-          <input type="range" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
-        </label>
+        <div className="browser-toolbar__controls">
+          <button
+            type="button"
+            className="browser-path-toggle"
+            aria-expanded={pathsExpanded}
+            onClick={() => setPathsExpanded((current) => !current)}
+          >
+            {pathsExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+            {pathsExpanded ? '隐藏路径选择' : '显示路径选择'}
+          </button>
+          <label className="search-field">
+            <Search size={16} />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索当前目录" />
+          </label>
+          <select value={kindFilter} onChange={(event) => setKindFilter(event.target.value as KindFilter)} aria-label="文件类型">
+            <option value="all">全部类型</option>
+            <option value="image">普通图片</option>
+            <option value="raw">RAW</option>
+            <option value="video">视频</option>
+            <option value="other">其他文件</option>
+          </select>
+          <select
+            value={sortField}
+            onChange={(event) => void changeSort(event.target.value as BrowserSortField, sortDirection)}
+            aria-label="排序字段"
+          >
+            <option value="name">文件名</option>
+            <option value="captureTime">拍摄时间</option>
+            <option value="modifiedTime">修改时间</option>
+          </select>
+          <IconButton
+            label={sortDirection === 'asc' ? '当前升序，点击改为降序' : '当前降序，点击改为升序'}
+            onClick={() => void changeSort(sortField, sortDirection === 'asc' ? 'desc' : 'asc')}
+          >
+            {sortDirection === 'asc' ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
+          </IconButton>
+          <label className="thumbnail-size">
+            <span>缩略图</span>
+            <input type="range" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
+          </label>
+        </div>
+        {pathsExpanded ? <PathPicker label="浏览起点" path={root} onChoose={() => void chooseRoot()} compact /> : null}
       </div>
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {captureLoading ? <div className="background-status"><Spinner label="读取当前目录的拍摄时间，完成后统一排序" /></div> : null}
 
-      <div className="browser-layout">
-        <aside className="folder-rail">
+      <div ref={layoutRef} className="browser-layout" style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}>
+        <aside id="browser-folder-rail" className="folder-rail">
           <div className="folder-rail__heading">
             <span className="eyebrow">文件夹</span>
             <strong title={listing?.directory}>{listing?.directory.split('/').filter(Boolean).at(-1) || '/'}</strong>
@@ -322,6 +361,40 @@ export function BrowserWorkspace({
             ))}
           </div>
         </aside>
+
+        <div
+          className="browser-tree-resizer"
+          role="separator"
+          aria-label="调整文件树宽度"
+          title="拖动调整文件树宽度"
+          aria-orientation="vertical"
+          aria-controls="browser-folder-rail"
+          aria-valuemin={150}
+          aria-valuemax={maxTreeWidth()}
+          aria-valuenow={treeWidth}
+          tabIndex={0}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return;
+            draggingTreeRef.current = true;
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={handleTreePointerMove}
+          onPointerUp={(event) => {
+            draggingTreeRef.current = false;
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }
+          }}
+          onPointerCancel={() => { draggingTreeRef.current = false; }}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft') setClampedTreeWidth(treeWidth - 20);
+            else if (event.key === 'ArrowRight') setClampedTreeWidth(treeWidth + 20);
+            else if (event.key === 'Home') setClampedTreeWidth(150);
+            else if (event.key === 'End') setClampedTreeWidth(maxTreeWidth());
+            else return;
+            event.preventDefault();
+          }}
+        />
 
         <section className="media-grid-wrap">
           <div className="media-grid-heading">

@@ -1,9 +1,15 @@
 /** @vitest-environment jsdom */
+import fs from 'node:fs';
+import path from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MediaPreview } from '../src/renderer/components/MediaPreview';
 import type { FileDescriptor, PhotographyApi } from '../src/shared/contracts';
+
+const rendererStyleSheet = document.createElement('style');
+rendererStyleSheet.textContent = fs.readFileSync(path.join(process.cwd(), 'src/renderer/styles.css'), 'utf8');
+document.head.append(rendererStyleSheet);
 
 let root: Root;
 const onClose = vi.fn();
@@ -18,6 +24,8 @@ async function click(label: string) {
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   onClose.mockClear();
+  window.localStorage.removeItem('photography.preview.showInspector');
+  window.localStorage.removeItem('photography.importPreview.showInspector');
   window.photography = {
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
     getMetadata: vi.fn().mockImplementation(async (path) => ({ path, summary: [], fields: [{ label: '相机', group: 'EXIF', value: 'Camera' }], source: 'filesystem' })),
@@ -30,13 +38,21 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
 
-test('共用预览缩放、切换重置、全部元数据和文件操作针对当前文件', async () => {
+test('紧凑预览缩放、旋转、切换和文件操作针对当前文件', async () => {
+  expect(document.querySelector('.file-preview-dialog')).not.toBeNull();
+  expect(document.querySelector('.compare-preview__panel.is-compact')).not.toBeNull();
+  expect(document.querySelector('.lightbox-arrow')).toBeNull();
+  expect(document.querySelector('.filmstrip')).toBeNull();
+  expect(getComputedStyle(document.querySelector('.compare-preview__canvas')!).padding).toBe('0px');
   const canvas = document.querySelector('.compare-preview__canvas')!;
   await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
-  await click('下一张');
+  await click('顺时针旋转 90°');
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
+  await click('下一项');
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
-  expect(document.body.textContent).toContain('视频海报帧');
+  expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('/media/1.jpg');
+  await click('显示元数据');
   expect(document.querySelector('details')?.textContent).toContain('Camera');
   await click('复制路径');
   expect(window.photography.copyPath).toHaveBeenCalledWith(files[1].path);
@@ -48,7 +64,7 @@ test('应用选择弹层的快捷键不会切换文件或关闭底层预览', as
   await click('选择打开应用');
   expect(document.activeElement?.getAttribute('aria-label')).toBe('搜索应用');
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })));
-  expect(document.querySelector('.compare-preview__caption strong')?.textContent).toBe(files[0].name);
+  expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('/media/0.jpg');
   await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.querySelector('.open-with-overlay')).toBeNull();
   expect(onClose).not.toHaveBeenCalled();
@@ -56,6 +72,12 @@ test('应用选择弹层的快捷键不会切换文件或关闭底层预览', as
 });
 
 test('右侧元数据栏可收起，再展开时保留完整内容', async () => {
+  expect(document.querySelector('aside[aria-label="元数据"]')).toBeNull();
+  await click('显示元数据');
+  expect(document.querySelector('aside[aria-label="元数据"]')).not.toBeNull();
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root.render(<MediaPreview files={files} initialPath={files[1].path} onClose={onClose} />));
   expect(document.querySelector('aside[aria-label="元数据"]')).not.toBeNull();
   await click('收起元数据');
   expect(document.querySelector('aside[aria-label="元数据"]')).toBeNull();
@@ -69,9 +91,13 @@ test('万张目录只渲染视口附近的胶片，跳转仍能显示当前项',
   root = createRoot(document.body.appendChild(document.createElement('div')));
   vi.mocked(window.photography.getThumbnail).mockClear();
   await act(async () => root.render(<MediaPreview files={many} initialPath={many[5000].path} onClose={onClose} />));
+  expect(document.querySelector('.filmstrip')).toBeNull();
+  await click('显示胶片栏');
   expect(document.querySelectorAll('.filmstrip button').length).toBeLessThan(40);
   expect(document.querySelector('.filmstrip .is-active')?.getAttribute('title')).toBe('5000.jpg');
   expect(vi.mocked(window.photography.getThumbnail).mock.calls.length).toBeLessThan(40);
-  await click('下一张');
+  await click('下一项');
   expect(document.querySelector('.filmstrip .is-active')?.getAttribute('title')).toBe('5001.jpg');
+  await click('隐藏胶片栏');
+  expect(document.querySelector('.filmstrip')).toBeNull();
 });
