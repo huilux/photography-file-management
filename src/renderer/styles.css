@@ -5122,9 +5122,10 @@ button.diff-file:hover {
   }
 
   .app-shell {
-    display: block;
+    display: flex;
+    flex-direction: column;
     height: auto;
-    min-height: 100vh;
+    min-height: 100dvh;
   }
 
   .sidebar {
@@ -5181,7 +5182,9 @@ button.diff-file:hover {
   }
 
   .workspace-shell {
-    display: block;
+    display: grid;
+    flex: 1 0 auto;
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .workspace-heading {
@@ -6142,7 +6145,7 @@ button.diff-file:hover {
 }
 
 /* Settings form details. */
-.workspace--settings { background: var(--bg); }
+.workspace--settings { background: var(--surface); }
 .settings-layout { padding-bottom: 40px; }
 .settings-layout .settings-card, .settings-layout .settings-note { min-width: 0; box-shadow: none; scroll-margin-top: 18px; }
 .settings-layout .settings-note::after { display: none; }
@@ -6204,7 +6207,7 @@ button.diff-file:hover {
 }
 
 /* Settings navigation follows product modules. */
-.settings-layout { grid-template-columns: 224px minmax(0, 1fr); align-items: start; gap: 26px; width: min(1180px, 100%); }
+.settings-layout { grid-template-columns: 224px minmax(0, 1fr); align-items: start; gap: 26px; width: min(1180px, 100%); min-height: 100%; }
 .settings-sidebar { position: sticky; top: 20px; min-width: 0; padding: 18px 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface-raised); }
 .settings-sidebar__heading { padding: 2px 10px 16px; }
 .settings-sidebar__heading h2 { margin: 6px 0 0; font-size: 17px; }
@@ -6215,7 +6218,7 @@ button.diff-file:hover {
 .settings-sidebar nav button strong { font-size: 13px; font-weight: 600; }
 .settings-sidebar nav button span, .settings-sidebar > p { color: var(--muted); font-size: 11px; line-height: 1.5; }
 .settings-sidebar > p { margin: 18px 10px 2px; padding-top: 15px; border-top: 1px solid var(--line); }
-.settings-main { min-width: 0; }
+.settings-main { min-width: 0; min-height: 100%; }
 .settings-module[hidden] { display: none; }
 .settings-module__heading { padding: 4px 0 20px; margin-bottom: 18px; border-bottom: 1px solid var(--line-strong); }
 .settings-module__heading h2 { margin: 6px 0 8px; font-family: var(--display); font-size: 24px; }
@@ -6240,4 +6243,38 @@ button.diff-file:hover {
 @media (max-width: 620px) {
   .settings-module .settings-card { padding: 18px; }
   .settings-module__heading h2 { font-size: 21px; }
+}
+
+/* Let each work area use the space below its heading. */
+.workspace--duplicates,
+.workspace--classify { display: flex; flex-direction: column; }
+
+.workspace--reconcile > .empty-state,
+.workspace--browser > .empty-state,
+.workspace--duplicates > .empty-state {
+  min-height: 286px;
+  flex: 1 0 auto;
+}
+
+.workspace--classify > .workflow-stepper,
+.workspace--classify > .undo-banner { flex: 0 0 auto; }
+.workspace--classify > .classification-stage,
+.workspace--duplicates > .duplicates-results { flex: 1 0 auto; }
+.workspace--classify .classification-source > .empty-state { flex: 1 0 auto; margin-top: 0; }
+
+.import-path-toggle,
+.browser-path-toggle {
+  border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--line));
+  border-radius: 7px;
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.import-path-toggle:hover,
+.import-path-toggle:focus-visible,
+.browser-path-toggle:hover,
+.browser-path-toggle:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent-hover);
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface));
 }
