@@ -130,6 +130,7 @@ test('只删除 A 侧勾选的部分文件，保留未选中项和 B 侧选中�
   deleteFiles.mockResolvedValue({ deletedPaths: ['/a/ONLY.JPG'], failures: [{ path: '/a/SECOND.JPG', reason: '失败' }] });
   await click(button('删除 A 侧已选 2'));
   const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.querySelector('dd')?.textContent).toBe('目录 A · /a');
   expect(dialog.textContent).toContain('/a/ONLY.JPG');
   expect(dialog.textContent).toContain('/a/SECOND.JPG');
   expect(dialog.textContent).not.toContain('/a/THIRD.JPG');
@@ -218,19 +219,61 @@ test('预览显示第九项以后的 ISO，并提供选择应用入口', async (
   expect(document.querySelector('button[aria-label="选择打开应用"]')).not.toBeNull();
 });
 
-test('目录枚举后缀并支持勾选，对账完成自动收起设置', async () => {
+test('目录后缀以标签多选，对账完成自动收起设置', async () => {
   expect(document.querySelector('.reconcile-setup')?.hasAttribute('hidden')).toBe(true);
   await click(button('展开目录设置'));
+  expect(document.querySelector('.reconcile-join')).toBeNull();
   window.photography.chooseDirectory = vi.fn().mockResolvedValue({ path: '/new', name: 'new' });
   vi.mocked(window.photography.detectExtensions).mockResolvedValue({ extensions: [{ extension: 'JPG', count: 5 }, { extension: 'NEF', count: 2 }, { extension: 'XMP', count: 3 }], warnings: [] });
   await click(document.querySelector<HTMLButtonElement>('.reconcile-side .path-picker button')!);
   expect(window.photography.detectExtensions).toHaveBeenCalledWith({ root: '/new', recursive: false, includeHidden: false });
-  expect(checkbox('目录 A 参与 JPG').checked).toBe(true);
-  expect(checkbox('目录 A 参与 NEF').checked).toBe(false);
-  expect(document.querySelector('input[aria-label="目录 A 参与 XMP"]')).toBeNull();
-  await click(checkbox('目录 A 参与 NEF'));
+  const jpg = document.querySelector<HTMLButtonElement>('button[aria-label="目录 A 参与 JPG"]')!;
+  const nef = document.querySelector<HTMLButtonElement>('button[aria-label="目录 A 参与 NEF"]')!;
+  expect(jpg.getAttribute('aria-pressed')).toBe('true');
+  expect(nef.getAttribute('aria-pressed')).toBe('false');
+  expect(document.querySelector('[aria-label="目录 A 参与 XMP"]')).toBeNull();
+  expect(document.querySelector('.extension-options input')).toBeNull();
+  await click(nef);
+  expect(jpg.getAttribute('aria-pressed')).toBe('true');
+  expect(nef.getAttribute('aria-pressed')).toBe('true');
+  await click(jpg);
+  await click(nef);
+  await click(document.querySelector<HTMLButtonElement>('.reconcile-side--a .directory-extensions__heading button')!);
+  const refreshedJpg = document.querySelector<HTMLButtonElement>('button[aria-label="目录 A 参与 JPG"]')!;
+  const refreshedNef = document.querySelector<HTMLButtonElement>('button[aria-label="目录 A 参与 NEF"]')!;
+  expect(refreshedJpg.getAttribute('aria-pressed')).toBe('false');
+  expect(refreshedNef.getAttribute('aria-pressed')).toBe('false');
+  await click(refreshedJpg);
+  await click(refreshedNef);
   await click(button('开始对账'));
   expect(window.photography.reconcile).toHaveBeenLastCalledWith(expect.objectContaining({ directoryA: '/new', extensionsA: ['JPG', 'NEF'] }));
+  expect(document.querySelector('.reconcile-setup')?.hasAttribute('hidden')).toBe(true);
+});
+
+test('收起目录设置后仍显示 A 和 B 的完整绝对路径', async () => {
+  window.photography.chooseDirectory = vi.fn()
+    .mockResolvedValueOnce({ path: '/camera-one/DCIM', name: 'DCIM' })
+    .mockResolvedValueOnce({ path: '/archive-two/DCIM', name: 'DCIM' });
+  await click(document.querySelector<HTMLButtonElement>('.reconcile-side--a .path-picker button')!);
+  await click(document.querySelector<HTMLButtonElement>('.reconcile-side--b .path-picker button')!);
+  await click(button('开始对账'));
+  expect(document.querySelector('.reconcile-setup')?.hasAttribute('hidden')).toBe(true);
+  expect([...document.querySelectorAll('.reconcile-setup-summary__path code')].map((node) => node.textContent))
+    .toEqual(['/camera-one/DCIM', '/archive-two/DCIM']);
+  expect([...document.querySelectorAll('.diff-column-headings strong')].map((node) => node.textContent))
+    .toEqual(['DCIM', 'DCIM']);
+  expect(document.querySelector('.diff-column-headings code')).toBeNull();
+});
+
+test('目录偏好保存失败时仍显示已完成的对账结果', async () => {
+  window.photography.chooseDirectory = vi.fn().mockResolvedValue({ path: '/next', name: 'next' });
+  await click(button('展开目录设置'));
+  await click(document.querySelector<HTMLButtonElement>('.reconcile-side--a .path-picker button')!);
+  expect(document.querySelector('.diff-row')).toBeNull();
+  vi.mocked(window.photography.updatePreferences).mockRejectedValueOnce(new Error('设置文件不可写'));
+  await click(button('开始对账'));
+  expect(document.querySelectorAll('.diff-row')).toHaveLength(1);
+  expect(document.body.textContent).toContain('对账完成，但目录设置保存失败');
 });
 
 test('预览中选择应用并设为该后缀默认值，取消不打开应用', async () => {

@@ -362,10 +362,6 @@ interface PendingDeletion {
   files: FileDescriptor[];
 }
 
-function directoryLabel(directory: string): string {
-  return directory.split(/[\\/]/u).filter(Boolean).at(-1) ?? directory;
-}
-
 function sideOnlyFiles(result: ReconcileResult, side: 'A' | 'B'): FileDescriptor[] {
   return result.rows
     .filter((row) => row.status === (side === 'A' ? 'only-a' : 'only-b'))
@@ -455,7 +451,7 @@ export function ReconcileWorkspace({
     setDeletionMode(lastConfirmedDeletionMode.current);
     setPendingDeletion({
       headline: `删除 ${row.displayStem} 在目录 ${side} 的文件`,
-      targetLabel: `${directoryLabel(side === 'A' ? directoryA : directoryB)} · 目录 ${side}`,
+      targetLabel: `目录 ${side} · ${side === 'A' ? directoryA : directoryB}`,
       files,
     });
   }, [directoryA, directoryB]);
@@ -487,7 +483,7 @@ export function ReconcileWorkspace({
     setDeletionMode(lastConfirmedDeletionMode.current);
     setPendingDeletion({
       headline: `删除目录 ${side} 已选的 ${files.length} 个文件`,
-      targetLabel: `${directoryLabel(side === 'A' ? directoryA : directoryB)} · 目录 ${side}`,
+      targetLabel: `目录 ${side} · ${side === 'A' ? directoryA : directoryB}`,
       files,
     });
   }
@@ -499,7 +495,7 @@ export function ReconcileWorkspace({
     setDeletionMode(lastConfirmedDeletionMode.current);
     setPendingDeletion({
       headline: `清理目录 ${side} 全部单侧素材`,
-      targetLabel: `${directoryLabel(side === 'A' ? directoryA : directoryB)} · 目录 ${side}`,
+      targetLabel: `目录 ${side} · ${side === 'A' ? directoryA : directoryB}`,
       files,
     });
   }
@@ -561,7 +557,7 @@ export function ReconcileWorkspace({
     setError('');
     setDeletionNotice(null);
     try {
-      const [nextResult, saved] = await Promise.all([
+      const [scan, saved] = await Promise.allSettled([
         window.photography.reconcile({
           directoryA,
           directoryB,
@@ -578,7 +574,10 @@ export function ReconcileWorkspace({
           },
         }),
       ]);
-      setPreferences(saved);
+      if (scan.status === 'rejected') throw scan.reason;
+      const nextResult = scan.value;
+      if (saved.status === 'fulfilled') setPreferences(saved.value);
+      else setError(`对账完成，但目录设置保存失败：${errorMessage(saved.reason)}`);
       setResult(nextResult);
       setSetupExpanded(false);
       const firstDifference = nextResult.rows.find((row) => row.status !== 'matched');
@@ -649,24 +648,23 @@ export function ReconcileWorkspace({
   return (
     <>
       <div className="reconcile-setup-summary">
-        <div title={`${directoryA}\n${directoryB}`}>A · {directoryLabel(directoryA) || '未选择'} <span>↔</span> B · {directoryLabel(directoryB) || '未选择'}</div>
+        <div className="reconcile-setup-summary__paths" aria-label="对账目录">
+          <div className="reconcile-setup-summary__path"><strong>A</strong><code>{directoryA || '未选择目录'}</code></div>
+          <div className="reconcile-setup-summary__path"><strong>B</strong><code>{directoryB || '未选择目录'}</code></div>
+        </div>
         <Button tone="quiet" aria-expanded={setupExpanded} onClick={() => setSetupExpanded((value) => !value)}>{setupExpanded ? '收起目录设置' : '展开目录设置'}</Button>
         <Button tone="primary" disabled={loading || deleting || extensionBusy.A || extensionBusy.B} onClick={() => void runReconcile()}>
           {loading ? <Spinner label="正在读取目录" /> : <><RefreshCw size={17} />开始对账</>}
         </Button>
       </div>
       <div className="reconcile-setup" hidden={!setupExpanded}>
-        <div className="reconcile-side">
+        <div className="reconcile-side reconcile-side--a">
           <PathPicker label="目录 A" path={directoryA} onChoose={() => void choose('A')} />
           <DirectoryExtensions directory={directoryA} side="A" value={extensionsA} sidecarExtensions={preferences.sidecarExtensions}
             onChange={(value) => { setExtensionsA(value); setResult(null); setCheckedPaths(new Set()); }}
             onBusy={(busy) => setExtensionBusy((current) => ({ ...current, A: busy }))} />
         </div>
-        <div className="reconcile-join" aria-hidden="true">
-          <Columns2 size={19} />
-          <span>按主体配对</span>
-        </div>
-        <div className="reconcile-side">
+        <div className="reconcile-side reconcile-side--b">
           <PathPicker label="目录 B" path={directoryB} onChoose={() => void choose('B')} />
           <DirectoryExtensions directory={directoryB} side="B" value={extensionsB} sidecarExtensions={preferences.sidecarExtensions}
             onChange={(value) => { setExtensionsB(value); setResult(null); setCheckedPaths(new Set()); }}

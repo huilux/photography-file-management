@@ -10,11 +10,14 @@ export function DirectoryExtensions({ directory, side, value, sidecarExtensions,
   const [busy, setBusy] = useState(false);
   const [warning, setWarning] = useState('');
   const [refresh, setRefresh] = useState(0);
+  const previousDirectory = useRef('');
   const latest = useRef({ value, onChange, onBusy });
   latest.current = { value, onChange, onBusy };
   const sidecarKey = sidecarExtensions.join(',');
   useEffect(() => {
     let active = true;
+    const sameDirectory = previousDirectory.current === directory;
+    previousDirectory.current = directory;
     setExtensions([]);
     setWarning('');
     if (!directory) return;
@@ -27,7 +30,7 @@ export function DirectoryExtensions({ directory, side, value, sidecarExtensions,
       setExtensions(available);
       const previous = new Set(parseExtensionInput(latest.current.value));
       const retained = available.filter(({ extension }) => previous.has(extension));
-      const next = (retained.length > 0 ? retained : available).map(({ extension }) => extension).join(', ');
+      const next = (retained.length > 0 || sameDirectory ? retained : available).map(({ extension }) => extension).join(', ');
       if (next !== latest.current.value) latest.current.onChange(next);
       if (result.warnings.length) setWarning(result.warnings.map((item) => `${item.path}：${item.reason}`).join('；'));
     }).catch((error) => {
@@ -39,16 +42,14 @@ export function DirectoryExtensions({ directory, side, value, sidecarExtensions,
   }, [directory, sidecarKey, refresh]);
   const selected = new Set(parseExtensionInput(value));
   return <div className="directory-extensions">
-    <div className="directory-extensions__heading"><span>参与后缀</span><button className="segmented-action" disabled={!directory || busy} onClick={() => setRefresh((current) => current + 1)}>刷新后缀</button></div>
+    <div className="directory-extensions__heading"><span>参与后缀 <small>当前层 · 可多选</small></span><button className="segmented-action" disabled={!directory || busy} onClick={() => setRefresh((current) => current + 1)}>刷新后缀</button></div>
     {busy ? <small>正在枚举文件后缀…</small> : <div className="extension-options">
-      {extensions.map(({ extension, count }) => <label key={extension}>
-        <input type="checkbox" aria-label={`目录 ${side} 参与 ${extension}`} checked={selected.has(extension)} onChange={(event) => {
+      {extensions.map(({ extension, count }) => <button key={extension} type="button" className="extension-tag"
+        aria-label={`目录 ${side} 参与 ${extension}`} aria-pressed={selected.has(extension)} onClick={() => {
           const next = new Set(selected);
-          if (event.target.checked) next.add(extension); else next.delete(extension);
+          if (next.has(extension)) next.delete(extension); else next.add(extension);
           onChange([...next].join(', '));
-        }} />
-        {extension} <small>{count}</small>
-      </label>)}
+        }}><strong>{extension}</strong><small>{count}</small></button>)}
       {extensions.length === 0 ? <small>{directory ? '没有可参与对账的后缀' : '选择目录后自动枚举'}</small> : null}
     </div>}
     {warning ? <small role="alert">{warning}</small> : null}

@@ -1150,35 +1150,22 @@ select:focus {
 
 .reconcile-setup {
   display: grid;
-  grid-template-columns: minmax(260px, 1fr) 92px minmax(260px, 1fr) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
   gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: var(--shadow-soft);
 }
 
 .reconcile-side {
   display: grid;
   min-width: 0;
-  grid-template-columns: minmax(0, 1fr) minmax(118px, 0.32fr);
-  gap: 9px;
-}
-
-.reconcile-join {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  border-right: 1px solid var(--line);
-  border-left: 1px solid var(--line);
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: 0.58rem;
-  letter-spacing: 0.06em;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
 }
 
 .reconcile-run {
@@ -3425,8 +3412,7 @@ button.diff-file:hover {
   margin: 14px 0;
 }
 
-.open-with-remember input,
-.extension-options input {
+.open-with-remember input {
   width: 16px;
   height: 16px;
   accent-color: var(--accent);
@@ -3447,33 +3433,49 @@ button.diff-file:hover {
 }
 
 .reconcile-setup-summary {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-raised);
 }
 
-.reconcile-setup-summary > div {
-  flex: 1;
+.reconcile-setup-summary__paths {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 0.8rem;
 }
-
-.reconcile-setup-summary > div span {
-  margin: 0 12px;
-  color: var(--accent);
+.reconcile-setup-summary__path {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.reconcile-setup-summary__path strong { flex: 0 0 auto; color: var(--accent-hover); font-family: var(--mono); font-size: 0.75rem; }
+.reconcile-setup-summary__path code { min-width: 0; color: var(--text-soft); font-size: 0.72rem; overflow-wrap: anywhere; }
+@media (max-width: 1100px) {
+  .reconcile-setup-summary { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .reconcile-setup-summary__paths { grid-column: 1 / -1; }
+  .reconcile-setup-summary > .button:nth-last-child(2) { grid-column: 2; }
+}
+@media (max-width: 620px) {
+  .reconcile-setup-summary__paths { grid-template-columns: minmax(0, 1fr); }
 }
 
 .reconcile-setup[hidden] { display: none; }
 
 .workspace--reconcile .reconcile-setup {
-  grid-template-columns: minmax(0, 1fr) 36px minmax(0, 1fr);
-  padding: 8px;
-  margin-top: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 8px;
 }
 
 .workspace--reconcile .reconcile-side {
@@ -3492,25 +3494,36 @@ button.diff-file:hover {
   color: var(--muted);
   font-size: 0.75rem;
 }
+.directory-extensions__heading small { margin-left: 5px; color: var(--faint); font-size: 0.68rem; }
 
 .extension-options {
   flex-wrap: wrap;
-  max-height: 80px;
+  max-height: 108px;
   overflow: auto;
+  padding: 1px;
 }
 
-.extension-options label {
-  display: flex;
+.extension-tag {
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 6px;
-  background: var(--surface);
+  gap: 7px;
+  min-height: 32px;
+  padding: 5px 10px;
   border: 1px solid var(--line);
-  border-radius: 4px;
+  border-radius: 999px;
+  color: var(--text-soft);
+  background: var(--surface-raised);
   font-size: 0.75rem;
 }
-
-.extension-options small { color: var(--muted); }
+.extension-tag strong { font-weight: 600; }
+.extension-tag small { color: var(--muted); font-family: var(--mono); }
+.extension-tag:hover { border-color: var(--accent); color: var(--text); }
+.extension-tag[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+}
+.extension-tag[aria-pressed="true"] small { color: inherit; opacity: 0.8; }
 
 .workspace--reconcile .reconcile-results {
   min-height: 180px;
@@ -3543,7 +3556,7 @@ button.diff-file:hover {
 
 .reconcile-status-filter {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
@@ -5057,10 +5070,6 @@ button.diff-file:hover {
     display: none;
   }
 
-  .reconcile-setup {
-    grid-template-columns: minmax(240px, 1fr) 64px minmax(240px, 1fr);
-  }
-
   .reconcile-run {
     grid-column: 1 / -1;
     min-height: 42px;
@@ -5068,10 +5077,6 @@ button.diff-file:hover {
 
   .reconcile-side {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .reconcile-join span {
-    display: none;
   }
 
   .browser-toolbar {
@@ -5252,19 +5257,13 @@ button.diff-file:hover {
     padding: 14px;
   }
 
-  .reconcile-setup,
   .reconcile-side,
   .duplicates-options,
   .settings-layout {
     grid-template-columns: 1fr;
   }
 
-  .reconcile-join {
-    min-height: 42px;
-    border: 0;
-    border-top: 1px solid var(--line);
-    border-bottom: 1px solid var(--line);
-  }
+  .workspace--reconcile .reconcile-setup { grid-template-columns: minmax(0, 1fr); }
 
   .results-toolbar {
     flex-wrap: wrap;
