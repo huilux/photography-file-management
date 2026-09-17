@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ClassificationService } from '../src/main/services/classification';
 import { DEFAULT_PREFERENCES, PreferencesStore } from '../src/main/services/preferences';
 import { preferencesPatchSchema } from '../src/main/validation';
@@ -16,7 +16,7 @@ beforeEach(async () => {
   await fs.mkdir(root);
   service = new ClassificationService(path.join(base, 'state'));
 });
-afterEach(async () => { await fs.rm(base, { recursive: true, force: true }); });
+afterEach(async () => { vi.restoreAllMocks(); await fs.rm(base, { recursive: true, force: true }); });
 const rules = [{ id: 'jpg', folderName: 'Photo/JPG', extensions: ['JPG'] }];
 async function file(relative: string, contents = relative) {
   const value = path.join(root, relative);
@@ -36,6 +36,7 @@ test('creates shared target ancestors once, moves sidecars, and undoes nested de
   expect(await fs.readFile(path.join(root, 'Photo/JPG/photo.JPG.xmp'), 'utf8')).toBe('photo.JPG.xmp');
   expect((await service.undoLast()).status).toBe('completed');
   for (const value of [jpg, sidecar, raw]) expect((await fs.stat(value)).isFile()).toBe(true);
+  await expect(fs.stat(path.join(root, 'Photo'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 test('removes only selected empty source directories and undo restores the complete hierarchy', async () => {
@@ -133,4 +134,64 @@ test('suggestions keep MOV and MP4 separate and never classify unknown extension
   expect(suggestions.map((rule) => [rule.folderName, rule.extensions])).toEqual([
     ['JPG', ['JPG']], ['RAW', ['RW2']], ['MOV', ['MOV']], ['MP4', ['MP4']],
   ]);
+});
+
+test('undo after restart removes new children but keeps pre-existing target ancestors', async () => {
+  await fs.mkdir(path.join(root, 'Photo'));
+  await file('a.JPG');
+  const plan = await service.createPlan({ root, rules, sidecarExtensions: [] });
+  expect((await service.executePlan(plan.id)).status).toBe('completed');
+  const restarted = new ClassificationService(path.join(base, 'state'));
+  expect((await restarted.undoLast()).status).toBe('completed');
+  expect(await fs.readdir(path.join(root, 'Photo'))).toEqual([]);
+  expect(await fs.readFile(path.join(root, 'a.JPG'), 'utf8')).toBe('a.JPG');
+});
+
+test('undo preserves new target directories that now contain unrelated files', async () => {
+  await file('a.JPG');
+  const plan = await service.createPlan({ root, rules, sidecarExtensions: [] });
+  await service.executePlan(plan.id);
+  await file('Photo/JPG/new.txt', 'keep me');
+  expect((await service.undoLast()).status).toBe('completed');
+  expect(await fs.readFile(path.join(root, 'Photo/JPG/new.txt'), 'utf8')).toBe('keep me');
+  expect(await fs.readFile(path.join(root, 'a.JPG'), 'utf8')).toBe('a.JPG');
+});
+
+test('undo removes new empty targets even when no files matched a rule', async () => {
+  const plan = await service.createPlan({ root, rules, sidecarExtensions: [] });
+  expect((await service.executePlan(plan.id)).status).toBe('completed');
+  expect((await fs.stat(path.join(root, 'Photo/JPG'))).isDirectory()).toBe(true);
+  expect((await service.undoLast()).status).toBe('completed');
+  await expect(fs.stat(path.join(root, 'Photo'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('legacy undo records restore files without guessing which folders were created', async () => {
+  await file('a.JPG');
+  const plan = await service.createPlan({ root, rules, sidecarExtensions: [] });
+  await service.executePlan(plan.id);
+  const record = JSON.parse(await fs.readFile(service.undoPath, 'utf8'));
+  delete record.createdFolders;
+  await fs.writeFile(service.undoPath, JSON.stringify(record));
+  expect((await service.undoLast()).status).toBe('completed');
+  expect(await fs.readFile(path.join(root, 'a.JPG'), 'utf8')).toBe('a.JPG');
+  expect((await fs.stat(path.join(root, 'Photo/JPG'))).isDirectory()).toBe(true);
+});
+
+
+test('interrupted undo cleanup restores target directories before rolling files back', async () => {
+  await file('a.JPG');
+  const plan = await service.createPlan({ root, rules, sidecarExtensions: [] });
+  await service.executePlan(plan.id);
+  const remove = fs.rmdir.bind(fs);
+  vi.spyOn(fs, 'rmdir').mockImplementation(async (...args) => {
+    await remove(...args);
+    service.requestStop();
+  });
+  expect((await service.undoLast()).status).toBe('rolled-back');
+  expect(await fs.readFile(path.join(root, 'Photo/JPG/a.JPG'), 'utf8')).toBe('a.JPG');
+  await expect(fs.stat(path.join(root, 'a.JPG'))).rejects.toMatchObject({ code: 'ENOENT' });
+  expect((await service.getUndoSummary()).available).toBe(true);
+  vi.restoreAllMocks();
+  expect((await service.undoLast()).status).toBe('completed');
+  await expect(fs.stat(path.join(root, 'Photo'))).rejects.toMatchObject({ code: 'ENOENT' });
 });

@@ -54,6 +54,7 @@ interface UndoRecord {
   root: string;
   completedAt: string;
   moves: ClassificationMove[];
+  createdFolders: string[];
   removedSourceFolders: RemovedSourceFolder[];
 }
 
@@ -100,6 +101,7 @@ const undoSchema: z.ZodType<UndoRecord> = z.object({
   root: z.string(),
   completedAt: z.string(),
   moves: z.array(moveSchema),
+  createdFolders: z.array(z.string()).default([]),
   removedSourceFolders: z.array(removedSourceFolderSchema).default([]),
 });
 
@@ -869,7 +871,7 @@ export class ClassificationService {
           await writeJsonAtomic(this.recoveryPath, record);
         }
         if (this.stopRequested) throw new Error('用户要求停止并回滚');
-        if (operation === 'classify' && !keepEmptySourceFolders) {
+        if (!keepEmptySourceFolders) {
           const targets = moves.map((move) => move.targetFolder).concat(foldersToCreate);
           const candidates = [...cleanupSourceFolders].sort((a, b) => b.split(path.sep).length - a.split(path.sep).length);
           for (const folder of candidates) {
@@ -881,7 +883,7 @@ export class ClassificationService {
               stats = await fs.lstat(folder);
               if ((await fs.readdir(folder)).length > 0) continue;
             } catch {
-              cleanupWarnings.push(issue('warning', 'source-cleanup-failed', '来源目录状态已变化，已保留该目录', folder));
+              cleanupWarnings.push(issue('warning', 'source-cleanup-failed', operation === 'undo' ? '归类新建目录状态已变化，已保留该目录' : '来源目录状态已变化，已保留该目录', folder));
               continue;
             }
             // Persist intent before rmdir so recovery can restore a directory after a crash.
@@ -892,7 +894,7 @@ export class ClassificationService {
             } catch (error) {
               record.removedSourceFolders = record.removedSourceFolders.filter((item) => item.path !== folder);
               if (!['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) {
-                cleanupWarnings.push(issue('warning', 'source-cleanup-failed', '空来源目录无法清理，已保留', folder));
+                cleanupWarnings.push(issue('warning', 'source-cleanup-failed', operation === 'undo' ? '归类新建的空目录无法清理，已保留' : '空来源目录无法清理，已保留', folder));
               }
             }
             await writeJsonAtomic(this.recoveryPath, record);
@@ -916,6 +918,7 @@ export class ClassificationService {
           root,
           completedAt: new Date().toISOString(),
           moves,
+          createdFolders: record.createdFolders,
           removedSourceFolders: record.removedSourceFolders,
         };
         await writeJsonAtomic(this.undoPath, undo);
@@ -936,7 +939,7 @@ export class ClassificationService {
         issues: cleanupWarnings,
         message: operation === 'classify'
           ? `归类完成${record.removedSourceFolders.length ? `，已清理 ${record.removedSourceFolders.length} 个空来源文件夹` : ''}${cleanupWarnings.length ? '；部分来源目录已保留，请查看提示' : ''}`
-          : '撤销完成',
+          : `撤销完成${record.removedSourceFolders.length ? `，已清理 ${record.removedSourceFolders.length} 个归类新建的空文件夹` : ''}${cleanupWarnings.length ? '；部分目录已保留，请查看提示' : ''}`,
       };
     } finally {
       this.running = false;
@@ -1042,7 +1045,7 @@ export class ClassificationService {
       if (!(await pathExists(folder.path))) foldersToRestore.push(folder.path);
     }
     foldersToRestore.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
-    return this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, foldersToRestore, [], true, undo.removedSourceFolders);
+    return this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, foldersToRestore, [], false, undo.removedSourceFolders, undo.createdFolders);
   }
 
   async discardUndo(): Promise<void> {
