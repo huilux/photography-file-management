@@ -85,6 +85,22 @@ test('mixed-folder file selection supports shift range, group assignment and rem
   await click(button('移除')); expect(latest).toEqual([]); expect(document.body.textContent).toContain('相关素材恢复继承或自动用途');
 });
 
+test('folder names open their files without changing source selection', async () => {
+  await act(async () => root.render(<ClassificationWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} initialRoot="/media" />));
+  expect(window.photography.listDirectory).toHaveBeenCalledWith('/media', DEFAULT_PREFERENCES.sidecarExtensions);
+  expect(document.querySelector('.purpose-files')?.textContent).toContain('本层文件');
+  const source = document.querySelector<HTMLInputElement>('[aria-label="选择 100CAM 及子文件夹"]')!;
+  expect(source.checked).toBe(false);
+  await click(document.querySelector<HTMLElement>('[aria-label="查看 100CAM 的文件"]')!);
+  expect(window.photography.listDirectory).toHaveBeenCalledWith('/media/100CAM', DEFAULT_PREFERENCES.sidecarExtensions);
+  expect(document.querySelector<HTMLElement>('.classification-purpose-editor h3')?.textContent).toBe('100CAM');
+  expect(document.querySelector('[aria-label="预览 1.JPG"]')).toBeTruthy();
+  expect(source.checked).toBe(false);
+  await click(document.querySelector<HTMLElement>('[aria-label="选择文件 1.JPG"]')!);
+  expect(select('修改用途的对象').value).toBe('files');
+  expect(source.checked).toBe(false);
+});
+
 test('capture time sorting is explicit and does not silently select unselected sources', async () => {
   await act(async () => root.render(<ClassificationPurposeEditor root="/media" directory="/media/mixed" selectedFolders={new Set()} sidecarExtensions={['XMP']} assignments={[]} groups={[]} config={DEFAULT_PURPOSE_CONFIG} onAssignments={vi.fn()} onGroups={vi.fn()} />));
   expect(document.body.textContent).toContain('此目录尚未勾选');
@@ -204,7 +220,7 @@ test('mixed directory uses one purpose control and groups only the selected JPG 
     return <ClassificationPurposeEditor root="/media" directory="/media/mixed" selectedFolders={new Set(['/media/mixed'])} sidecarExtensions={sidecars} assignments={assignments} groups={groups} config={DEFAULT_PURPOSE_CONFIG} onAssignments={setAssignments} onGroups={setGroups} />;
   }
   await act(async () => root.render(<Harness />));
-  expect(document.querySelector('.purpose-files')).toBeNull();
+  expect(document.querySelector('.purpose-files')).toBeTruthy();
   expect(document.body.textContent).not.toContain('挑选部分文件（混合目录）');
   await change(select('修改用途的对象'), 'files');
   expect(document.querySelectorAll('[aria-label="素材用途"]')).toHaveLength(1);
@@ -222,7 +238,7 @@ test('mixed directory uses one purpose control and groups only the selected JPG 
   expect(cards.find((card) => card.textContent?.includes('3.JPG'))?.textContent).toContain('普通素材');
   expect(cards.find((card) => card.textContent?.includes('1.JPG'))?.textContent).toContain('积雨云');
   await change(select('修改用途的对象'), 'folder');
-  expect(document.querySelector('.purpose-files')).toBeNull();
+  expect(document.querySelector('.purpose-files')).toBeTruthy();
   expect(document.querySelectorAll('[aria-label="素材用途"]')).toHaveLength(1);
 });
 

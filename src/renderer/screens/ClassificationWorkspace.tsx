@@ -71,6 +71,8 @@ function SourceFolderTree({
   expanded,
   onToggle,
   onToggleExpand,
+  onOpenFolder,
+  activeFolder,
   renderPurpose,
   leadingRow,
 }: {
@@ -79,6 +81,8 @@ function SourceFolderTree({
   expanded: Set<string>;
   onToggle: (path: string) => void;
   onToggleExpand: (path: string) => void;
+  onOpenFolder: (path: string) => void;
+  activeFolder: string;
   renderPurpose: (path: string) => React.ReactNode;
   leadingRow?: React.ReactNode;
 }) {
@@ -101,12 +105,14 @@ function SourceFolderTree({
             ) : (
               <span className="source-folder-row__spacer" aria-hidden="true" />
             )}
-            <label className="source-folder-row__select">
+            <div className="source-folder-row__select">
               <FolderCheckbox paths={collectFolderPaths([node])} selected={selected}
                 onToggle={() => onToggle(node.path)} name={node.name} />
-              <FolderInput size={15} />
-              <span title={node.path}>{node.name}</span>
-            </label>
+              <button type="button" className="source-folder-row__open" aria-label={`查看 ${node.name} 的文件`}
+                aria-pressed={activeFolder === node.path} title={node.path} onClick={() => onOpenFolder(node.path)}>
+                <FolderInput size={15} /><span>{node.name}</span>
+              </button>
+            </div>
             {renderPurpose(node.path)}
             <small className="source-folder-row__count" title={`本层 ${node.fileCount} 个文件，不含子目录文件`} aria-label={`本层 ${node.fileCount} 个文件`}><strong>{node.fileCount.toLocaleString()}</strong><span>文件</span></small>
           </div>
@@ -117,6 +123,8 @@ function SourceFolderTree({
               expanded={expanded}
               onToggle={onToggle}
               onToggleExpand={onToggleExpand}
+              onOpenFolder={onOpenFolder}
+              activeFolder={activeFolder}
               renderPurpose={renderPurpose}
             />
           ) : null}
@@ -559,7 +567,7 @@ export function ClassificationWorkspace({
               <div ref={workbenchRef} className="classification-purpose-layout"><div className="source-selection">
                 <div className="source-selection__root">
                   <FolderInput size={18} />
-                  <div><strong>素材来源</strong><small>勾选参与归类，点击用途标签编辑</small></div>
+                  <div><strong>素材来源</strong><small>勾选参与归类，点击文件夹名称查看文件</small></div>
                 </div>
                 <div className="source-selection__tree">
                   <div className="source-selection__tree-head">
@@ -569,22 +577,26 @@ export function ClassificationWorkspace({
                       <Button tone="quiet" onClick={clearFolders}>清空</Button>
                     </div> : null}
                   </div>
-                  <p className="source-selection__legend">文件数仅统计本层 · 子目录可展开选择</p>
+                  <p className="source-selection__legend">文件数仅统计本层 · 点击文件夹名称查看，点击箭头展开子目录</p>
                   <SourceFolderTree
                     nodes={folderTree}
                     selected={selectedFolders}
                     expanded={expanded}
                     onToggle={toggleFolder}
                     onToggleExpand={toggleExpanded}
+                    onOpenFolder={setActiveFolder}
+                    activeFolder={activeFolder}
                     renderPurpose={renderPurpose}
                     leadingRow={<li className="source-folder-row source-folder-row--root">
                       <div className="source-folder-row__line">
                         <span className="source-folder-row__spacer" aria-hidden="true" />
-                        <label className="source-folder-row__select">
+                        <div className="source-folder-row__select">
                           <input type="checkbox" checked={includeRootFiles} onChange={(event) => setIncludeRootFiles(event.target.checked)} aria-label="选择目录第一层文件" />
-                          <FolderInput size={15} />
-                          <span title={root}>目录第一层</span>
-                        </label>
+                          <button type="button" className="source-folder-row__open" aria-label="查看目录第一层的文件"
+                            aria-pressed={activeFolder === root} title={root} onClick={() => setActiveFolder(root)}>
+                            <FolderInput size={15} /><span>目录第一层</span>
+                          </button>
+                        </div>
                         {renderPurpose(root)}
                         <small className="source-folder-row__count" title="仅目录第一层的文件，不含子目录文件" aria-label={`本层 ${rootExtensions.reduce((total, item) => total + item.count, 0)} 个文件`}><strong>{rootExtensions.reduce((total, item) => total + item.count, 0).toLocaleString()}</strong><span>文件</span></small>
                       </div>

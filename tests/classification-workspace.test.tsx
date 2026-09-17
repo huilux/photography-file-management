@@ -31,6 +31,7 @@ beforeEach(() => {
       topLevelFolders: [folder('DCIM', 'JPG', [leaf('DCIM/RAW', 'RW2'), leaf('DCIM/Video', 'MP4')])],
       rootExtensions: [{ extension: 'TXT', count: 1 }], warnings: [],
     }),
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', directories: [], files: [], warnings: [] }),
     createClassificationPlan: vi.fn().mockImplementation(async (request) => ({
       ...request, id: 'plan', createdAt: '', foldersToCreate: [], moves: [], staying: [], issues: [],
       summary: { mediaMoves: 0, sidecarMoves: 0, staying: 0, foldersToCreate: 0, warnings: 0, blocking: 0 },

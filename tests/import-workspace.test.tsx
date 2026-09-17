@@ -339,6 +339,7 @@ beforeEach(async () => {
       rootExtensions: [],
       warnings: [],
     })),
+    listDirectory: vi.fn(async (directory: string) => ({ directory, parent: '/photos', directories: [], files: [], warnings: [] })),
     getUndoSummary: vi.fn(async () => ({ available: false })),
     onClassificationProgress: vi.fn(() => () => undefined),
   };
