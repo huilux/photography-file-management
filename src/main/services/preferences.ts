@@ -39,7 +39,11 @@ const preferencesSchema: z.ZodType<AppPreferences> = z.object({
 });
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
-  classification: { excludedExtensions: [], purposeConfig: DEFAULT_PURPOSE_CONFIG, defaultRules: DEFAULT_CLASSIFICATION_RULES, keepEmptySourceFolders: true },
+  classification: {
+    excludedExtensions: [], purposeConfig: DEFAULT_PURPOSE_CONFIG,
+    defaultRules: DEFAULT_CLASSIFICATION_RULES, keepEmptySourceFolders: true,
+    fileSortField: 'name', fileSortDirection: 'desc', timeLapseLayout: 'preserve',
+  },
   lastWorkspace: 'reconcile',
   theme: 'dark',
   reconcile: {
@@ -119,6 +123,7 @@ export async function readJson<T>(filePath: string, schema: z.ZodType<T>): Promi
 
 export class PreferencesStore {
   readonly filePath: string;
+  private pendingUpdate: Promise<void> = Promise.resolve();
 
   constructor(storageDirectory: string) {
     this.filePath = path.join(storageDirectory, 'preferences.json');
@@ -132,7 +137,7 @@ export class PreferencesStore {
     return {
       ...DEFAULT_PREFERENCES,
       ...stored,
-      classification: stored.classification ?? structuredClone(DEFAULT_PREFERENCES.classification),
+      classification: { ...DEFAULT_PREFERENCES.classification!, ...stored.classification },
       reconcile: { ...DEFAULT_PREFERENCES.reconcile, ...stored.reconcile },
       browser: { ...DEFAULT_PREFERENCES.browser, ...stored.browser },
       duplicates: { ...DEFAULT_PREFERENCES.duplicates, ...stored.duplicates },
@@ -142,20 +147,25 @@ export class PreferencesStore {
   }
 
   async update(patch: PreferencesPatch): Promise<AppPreferences> {
-    const current = await this.get();
-    const next: AppPreferences = {
-      ...current,
-      ...patch,
-      reconcile: { ...current.reconcile, ...patch.reconcile },
-      browser: { ...current.browser, ...patch.browser },
-      duplicates: { ...current.duplicates, ...patch.duplicates },
-      importer: { ...current.importer, ...patch.importer },
-      sidecarExtensions: patch.sidecarExtensions
-        ? normalizeExtensionList(patch.sidecarExtensions)
-        : current.sidecarExtensions,
-    };
-    preferencesSchema.parse(next);
-    await writeJsonAtomic(this.filePath, next);
-    return next;
+    const operation = this.pendingUpdate.then(async () => {
+      const current = await this.get();
+      const next: AppPreferences = {
+        ...current,
+        ...patch,
+        classification: { ...DEFAULT_PREFERENCES.classification!, ...current.classification, ...patch.classification },
+        reconcile: { ...current.reconcile, ...patch.reconcile },
+        browser: { ...current.browser, ...patch.browser },
+        duplicates: { ...current.duplicates, ...patch.duplicates },
+        importer: { ...current.importer, ...patch.importer },
+        sidecarExtensions: patch.sidecarExtensions
+          ? normalizeExtensionList(patch.sidecarExtensions)
+          : current.sidecarExtensions,
+      };
+      preferencesSchema.parse(next);
+      await writeJsonAtomic(this.filePath, next);
+      return next;
+    });
+    this.pendingUpdate = operation.then(() => undefined, () => undefined);
+    return operation;
   }
 }

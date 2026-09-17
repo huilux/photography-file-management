@@ -12,6 +12,7 @@ export type MediaKind = 'image' | 'raw' | 'video' | 'sidecar' | 'other';
 
 export type SortDirection = 'asc' | 'desc';
 export type BrowserSortField = 'name' | 'captureTime' | 'modifiedTime';
+export type ClassificationFileSortField = 'name' | 'capture' | 'modified';
 
 export interface FileIdentity {
   size: number;
@@ -498,6 +499,9 @@ export interface AppPreferences {
     purposeConfig?: ClassificationPurposeConfig;
     defaultRules: ClassificationRule[];
     keepEmptySourceFolders: boolean;
+    fileSortField?: ClassificationFileSortField;
+    fileSortDirection?: SortDirection;
+    timeLapseLayout?: TimeLapseGroup['layout'];
   };
   lastWorkspace: WorkspaceId;
   theme: AppTheme;
@@ -528,7 +532,7 @@ export interface AppPreferences {
 }
 
 export interface PreferencesPatch {
-  classification?: AppPreferences['classification'];
+  classification?: Partial<NonNullable<AppPreferences['classification']>>;
   lastWorkspace?: WorkspaceId;
   theme?: AppTheme;
   reconcile?: Partial<AppPreferences['reconcile']>;

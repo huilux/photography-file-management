@@ -10,7 +10,7 @@ import {
   Sun,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppPreferences,
   AppTheme,
@@ -89,6 +89,7 @@ const navigation: Array<{
 
 export function App() {
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
+  const classificationCaptureTimeCache = useRef(new Map<string, number | null>());
   const [recovery, setRecovery] = useState<RecoverySummary | null>(null);
   const [importRecovery, setImportRecovery] = useState<ImportRecoverySummary | null>(null);
   const [startupError, setStartupError] = useState('');
@@ -387,6 +388,8 @@ export function App() {
           {activeWorkspace === 'classify' ? (
             <ClassificationWorkspace
               preferences={preferences}
+              setPreferences={setPreferences}
+              captureTimeCache={classificationCaptureTimeCache.current}
               initialRoot={classificationHandoff?.root}
               onInitialRootConsumed={classificationHandoff
                 ? () => consumeClassificationHandoff(classificationHandoff.token)

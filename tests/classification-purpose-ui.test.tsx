@@ -22,11 +22,13 @@ async function change(element: HTMLInputElement | HTMLSelectElement, value: stri
 const file = (index: number): BrowserFile => ({ path: `/media/mixed/${index}.JPG`, name: `${index}.JPG`, stem: String(index), extension: 'JPG', size: 1, kind: 'image', mtimeMs: index, identity: { size: 1, mtimeMs: index, ino: index, dev: 1 }, sidecars: [] });
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  window.localStorage.removeItem('photography.classification.viewOptions');
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
   window.photography = {
     getUndoSummary: vi.fn().mockResolvedValue({ available: false }), onClassificationProgress: vi.fn().mockReturnValue(() => {}),
     listDirectory: vi.fn().mockResolvedValue({ files: [file(1), file(2), file(3)], warnings: [], directories: [] }),
     getMetadata: vi.fn().mockImplementation(async (value: string) => ({ path: value, summary: [{ label: '拍摄时间', value: value.endsWith('1.JPG') ? '2026:09:17 12:00:02' : '2026:09:17 12:00:01' }], fields: [] })),
+    updatePreferences: vi.fn().mockResolvedValue(structuredClone(DEFAULT_PREFERENCES)),
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, source: 'unavailable' }),
     scanSourceFolders: vi.fn().mockResolvedValue({ root: '/media', rootExtensions: [], warnings: [], topLevelFolders: ['100CAM', '101CAM', 'Cam_Proxy'].map((name) => ({ path: `/media/${name}`, name, fileCount: 1, extensions: [{ extension: name === 'Cam_Proxy' ? 'MP4' : 'JPG', count: 1 }], children: [] })) }),
     createClassificationPlan: vi.fn().mockImplementation(async (request) => ({ ...request, id: 'plan', moves: [], foldersToCreate: [], staying: [], issues: [], summary: { mediaMoves: 0, sidecarMoves: 0, staying: 0, foldersToCreate: 0, warnings: 0, blocking: 0 } })),
@@ -95,20 +97,106 @@ test('folder names open their files without changing source selection', async ()
   expect(window.photography.listDirectory).toHaveBeenCalledWith('/media/100CAM', DEFAULT_PREFERENCES.sidecarExtensions);
   expect(document.querySelector<HTMLElement>('.classification-purpose-editor h3')?.textContent).toBe('100CAM');
   expect(document.querySelector('[aria-label="预览 1.JPG"]')).toBeTruthy();
+  expect(document.querySelector('[aria-label="预览 1.JPG"] .format-stamp')?.textContent).toBe('JPG');
   expect(source.checked).toBe(false);
   await click(document.querySelector<HTMLElement>('[aria-label="选择文件 1.JPG"]')!);
   expect(select('修改用途的对象').value).toBe('files');
   expect(source.checked).toBe(false);
 });
 
-test('capture time sorting is explicit and does not silently select unselected sources', async () => {
+test('files start with descending names and capture sorting runs only when selected', async () => {
   await act(async () => root.render(<ClassificationPurposeEditor root="/media" directory="/media/mixed" selectedFolders={new Set()} sidecarExtensions={['XMP']} assignments={[]} groups={[]} config={DEFAULT_PURPOSE_CONFIG} onAssignments={vi.fn()} onGroups={vi.fn()} />));
   expect(document.body.textContent).toContain('此目录尚未勾选');
-  await change(select('修改用途的对象'), 'files');
+  const names = () => [...document.querySelectorAll<HTMLInputElement>('.purpose-file-card input')].map((item) => item.getAttribute('aria-label'));
+  expect(select('文件排序').value).toBe('name');
+  expect(names()).toEqual(['选择文件 3.JPG', '选择文件 2.JPG', '选择文件 1.JPG']);
+  expect(window.photography.getMetadata).not.toHaveBeenCalled();
   await change(select('文件排序'), 'capture');
-  const names = [...document.querySelectorAll<HTMLInputElement>('.purpose-file-card input')].map((item) => item.getAttribute('aria-label'));
-  expect(names).toEqual(['选择文件 2.JPG', '选择文件 3.JPG', '选择文件 1.JPG']);
+  expect(names()).toEqual(['选择文件 1.JPG', '选择文件 3.JPG', '选择文件 2.JPG']);
+  expect(document.querySelector('[aria-label="选择文件 1.JPG"]')?.closest('.purpose-file-card')?.textContent).toContain('12:00:02');
+  await click(document.querySelector<HTMLElement>('[aria-label="当前降序，点击改为升序"]')!);
+  expect(names()).toEqual(['选择文件 2.JPG', '选择文件 3.JPG', '选择文件 1.JPG']);
+  await change(select('文件排序'), 'name');
+  expect(names()).toEqual(['选择文件 1.JPG', '选择文件 2.JPG', '选择文件 3.JPG']);
+  await click(document.querySelector<HTMLElement>('[aria-label="当前升序，点击改为降序"]')!);
+  expect(names()).toEqual(['选择文件 3.JPG', '选择文件 2.JPG', '选择文件 1.JPG']);
   await click(button('全选本层文件')); expect(button('应用到所选').disabled).toBe(true);
+});
+
+test('classification sort and group layout follow the last choice across folders and remounts', async () => {
+  let saved = structuredClone(DEFAULT_PREFERENCES);
+  window.photography.updatePreferences = vi.fn().mockImplementation(async (patch) => {
+    saved = { ...saved, classification: { ...saved.classification!, ...patch.classification } };
+    return saved;
+  });
+  function Harness() {
+    const [preferences, setPreferences] = useState<AppPreferences | null>(saved);
+    return <ClassificationWorkspace preferences={preferences!} setPreferences={setPreferences} initialRoot="/media" />;
+  }
+  await act(async () => root.render(<Harness />));
+  expect(select('文件排序').value).toBe('name');
+  expect(window.photography.getMetadata).not.toHaveBeenCalled();
+  await change(select('文件排序'), 'modified');
+  await change(select('文件排序'), 'name');
+  await click(document.querySelector<HTMLElement>('[aria-label="当前降序，点击改为升序"]')!);
+  await change(select('素材用途'), 'new');
+  expect(select('延时组内结构').value).toBe('preserve');
+  expect(select('延时组内结构').textContent).not.toContain('推荐');
+  await change(select('延时组内结构'), 'flat');
+  await click(document.querySelector<HTMLElement>('[aria-label="查看 100CAM 的文件"]')!);
+  expect(select('文件排序').value).toBe('name');
+  expect(document.querySelector<HTMLElement>('[aria-label="当前升序，点击改为降序"]')).toBeTruthy();
+  await change(select('素材用途'), 'new');
+  expect(select('延时组内结构').value).toBe('flat');
+  await act(async () => root.render(null));
+  await act(async () => root.render(<Harness />));
+  expect(select('文件排序').value).toBe('name');
+  expect(document.querySelector<HTMLElement>('[aria-label="当前升序，点击改为降序"]')).toBeTruthy();
+  await change(select('素材用途'), 'new');
+  expect(select('延时组内结构').value).toBe('flat');
+  expect(window.photography.getMetadata).not.toHaveBeenCalled();
+  expect(saved.classification).toMatchObject({ fileSortField: 'name', fileSortDirection: 'asc', timeLapseLayout: 'flat' });
+});
+
+test('group layout still persists when a running main process rejects new view preference fields', async () => {
+  window.photography.updatePreferences = vi.fn().mockRejectedValue(new Error(
+    "Error invoking remote method 'preferences:update': Error: classification.defaultRules：Invalid input；classification.keepEmptySourceFolders：Invalid input；classification：Invalid input",
+  ));
+  await act(async () => root.render(<ClassificationWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} initialRoot="/media" />));
+  await change(select('文件排序'), 'modified');
+  await click(document.querySelector<HTMLElement>('[aria-label="当前降序，点击改为升序"]')!);
+  await change(select('素材用途'), 'new');
+  await change(select('延时组内结构'), 'flat');
+  expect(document.body.textContent).not.toContain('保存归类视图选项失败');
+  expect(window.photography.updatePreferences).toHaveBeenCalledTimes(1);
+  await act(async () => root.render(null));
+  await act(async () => root.render(<ClassificationWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} initialRoot="/media" />));
+  expect(select('文件排序').value).toBe('modified');
+  expect(document.querySelector<HTMLElement>('[aria-label="当前升序，点击改为降序"]')).toBeTruthy();
+  await change(select('素材用途'), 'new');
+  expect(select('延时组内结构').value).toBe('flat');
+});
+
+test('capture sorting reuses unchanged file metadata after revisiting a folder', async () => {
+  let changed = false;
+  vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) => ({
+    directory, parent: '/media', directories: [], warnings: [],
+    files: [1, 2, 3].map((index) => ({
+      ...file(index), path: `${directory}/${index}.JPG`,
+      identity: { ...file(index).identity, mtimeMs: changed && directory === '/media' && index === 1 ? 999 : index },
+    })),
+  }));
+  await act(async () => root.render(<ClassificationWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} initialRoot="/media" />));
+  await change(select('文件排序'), 'capture');
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(3);
+  await click(document.querySelector<HTMLElement>('[aria-label="查看 100CAM 的文件"]')!);
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(6);
+  await click(document.querySelector<HTMLElement>('[aria-label="查看目录第一层的文件"]')!);
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(6);
+  changed = true;
+  await click(document.querySelector<HTMLElement>('[aria-label="查看 100CAM 的文件"]')!);
+  await click(document.querySelector<HTMLElement>('[aria-label="查看目录第一层的文件"]')!);
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(7);
 });
 
 
@@ -141,9 +229,11 @@ test('root scope and global exclusions update the overview and prepared request'
 
 test('closing the file list while capture times load must not leave folder actions disabled', async () => {
   vi.mocked(window.photography.getMetadata).mockImplementation(() => new Promise(() => {}));
-  await act(async () => root.render(<ClassificationPurposeEditor root="/media" directory="/media/mixed" selectedFolders={new Set(['/media/mixed'])} sidecarExtensions={['XMP']} assignments={[]} groups={[]} config={DEFAULT_PURPOSE_CONFIG} onAssignments={vi.fn()} onGroups={vi.fn()} />));
+  await act(async () => root.render(<ClassificationPurposeEditor root="/media" directory="/media/mixed" selectedFolders={new Set(['/media/mixed'])} sidecarExtensions={['XMP']} assignments={[]} groups={[]} config={DEFAULT_PURPOSE_CONFIG} initialSortField="capture" onAssignments={vi.fn()} onGroups={vi.fn()} />));
   await change(select('修改用途的对象'), 'files');
-  await change(select('文件排序'), 'capture');
+  expect(document.body.textContent).toContain('正在读取拍摄时间');
+  await click(document.querySelector<HTMLElement>('[aria-label="选择文件 1.JPG"]')!);
+  expect(button('应用到所选 1 个文件').disabled).toBe(false);
   const details = document.querySelector<HTMLDetailsElement>('.purpose-files')!;
   await act(async () => { details.open = false; details.dispatchEvent(new Event('toggle')); });
   await change(select('修改用途的对象'), 'folder');
@@ -221,6 +311,7 @@ test('mixed directory uses one purpose control and groups only the selected JPG 
   }
   await act(async () => root.render(<Harness />));
   expect(document.querySelector('.purpose-files')).toBeTruthy();
+  expect(document.querySelector('[aria-label="预览 2.ARW"] .format-stamp')?.textContent).toBe('ARW');
   expect(document.body.textContent).not.toContain('挑选部分文件（混合目录）');
   await change(select('修改用途的对象'), 'files');
   expect(document.querySelectorAll('[aria-label="素材用途"]')).toHaveLength(1);
@@ -261,7 +352,7 @@ test('ordinary and proxy file overrides remain visible under a timelapse directo
   await click(button('应用到所选 1 个文件'));
   const badge = document.querySelector<HTMLElement>('[aria-label="编辑 mixed 的用途"]')!;
   expect([...badge.querySelectorAll('.purpose-badge__tag')].map((tag) => tag.textContent)).toEqual([
-    `目录默认：延时 · ${groupName}`, '单独设置：普通素材 · 1 个文件', '单独设置：代理视频 · 1 个文件',
+    `延时 · ${groupName}`, '单独 普通素材 · 1', '单独 代理视频 · 1',
   ]);
   expect(badge.title).toContain(groupName);
   expect(document.querySelector('[aria-label="普通素材统计"]')?.textContent).toContain('1 个文件');

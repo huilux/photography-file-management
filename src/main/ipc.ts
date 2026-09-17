@@ -74,7 +74,10 @@ export function registerIpcHandlers(
       services.classification.clearPreparedPlans();
       services.reconcile.clearPreparedPlans();
     }
-    if (patch.classification) services.classification.clearPreparedPlans();
+    if (patch.classification && ('defaultRules' in patch.classification
+      || 'keepEmptySourceFolders' in patch.classification
+      || 'excludedExtensions' in patch.classification
+      || 'purposeConfig' in patch.classification)) services.classification.clearPreparedPlans();
     return services.preferences.update(patch);
   });
 

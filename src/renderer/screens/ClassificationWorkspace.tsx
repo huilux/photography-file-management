@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -14,6 +15,7 @@ import {
   FolderInput,
   FolderPlus,
   Link2,
+  Minus,
   PackageCheck,
   Paperclip,
   Plus,
@@ -23,9 +25,10 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type {
   AppPreferences,
+  ClassificationFileSortField,
   ClassificationExecutionResult,
   ClassificationPlan,
   ClassificationProgress,
@@ -33,11 +36,13 @@ import type {
   ExtensionCount,
   ScanWarning,
   SourceFolderNode,
+  SortDirection,
   UndoSummary,
 } from '../../shared/contracts';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import { errorMessage, formatDate } from '../lib/format';
 import { DEFAULT_CLASSIFICATION_RULES, suggestClassificationRules } from '../../shared/classification-rules';
+import { readClassificationViewOptions, rememberClassificationViewOption } from '../lib/classification-view-options';
 
 function makeId(): string {
   return crypto.randomUUID();
@@ -53,16 +58,24 @@ function collectFolderPaths(nodes: SourceFolderNode[]): string[] {
   return paths;
 }
 
+function SourceCheckbox({ checked, partial = false, onToggle, name, ariaLabel }: {
+  checked: boolean; partial?: boolean; onToggle: () => void; name: string; ariaLabel: string;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (ref.current) ref.current.indeterminate = partial; }, [partial]);
+  return <label className={`source-folder-row__check${partial ? ' is-partial' : ''}`} title={`勾选 ${name} 参与归类`}>
+    <input ref={ref} type="checkbox" aria-label={ariaLabel}
+      aria-checked={partial ? 'mixed' : checked} checked={checked} onChange={onToggle} />
+    <span className="source-folder-row__check-mark" aria-hidden="true">{partial ? <Minus size={10} strokeWidth={2.6} /> : <Check size={10} strokeWidth={2.6} />}</span>
+  </label>;
+}
+
 function FolderCheckbox({ paths, selected, onToggle, name }: {
   paths: string[]; selected: Set<string>; onToggle: () => void; name: string;
 }) {
-  const ref = useRef<HTMLInputElement>(null);
   const count = paths.filter((item) => selected.has(item)).length;
-  const partial = count > 0 && count < paths.length;
-  useEffect(() => { if (ref.current) ref.current.indeterminate = partial; }, [partial]);
-  return <input ref={ref} type="checkbox" aria-label={`选择 ${name} 及子文件夹`}
-    aria-checked={partial ? 'mixed' : count === paths.length}
-    checked={count === paths.length} onChange={onToggle} />;
+  return <SourceCheckbox checked={count === paths.length} partial={count > 0 && count < paths.length}
+    onToggle={onToggle} name={name} ariaLabel={`选择 ${name} 及子文件夹`} />;
 }
 
 function SourceFolderTree({
@@ -114,7 +127,7 @@ function SourceFolderTree({
               </button>
             </div>
             {renderPurpose(node.path)}
-            <small className="source-folder-row__count" title={`本层 ${node.fileCount} 个文件，不含子目录文件`} aria-label={`本层 ${node.fileCount} 个文件`}><strong>{node.fileCount.toLocaleString()}</strong><span>文件</span></small>
+            <small className="source-folder-row__count" title={`本层 ${node.fileCount} 个文件，不含子目录文件`} aria-label={`本层 ${node.fileCount} 个文件`}><strong>{node.fileCount.toLocaleString()}</strong></small>
           </div>
           {expanded.has(node.path) && node.children.length > 0 ? (
             <SourceFolderTree
@@ -246,10 +259,14 @@ function ConfirmationDialog({
 
 export function ClassificationWorkspace({
   preferences,
+  setPreferences,
+  captureTimeCache,
   initialRoot,
   onInitialRootConsumed,
 }: {
   preferences: AppPreferences;
+  setPreferences?: Dispatch<SetStateAction<AppPreferences | null>>;
+  captureTimeCache?: Map<string, number | null>;
   initialRoot?: string;
   onInitialRootConsumed?: () => void;
 }) {
@@ -266,6 +283,11 @@ export function ClassificationWorkspace({
   const [assignments, setAssignments] = useState<ClassificationAssignment[]>([]);
   const [timeLapseGroups, setTimeLapseGroups] = useState<TimeLapseGroup[]>([]);
   const [activeFolder, setActiveFolder] = useState('');
+  const rememberedViewOptions = useMemo(readClassificationViewOptions, []);
+  const [fileSortField, setFileSortField] = useState<ClassificationFileSortField>(rememberedViewOptions.fileSortField ?? preferences.classification?.fileSortField ?? 'name');
+  const [fileSortDirection, setFileSortDirection] = useState<SortDirection>(rememberedViewOptions.fileSortDirection ?? preferences.classification?.fileSortDirection ?? 'desc');
+  const [timeLapseLayout, setTimeLapseLayout] = useState<TimeLapseGroup['layout']>(rememberedViewOptions.timeLapseLayout ?? preferences.classification?.timeLapseLayout ?? 'preserve');
+  const localCaptureTimeCache = useRef(new Map<string, number | null>());
   const purposeConfig = preferences.classification?.purposeConfig ?? DEFAULT_PURPOSE_CONFIG;
   const [rules, setRules] = useState<ClassificationRule[]>([]);
   const [keepEmptySourceFolders, setKeepEmptySourceFolders] = useState(preferences.classification?.keepEmptySourceFolders ?? true);
@@ -282,8 +304,27 @@ export function ClassificationWorkspace({
   const [undoConfirming, setUndoConfirming] = useState(false);
   const [error, setError] = useState('');
   const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const supportsViewPreferencesRef = useRef(true);
   useClassificationViewport(workbenchRef, step === 1 && !!root && !detecting);
   const loadedInitialRootRef = useRef<string | undefined>(undefined);
+
+  function rememberClassificationOption(patch: Pick<NonNullable<AppPreferences['classification']>, 'fileSortField' | 'fileSortDirection' | 'timeLapseLayout'>) {
+    const savedLocally = rememberClassificationViewOption(patch);
+    setError((current) => current.startsWith('保存归类视图选项失败：') ? '' : current);
+    setPreferences?.((current) => current ? {
+      ...current,
+      classification: { ...current.classification, ...patch } as NonNullable<AppPreferences['classification']>,
+    } : current);
+    if (!supportsViewPreferencesRef.current) return;
+    void window.photography.updatePreferences({ classification: patch }).catch((caught) => {
+      const message = errorMessage(caught);
+      if (savedLocally && message.includes('classification') && message.includes('Invalid input')) {
+        supportsViewPreferencesRef.current = false;
+        return;
+      }
+      setError(`保存归类视图选项失败：${message}`);
+    });
+  }
 
   const loadRoot = useCallback(async (directory: string) => {
     setDetecting(true);
@@ -514,8 +555,8 @@ export function ClassificationWorkspace({
     }
     const description = [`目录默认：${label}`, ...[...overrides.values()].map((item) => `单独设置：${item.label} · ${item.count} 个文件`)];
     return <button type="button" className="purpose-badge" aria-label={`编辑 ${folderPath === root ? '素材目录' : folderPath.split('/').at(-1)} 的用途`} aria-pressed={activeFolder === folderPath} title={`${description.join('；')}；${role.reason}；点击编辑用途与文件`} onClick={() => setActiveFolder(folderPath)}>
-      <span className={`purpose-badge__tag purpose-badge--${role.purpose}`}>目录默认：{label}</span>
-      {[...overrides.entries()].map(([key, item]) => <span key={key} className={`purpose-badge__tag purpose-badge--${item.purpose}`}>单独设置：{item.label} · {item.count} 个文件</span>)}
+      <span className={`purpose-badge__tag purpose-badge--${role.purpose}`}>{label}</span>
+      {[...overrides.entries()].map(([key, item]) => <span key={key} className={`purpose-badge__tag purpose-badge--${item.purpose}`}>单独 {item.label} · {item.count}</span>)}
     </button>;
   }
 
@@ -567,7 +608,7 @@ export function ClassificationWorkspace({
               <div ref={workbenchRef} className="classification-purpose-layout"><div className="source-selection">
                 <div className="source-selection__root">
                   <FolderInput size={18} />
-                  <div><strong>素材来源</strong><small>勾选参与归类，点击文件夹名称查看文件</small></div>
+                  <div><strong>素材来源</strong><small>勾选纳入 · 点击名称查看</small></div>
                 </div>
                 <div className="source-selection__tree">
                   <div className="source-selection__tree-head">
@@ -577,7 +618,7 @@ export function ClassificationWorkspace({
                       <Button tone="quiet" onClick={clearFolders}>清空</Button>
                     </div> : null}
                   </div>
-                  <p className="source-selection__legend">文件数仅统计本层 · 点击文件夹名称查看，点击箭头展开子目录</p>
+                  <div className="source-selection__columns" aria-hidden="true"><span>目录</span><span>本层文件</span></div>
                   <SourceFolderTree
                     nodes={folderTree}
                     selected={selectedFolders}
@@ -591,14 +632,15 @@ export function ClassificationWorkspace({
                       <div className="source-folder-row__line">
                         <span className="source-folder-row__spacer" aria-hidden="true" />
                         <div className="source-folder-row__select">
-                          <input type="checkbox" checked={includeRootFiles} onChange={(event) => setIncludeRootFiles(event.target.checked)} aria-label="选择目录第一层文件" />
+                          <SourceCheckbox checked={includeRootFiles} onToggle={() => setIncludeRootFiles((current) => !current)}
+                            name="目录第一层文件" ariaLabel="选择目录第一层文件" />
                           <button type="button" className="source-folder-row__open" aria-label="查看目录第一层的文件"
                             aria-pressed={activeFolder === root} title={root} onClick={() => setActiveFolder(root)}>
                             <FolderInput size={15} /><span>目录第一层</span>
                           </button>
                         </div>
                         {renderPurpose(root)}
-                        <small className="source-folder-row__count" title="仅目录第一层的文件，不含子目录文件" aria-label={`本层 ${rootExtensions.reduce((total, item) => total + item.count, 0)} 个文件`}><strong>{rootExtensions.reduce((total, item) => total + item.count, 0).toLocaleString()}</strong><span>文件</span></small>
+                        <small className="source-folder-row__count" title="仅目录第一层的文件，不含子目录文件" aria-label={`本层 ${rootExtensions.reduce((total, item) => total + item.count, 0)} 个文件`}><strong>{rootExtensions.reduce((total, item) => total + item.count, 0).toLocaleString()}</strong></small>
                       </div>
                     </li>}
                   />
@@ -606,6 +648,11 @@ export function ClassificationWorkspace({
               </div>
               <ClassificationPurposeEditor key={activeFolder} root={root} directory={activeFolder || root} selectedFolders={selectedFolders}
                 includeRootFiles={includeRootFiles} exclusions={exclusions}
+                initialSortField={fileSortField} initialSortDirection={fileSortDirection} initialTimeLapseLayout={timeLapseLayout}
+                captureTimeCache={captureTimeCache ?? localCaptureTimeCache.current}
+                onSortFieldChange={(value) => { setFileSortField(value); rememberClassificationOption({ fileSortField: value }); }}
+                onSortDirectionChange={(value) => { setFileSortDirection(value); rememberClassificationOption({ fileSortDirection: value }); }}
+                onTimeLapseLayoutChange={(value) => { setTimeLapseLayout(value); rememberClassificationOption({ timeLapseLayout: value }); }}
                 sidecarExtensions={preferences.sidecarExtensions} assignments={assignments} groups={timeLapseGroups} config={purposeConfig}
                 onAssignments={setAssignments} onGroups={setTimeLapseGroups} />
               </div>

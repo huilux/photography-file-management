@@ -59,11 +59,14 @@ export const classificationPreferencesSchema = z.object({
   defaultRules: z.array(classificationRuleSchema).max(128)
     .refine((rules) => !validateClassificationRules(rules), '归类默认规则包含无效路径或重复后缀'),
   keepEmptySourceFolders: z.boolean(),
+  fileSortField: z.enum(['name', 'capture', 'modified']).optional(),
+  fileSortDirection: z.enum(['asc', 'desc']).optional(),
+  timeLapseLayout: z.enum(['preserve', 'flat']).optional(),
 }).strict();
 
 export const preferencesPatchSchema = z
   .object({
-    classification: classificationPreferencesSchema.optional(),
+    classification: classificationPreferencesSchema.partial().optional(),
     lastWorkspace: workspaceSchema.optional(),
     theme: z.enum(['dark', 'light']).optional(),
     reconcile: z

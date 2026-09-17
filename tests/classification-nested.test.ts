@@ -122,10 +122,18 @@ test('defaults migrate for old preferences and configured nested rules persist',
   delete legacy.classification;
   await fs.mkdir(path.dirname(store.filePath), { recursive: true });
   await fs.writeFile(store.filePath, JSON.stringify(legacy));
-  expect((await store.get()).classification?.defaultRules).toEqual(DEFAULT_CLASSIFICATION_RULES);
+  expect((await store.get()).classification).toMatchObject({ defaultRules: DEFAULT_CLASSIFICATION_RULES, fileSortField: 'name', fileSortDirection: 'desc', timeLapseLayout: 'preserve' });
   const patch = preferencesPatchSchema.parse({ classification: { defaultRules: rules, keepEmptySourceFolders: false } });
   await store.update(patch);
-  expect((await store.get()).classification).toEqual(patch.classification);
+  expect((await store.get()).classification).toMatchObject(patch.classification!);
+  const first = preferencesPatchSchema.parse({ classification: { fileSortField: 'capture' } });
+  const second = preferencesPatchSchema.parse({ classification: { fileSortDirection: 'asc' } });
+  const third = preferencesPatchSchema.parse({ classification: { timeLapseLayout: 'flat' } });
+  await Promise.all([store.update(first), store.update(second), store.update(third)]);
+  expect((await new PreferencesStore(path.dirname(store.filePath)).get()).classification).toMatchObject({
+    defaultRules: rules, keepEmptySourceFolders: false,
+    fileSortField: 'capture', fileSortDirection: 'asc', timeLapseLayout: 'flat',
+  });
   expect(preferencesPatchSchema.safeParse({ classification: { defaultRules: [{ ...rules[0], folderName: '../bad' }], keepEmptySourceFolders: true } }).success).toBe(false);
 });
 
