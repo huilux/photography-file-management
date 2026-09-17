@@ -72,3 +72,40 @@ test('素材浏览收起路径行、调整目录栏，并使用共用紧凑预�
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
   expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('/photos/1.jpg');
 });
+
+test('素材浏览返回模块后恢复上次进入的文件夹', async () => {
+  let saved = preferences;
+  vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) => ({
+    directory,
+    parent: directory === '/photos/child' ? '/photos' : '/',
+    files: [],
+    directories: directory === '/photos' ? [{ name: 'child', path: '/photos/child' }] : [],
+    warnings: [],
+  }));
+  vi.mocked(window.photography.updatePreferences).mockImplementation(async (patch) => {
+    saved = { ...saved, browser: { ...saved.browser, ...patch.browser } };
+    return saved;
+  });
+
+  await act(async () => root.render(<BrowserWorkspace preferences={saved} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
+  expect(window.photography.updatePreferences).toHaveBeenCalledWith({ browser: { currentDirectory: '/photos/child' } });
+
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root.render(<BrowserWorkspace preferences={saved} setPreferences={vi.fn()} />));
+  expect(window.photography.listDirectory).toHaveBeenLastCalledWith('/photos/child', []);
+});
+
+test('上次浏览的文件夹已移走时退回浏览起点', async () => {
+  const saved = { ...preferences, browser: { ...preferences.browser, currentDirectory: '/photos/missing' } };
+  vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) => {
+    if (directory === '/photos/missing') throw new Error('目录不存在');
+    return { directory, parent: '/', files, directories: [], warnings: [] };
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={saved} setPreferences={vi.fn()} />));
+  expect(window.photography.listDirectory).toHaveBeenNthCalledWith(1, '/photos/missing', []);
+  expect(window.photography.listDirectory).toHaveBeenNthCalledWith(2, '/photos', []);
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('photos');
+  expect(window.photography.updatePreferences).toHaveBeenCalledWith({ browser: { currentDirectory: '/photos' } });
+});

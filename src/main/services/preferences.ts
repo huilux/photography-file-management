@@ -21,6 +21,7 @@ const preferencesSchema: z.ZodType<AppPreferences> = z.object({
   }),
   browser: z.object({
     root: z.string().optional(),
+    currentDirectory: z.string().optional(),
     sortField: z.enum(['name', 'captureTime', 'modifiedTime']),
     sortDirection: z.enum(['asc', 'desc']),
   }),

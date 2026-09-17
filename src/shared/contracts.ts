@@ -510,6 +510,7 @@ export interface AppPreferences {
   };
   browser: {
     root?: string;
+    currentDirectory?: string;
     sortField: BrowserSortField;
     sortDirection: SortDirection;
   };

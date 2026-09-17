@@ -142,7 +142,7 @@ export function BrowserWorkspace({
     return () => observer.disconnect();
   }, [root]);
 
-  async function loadDirectory(directory: string, saveRoot = false) {
+  async function loadDirectory(directory: string, saveRoot = false, remember = true) {
     setLoading(true);
     setError('');
     try {
@@ -153,23 +153,29 @@ export function BrowserWorkspace({
       setListing(next);
       setSelectedPath(next.files[0]?.path ?? '');
       setCaptureTimes({});
-      if (saveRoot) {
-        setRoot(directory);
+      if (saveRoot) setRoot(directory);
+      if (remember) {
         const saved = await window.photography.updatePreferences({
-          browser: { root: directory },
+          browser: saveRoot ? { root: directory, currentDirectory: directory } : { currentDirectory: directory },
         });
-        setPreferences(saved);
+        setPreferences((current) => current ? { ...current, browser: saved.browser } : saved);
       }
+      return true;
     } catch (caught) {
       setError(errorMessage(caught));
+      return false;
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => {
-    if (root && !listing) void loadDirectory(root);
-    // The initial root is intentionally loaded once; navigation owns later changes.
+    const initialDirectory = preferences.browser.currentDirectory || root;
+    if (initialDirectory) void (async () => {
+      const loaded = await loadDirectory(initialDirectory, false, false);
+      if (!loaded && root && initialDirectory !== root) await loadDirectory(root);
+    })();
+    // The saved directory is loaded once; navigation owns later changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -236,7 +242,7 @@ export function BrowserWorkspace({
     const saved = await window.photography.updatePreferences({
       browser: { sortField: field, sortDirection: direction },
     });
-    setPreferences(saved);
+    setPreferences((current) => current ? { ...current, browser: saved.browser } : saved);
   }
 
   const visibleFiles = useMemo(() => {
