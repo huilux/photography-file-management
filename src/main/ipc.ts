@@ -74,6 +74,7 @@ export function registerIpcHandlers(
       services.classification.clearPreparedPlans();
       services.reconcile.clearPreparedPlans();
     }
+    if (patch.classification) services.classification.clearPreparedPlans();
     return services.preferences.update(patch);
   });
 
@@ -168,11 +169,14 @@ export function registerIpcHandlers(
   );
   ipcMain.handle(IPC.importRecoveryCleanup, async () => services.importer.recover());
   ipcMain.handle(IPC.importRecoveryDiscard, async () => services.importer.discardRecovery());
-  ipcMain.handle(IPC.classificationPlan, async (_event, raw: unknown) =>
-    services.classification.createPlan(
-      parseOrThrow(classificationPlanRequestSchema, raw),
-    ),
-  );
+  ipcMain.handle(IPC.classificationPlan, async (_event, raw: unknown) => {
+    const request = parseOrThrow(classificationPlanRequestSchema, raw);
+    const preferences = await services.preferences.get();
+    const excluded = preferences.classification?.excludedExtensions ?? [];
+    return services.classification.createPlan({ ...request,
+      exclusions: excluded.length ? [{ path: request.root, extensions: excluded }] : [],
+    });
+  });
   ipcMain.handle(IPC.classificationExecute, async (_event, raw: unknown) => {
     await services.importer.assertClassificationWritesAllowed();
     return services.classification.executePlan(parseOrThrow(z.string().uuid(), raw));

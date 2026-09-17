@@ -4,8 +4,12 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { AppPreferences, PreferencesPatch } from '../../shared/contracts';
 import { DEFAULT_SIDECAR_EXTENSIONS, normalizeExtensionList } from '../../shared/media-formats';
+import { DEFAULT_PURPOSE_CONFIG } from '../../shared/classification-purpose';
+import { DEFAULT_CLASSIFICATION_RULES } from '../../shared/classification-rules';
+import { classificationPreferencesSchema } from '../validation';
 
 const preferencesSchema: z.ZodType<AppPreferences> = z.object({
+  classification: classificationPreferencesSchema.optional(),
   lastWorkspace: z.enum(['reconcile', 'browser', 'classify', 'import', 'duplicates', 'settings']),
   theme: z.enum(['dark', 'light']).default('dark'),
   reconcile: z.object({
@@ -34,6 +38,7 @@ const preferencesSchema: z.ZodType<AppPreferences> = z.object({
 });
 
 export const DEFAULT_PREFERENCES: AppPreferences = {
+  classification: { excludedExtensions: [], purposeConfig: DEFAULT_PURPOSE_CONFIG, defaultRules: DEFAULT_CLASSIFICATION_RULES, keepEmptySourceFolders: true },
   lastWorkspace: 'reconcile',
   theme: 'dark',
   reconcile: {
@@ -126,6 +131,7 @@ export class PreferencesStore {
     return {
       ...DEFAULT_PREFERENCES,
       ...stored,
+      classification: stored.classification ?? structuredClone(DEFAULT_PREFERENCES.classification),
       reconcile: { ...DEFAULT_PREFERENCES.reconcile, ...stored.reconcile },
       browser: { ...DEFAULT_PREFERENCES.browser, ...stored.browser },
       duplicates: { ...DEFAULT_PREFERENCES.duplicates, ...stored.duplicates },
@@ -147,6 +153,7 @@ export class PreferencesStore {
         ? normalizeExtensionList(patch.sidecarExtensions)
         : current.sidecarExtensions,
     };
+    preferencesSchema.parse(next);
     await writeJsonAtomic(this.filePath, next);
     return next;
   }

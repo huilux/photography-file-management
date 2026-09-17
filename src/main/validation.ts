@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { normalizeExtension } from '../shared/media-formats';
+import { validateClassificationRules } from '../shared/classification-rules';
+import { validatePurposeConfig } from '../shared/classification-purpose';
 
 export const absolutePathSchema = z
   .string()
@@ -37,8 +39,31 @@ export const workspaceSchema = z.enum([
   'settings',
 ]);
 
+const classificationRuleSchema = z.object({
+  id: z.string().min(1).max(120),
+  folderName: z.string().max(1024),
+  extensions: nonEmptyExtensionListSchema,
+}).strict();
+
+const purposeConfigSchema = z.object({
+  proxyTarget: z.string().max(1024), timeLapseTarget: z.string().max(1024),
+  proxyRules: z.array(z.object({
+    id: z.string().min(1).max(120), pattern: z.string().min(1).max(255),
+    match: z.enum(['equals', 'contains', 'glob']), caseSensitive: z.boolean(),
+  }).strict()).max(128),
+}).strict().refine((value) => !validatePurposeConfig(value), '用途目录或代理识别规则无效');
+
+export const classificationPreferencesSchema = z.object({
+  excludedExtensions: extensionListSchema.optional(),
+  purposeConfig: purposeConfigSchema.optional(),
+  defaultRules: z.array(classificationRuleSchema).max(128)
+    .refine((rules) => !validateClassificationRules(rules), '归类默认规则包含无效路径或重复后缀'),
+  keepEmptySourceFolders: z.boolean(),
+}).strict();
+
 export const preferencesPatchSchema = z
   .object({
+    classification: classificationPreferencesSchema.optional(),
     lastWorkspace: workspaceSchema.optional(),
     theme: z.enum(['dark', 'light']).optional(),
     reconcile: z
@@ -135,21 +160,25 @@ export const duplicateScanSchema = z
   })
   .strict();
 
-const classificationRuleSchema = z
-  .object({
-    id: z.string().min(1).max(120),
-    folderName: z.string().max(255),
-    extensions: nonEmptyExtensionListSchema,
-  })
-  .strict();
-
 export const classificationPlanRequestSchema = z
   .object({
+    includeRootFiles: z.boolean().default(true),
+    exclusions: z.array(z.object({ path: absolutePathSchema, extensions: extensionListSchema }).strict()).max(1024).optional(),
     root: absolutePathSchema,
-    rules: z.array(classificationRuleSchema).min(1).max(128),
+    rules: z.array(classificationRuleSchema).max(128),
     sidecarExtensions: nonEmptyExtensionListSchema,
     sidecarResolutions: z.record(absolutePathSchema, absolutePathSchema.nullable()).optional(),
     sourceFolders: z.array(absolutePathSchema).max(1024).default([]),
+    keepEmptySourceFolders: z.boolean().default(true),
+    purposeConfig: purposeConfigSchema.optional(),
+    assignments: z.array(z.object({
+      path: absolutePathSchema, scope: z.enum(['file', 'directory', 'folder']),
+      purpose: z.enum(['ordinary', 'proxy', 'timelapse', 'skip']),
+      timeLapseGroupId: z.string().min(1).max(120).optional(),
+    }).strict()).max(100000).optional(),
+    timeLapseGroups: z.array(z.object({
+      id: z.string().min(1).max(120), name: z.string().min(1).max(255), layout: z.enum(['preserve', 'flat']), splitFormats: z.boolean().optional(),
+    }).strict()).max(1024).optional(),
   })
   .strict();
 

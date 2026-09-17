@@ -55,3 +55,18 @@ describe('import recovery IPC gate', () => {
     expect(undoLast).not.toHaveBeenCalled();
   });
 });
+
+test('classification planning enforces saved global exclusions and changing them invalidates prepared plans', async () => {
+  const createPlan = vi.fn(async (request) => request); const clearPreparedPlans = vi.fn();
+  const services = {
+    preferences: { get: vi.fn(async () => ({ classification: { excludedExtensions: ['JPG'] } })), update: vi.fn(async (patch) => patch) },
+    importer: { setScanListener: vi.fn(), setProgressListener: vi.fn() },
+    classification: { setProgressListener: vi.fn(), createPlan, clearPreparedPlans }, thumbnail: {},
+  };
+  registerIpcHandlers(() => null, services as never);
+  await electronMocks.handlers.get(IPC.classificationPlan)!(null, { root: '/media', rules: [], sidecarExtensions: ['XMP'], exclusions: [] });
+  expect(createPlan).toHaveBeenCalledWith(expect.objectContaining({ exclusions: [{ path: '/media', extensions: ['JPG'] }] }));
+  await electronMocks.handlers.get(IPC.preferencesUpdate)!(null, { classification: { defaultRules: [], keepEmptySourceFolders: true, excludedExtensions: ['.mp4'] } });
+  expect(services.preferences.update).toHaveBeenCalledWith(expect.objectContaining({ classification: expect.objectContaining({ excludedExtensions: ['MP4'] }) }));
+  expect(clearPreparedPlans).toHaveBeenCalledOnce();
+});

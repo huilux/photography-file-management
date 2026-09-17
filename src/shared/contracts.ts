@@ -351,12 +351,52 @@ export interface ClassificationRule {
   extensions: string[];
 }
 
+export type ClassificationPurpose = 'ordinary' | 'proxy' | 'timelapse' | 'skip';
+
+export interface ClassificationAssignment {
+  path: string;
+  scope: 'folder' | 'directory' | 'file';
+  purpose: ClassificationPurpose;
+  timeLapseGroupId?: string;
+}
+
+export interface TimeLapseGroup {
+  id: string;
+  name: string;
+  layout: 'preserve' | 'flat';
+  splitFormats?: boolean;
+}
+
+export interface ProxyFolderRule {
+  id: string;
+  pattern: string;
+  match: 'equals' | 'contains' | 'glob';
+  caseSensitive: boolean;
+}
+
+export interface ClassificationPurposeConfig {
+  proxyTarget: string;
+  timeLapseTarget: string;
+  proxyRules: ProxyFolderRule[];
+}
+
+export interface ClassificationExclusion {
+  path: string;
+  extensions: string[];
+}
+
 export interface ClassificationPlanRequest {
+  includeRootFiles?: boolean;
+  exclusions?: ClassificationExclusion[];
   root: string;
   rules: ClassificationRule[];
   sidecarExtensions: string[];
   sidecarResolutions?: Record<string, string | null>;
   sourceFolders?: string[];
+  keepEmptySourceFolders?: boolean;
+  assignments?: ClassificationAssignment[];
+  timeLapseGroups?: TimeLapseGroup[];
+  purposeConfig?: ClassificationPurposeConfig;
 }
 
 export interface ClassificationMove {
@@ -367,6 +407,9 @@ export interface ClassificationMove {
   kind: 'media' | 'sidecar';
   groupId: string;
   follows?: string;
+  purpose?: ClassificationPurpose;
+  purposeLabel?: string;
+  purposeReason?: string;
   identity: FileIdentity;
 }
 
@@ -385,6 +428,7 @@ export interface ClassificationIssue {
     | 'unwritable-target'
     | 'changed-since-plan'
     | 'source-is-target'
+    | 'source-cleanup-failed'
     | 'duplicate-target';
   path?: string;
   message: string;
@@ -392,12 +436,16 @@ export interface ClassificationIssue {
 }
 
 export interface ClassificationPlan {
+  includeRootFiles?: boolean;
+  exclusions?: ClassificationExclusion[];
   id: string;
   root: string;
   createdAt: string;
   rules: ClassificationRule[];
   sidecarExtensions: string[];
   sourceFolders: string[];
+  cleanupSourceFolders?: string[];
+  keepEmptySourceFolders?: boolean;
   foldersToCreate: string[];
   moves: ClassificationMove[];
   staying: string[];
@@ -445,6 +493,12 @@ export interface RecoverySummary {
 }
 
 export interface AppPreferences {
+  classification?: {
+    excludedExtensions?: string[];
+    purposeConfig?: ClassificationPurposeConfig;
+    defaultRules: ClassificationRule[];
+    keepEmptySourceFolders: boolean;
+  };
   lastWorkspace: WorkspaceId;
   theme: AppTheme;
   reconcile: {
@@ -473,6 +527,7 @@ export interface AppPreferences {
 }
 
 export interface PreferencesPatch {
+  classification?: AppPreferences['classification'];
   lastWorkspace?: WorkspaceId;
   theme?: AppTheme;
   reconcile?: Partial<AppPreferences['reconcile']>;

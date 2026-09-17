@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Stats } from 'node:fs';
 import { z } from 'zod';
+import { validateClassificationFolder as validateFolderName } from '../../shared/classification-rules';
+import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, resolveClassificationPurpose, validatePurposeConfig, validateTimeLapseGroups } from '../../shared/classification-purpose';
 import type {
   ClassificationExecutionResult,
   ClassificationIssue,
@@ -18,6 +20,7 @@ import type {
 } from '../../shared/contracts';
 import {
   comparisonKey,
+  RAW_EXTENSIONS,
   normalizeExtensionList,
 } from '../../shared/media-formats';
 import {
@@ -25,7 +28,6 @@ import {
   canWriteDirectory,
   identitiesEqual,
   identityFromStats,
-  isDirectChild,
   isWithin,
   pathExists,
   readDirectFiles,
@@ -43,6 +45,7 @@ interface RecoveryRecord {
   moves: ClassificationMove[];
   completedMoveIds: string[];
   createdFolders: string[];
+  removedSourceFolders: RemovedSourceFolder[];
   phase: 'moving' | 'rolling-back';
 }
 
@@ -51,7 +54,11 @@ interface UndoRecord {
   root: string;
   completedAt: string;
   moves: ClassificationMove[];
+  removedSourceFolders: RemovedSourceFolder[];
 }
+
+interface RemovedSourceFolder { path: string; mode: number }
+const removedSourceFolderSchema = z.object({ path: z.string(), mode: z.number().int() });
 
 const identitySchema = z.object({
   size: z.number(),
@@ -68,6 +75,9 @@ const moveSchema: z.ZodType<ClassificationMove> = z.object({
   kind: z.enum(['media', 'sidecar']),
   groupId: z.string(),
   follows: z.string().optional(),
+  purpose: z.enum(['ordinary', 'proxy', 'timelapse', 'skip']).optional(),
+  purposeLabel: z.string().optional(),
+  purposeReason: z.string().optional(),
   identity: identitySchema,
 });
 
@@ -81,6 +91,7 @@ const recoverySchema: z.ZodType<RecoveryRecord> = z.object({
   moves: z.array(moveSchema),
   completedMoveIds: z.array(z.string()),
   createdFolders: z.array(z.string()),
+  removedSourceFolders: z.array(removedSourceFolderSchema).default([]),
   phase: z.enum(['moving', 'rolling-back']),
 });
 
@@ -89,6 +100,7 @@ const undoSchema: z.ZodType<UndoRecord> = z.object({
   root: z.string(),
   completedAt: z.string(),
   moves: z.array(moveSchema),
+  removedSourceFolders: z.array(removedSourceFolderSchema).default([]),
 });
 
 function issue(
@@ -108,20 +120,48 @@ function issue(
   };
 }
 
-function validateFolderName(folderName: string): string | null {
-  if (!folderName.trim()) {
-    return '文件夹名称不能为空';
+function directoryChain(root: string, folder: string): string[] {
+  if (!isWithin(root, folder)) throw new Error('目录必须位于素材目录内');
+  const relative = path.relative(root, folder);
+  if (!relative) return [];
+  const parts = relative.split(path.sep);
+  return parts.map((_, index) => path.join(root, ...parts.slice(0, index + 1)));
+}
+
+async function assertSourceChain(root: string, folder: string): Promise<void> {
+  const rootStats = await assertRealDirectory(root);
+  for (const current of directoryChain(root, folder)) {
+    const stats = await assertRealDirectory(current);
+    if (stats.dev !== rootStats.dev) throw new Error('来源目录不在同一文件系统');
   }
-  if (folderName === '.' || folderName === '..') {
-    return '文件夹名称不能是 . 或 ..';
+}
+
+async function inspectTargetDirectory(root: string, folder: string, allowedMissing?: ReadonlySet<string>) {
+  const rootStats = await assertRealDirectory(root);
+  const missing: string[] = [];
+  const issues: ClassificationIssue[] = [];
+  for (const current of [root, ...directoryChain(root, folder)]) {
+    try {
+      const stats = await fs.lstat(current);
+      if (stats.isSymbolicLink()) {
+        issues.push(issue('blocking', 'target-is-symlink', '目标路径包含符号链接', current));
+      } else if (!stats.isDirectory()) {
+        issues.push(issue('blocking', 'target-not-directory', '目标路径包含非目录项目', current));
+      } else if (stats.dev !== rootStats.dev) {
+        issues.push(issue('blocking', 'cross-device', '目标目录不在同一文件系统', current));
+      } else if (!(await canWriteDirectory(current))) {
+        issues.push(issue('blocking', 'unwritable-target', '目标目录不可写', current));
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' && (!allowedMissing || allowedMissing.has(current))) {
+        missing.push(current);
+      } else {
+        issues.push(issue('blocking', 'target-not-directory', '目标目录状态已经变化或无法访问', current));
+      }
+    }
+    if (issues.length) break;
   }
-  if (/[\/\\\0]/u.test(folderName)) {
-    return '文件夹名称不能包含路径分隔符';
-  }
-  if (/[\u0000-\u001f\u007f]/u.test(folderName)) {
-    return '文件夹名称不能包含控制字符';
-  }
-  return null;
+  return { missing, issues };
 }
 
 function makeSummary(plan: Omit<ClassificationPlan, 'summary'>): ClassificationPlan['summary'] {
@@ -182,6 +222,29 @@ export class ClassificationService {
   async createPlan(request: ClassificationPlanRequest): Promise<ClassificationPlan> {
     const rootStats = await assertRealDirectory(request.root);
     const issues: ClassificationIssue[] = [];
+    const exclusions = request.exclusions ?? [];
+    for (const exclusion of exclusions) {
+      if (!isWithin(request.root, exclusion.path)) issues.push(issue('blocking', 'invalid-rule', '后缀排除范围必须位于素材目录内', exclusion.path));
+    }
+    const excludedByDirectory = new Map<string, Set<string>>();
+    const excludedIn = (directory: string) => {
+      if (!excludedByDirectory.has(directory)) excludedByDirectory.set(directory, classificationExcludedExtensions(directory, exclusions));
+      return excludedByDirectory.get(directory)!;
+    };
+    const config = request.purposeConfig ?? DEFAULT_PURPOSE_CONFIG;
+    const groups = request.timeLapseGroups ?? [];
+    const assignments = request.assignments ?? [];
+    const configError = validatePurposeConfig(config) || validateTimeLapseGroups(groups);
+    if (configError) issues.push(issue('blocking', 'invalid-rule', configError));
+    const assignmentKeys = new Set<string>();
+    for (const assignment of assignments) {
+      const key = `${assignment.scope}:${assignment.path}`;
+      if (!isWithin(request.root, assignment.path) || assignmentKeys.has(key)
+        || (assignment.purpose === 'timelapse' && !groups.some((group) => group.id === assignment.timeLapseGroupId))) {
+        issues.push(issue('blocking', 'invalid-rule', '用途指定冲突、超出素材目录或缺少延时组', assignment.path));
+      }
+      assignmentKeys.add(key);
+    }
     const normalizedSidecars = normalizeExtensionList(request.sidecarExtensions);
     const sidecarSet = new Set(normalizedSidecars);
     const normalizedRules: ClassificationRule[] = [];
@@ -255,93 +318,66 @@ export class ClassificationService {
         continue;
       }
       const folderPath = path.join(request.root, rule.folderName);
-      let exists = false;
-      let usable = true;
-      try {
-        const targetStats = await fs.lstat(folderPath);
-        exists = true;
-        if (targetStats.isSymbolicLink()) {
-          usable = false;
-          issues.push(
-            issue(
-              'blocking',
-              'target-is-symlink',
-              `目标“${rule.folderName}”是符号链接，不能作为归类目录`,
-              folderPath,
-            ),
-          );
-        } else if (!targetStats.isDirectory()) {
-          usable = false;
-          issues.push(
-            issue(
-              'blocking',
-              'target-not-directory',
-              `目标“${rule.folderName}”已存在但不是目录`,
-              folderPath,
-            ),
-          );
-        } else {
-          if (Number(targetStats.dev) !== Number(rootStats.dev)) {
-            usable = false;
-            issues.push(
-              issue(
-                'blocking',
-                'cross-device',
-                `目标“${rule.folderName}”与导入目录不在同一文件系统`,
-                folderPath,
-              ),
-            );
-          }
-          if (!(await canWriteDirectory(folderPath))) {
-            usable = false;
-            issues.push(
-              issue(
-                'blocking',
-                'unwritable-target',
-                `目标“${rule.folderName}”不可写`,
-                folderPath,
-              ),
-            );
-          }
-        }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-          foldersToCreate.push(folderPath);
-          if (!(await canWriteDirectory(request.root))) {
-            usable = false;
-            issues.push(
-              issue(
-                'blocking',
-                'unwritable-target',
-                '导入目录不可写，无法创建目标文件夹',
-                request.root,
-              ),
-            );
-          }
-        } else {
-          usable = false;
-          issues.push(
-            issue(
-              'blocking',
-              'unwritable-target',
-              error instanceof Error ? error.message : String(error),
-              folderPath,
-            ),
-          );
-        }
-      }
-      checkedFolders.set(rule.id, { path: folderPath, exists, usable });
+      const inspected = await inspectTargetDirectory(request.root, folderPath);
+      issues.push(...inspected.issues);
+      foldersToCreate.push(...inspected.missing);
+      checkedFolders.set(rule.id, {
+        path: folderPath,
+        exists: !inspected.missing.includes(folderPath),
+        usable: inspected.issues.length === 0,
+      });
     }
 
-    for (const directory of [request.root, ...sourceFolders]) {
+    const specialFolders = new Map<string, boolean>();
+    const checkedGroups = new Set<string>();
+    const destination = async (media: FileDescriptor) => {
+      const directory = path.dirname(media.path);
+      if (excludedIn(directory).has(media.extension)) return null;
+      const resolved = resolveClassificationPurpose(request.root, directory, media.path, assignments, config);
+      const purposeLabel = resolved.purpose === 'timelapse'
+        ? `延时 · ${groups.find((group) => group.id === resolved.timeLapseGroupId)?.name ?? '未指定组'}`
+        : PURPOSE_LABELS[resolved.purpose];
+      if (resolved.purpose === 'skip') return null;
+      if (resolved.purpose === 'ordinary') {
+        const rule = ruleByExtension.get(media.extension);
+        const folder = rule && checkedFolders.get(rule.id);
+        return folder?.usable ? { path: folder.path, purpose: resolved.purpose, purposeLabel, purposeReason: resolved.reason } : null;
+      }
+      if (configError) return null;
+      let targetFolder: string;
+      if (resolved.purpose === 'proxy') {
+        targetFolder = path.join(request.root, config.proxyTarget, path.relative(resolved.base, directory));
+      } else {
+        const group = groups.find((item) => item.id === resolved.timeLapseGroupId);
+        if (!group) return null;
+        const groupFolder = path.join(request.root, config.timeLapseTarget, group.name);
+        if (!checkedGroups.has(group.id)) {
+          checkedGroups.add(group.id);
+          if (await pathExists(groupFolder)) issues.push(issue('blocking', 'target-conflict', '同名延时组目录已存在，请修改组名；不会自动合并拍摄组', groupFolder));
+        }
+        const formatFolder = group.splitFormats
+          ? ['JPG', 'JPEG', 'JPE'].includes(media.extension) ? 'JPG' : RAW_EXTENSIONS.has(media.extension) ? 'RAW' : ''
+          : '';
+        targetFolder = path.join(groupFolder, formatFolder, group.layout === 'preserve' ? path.relative(request.root, directory) : '');
+      }
+      if (!specialFolders.has(targetFolder)) {
+        const inspected = await inspectTargetDirectory(request.root, targetFolder);
+        issues.push(...inspected.issues);
+        foldersToCreate.push(...inspected.missing);
+        specialFolders.set(targetFolder, inspected.issues.length === 0);
+      }
+      return specialFolders.get(targetFolder) ? { path: targetFolder, purpose: resolved.purpose, purposeLabel, purposeReason: resolved.reason } : null;
+    };
+
+    for (const directory of [...(request.includeRootFiles === false ? [] : [request.root]), ...sourceFolders]) {
       await this.collectSourcePlan(
         directory,
         {
           root: request.root,
           sidecarSet,
+          excludedExtensions: excludedIn(directory),
           sidecarResolutions: request.sidecarResolutions,
-          ruleByExtension,
-          checkedFolders,
+          destination,
         },
         moves,
         staying,
@@ -368,7 +404,11 @@ export class ClassificationService {
       rules: normalizedRules,
       sidecarExtensions: normalizedSidecars,
       sourceFolders,
-      foldersToCreate: [...new Set(foldersToCreate)],
+      includeRootFiles: request.includeRootFiles ?? true,
+      exclusions,
+      cleanupSourceFolders: sourceFolders.filter((folder) => resolveClassificationPurpose(request.root, folder, undefined, assignments, config).purpose !== 'skip'),
+      keepEmptySourceFolders: request.keepEmptySourceFolders ?? true,
+      foldersToCreate: [...new Set(foldersToCreate)].sort((a, b) => a.split(path.sep).length - b.split(path.sep).length),
       moves,
       staying: [...new Set(staying)],
       issues,
@@ -394,14 +434,14 @@ export class ClassificationService {
     for (const raw of rawFolders) {
       const folder = path.resolve(raw);
       if (folder === resolvedRoot) {
-        continue; // 导入目录第一层散文件始终参与，无需显式列出
+        continue; // 素材目录第一层由 includeRootFiles 单独决定，不在子目录列表中重复列出
       }
       if (candidates.has(folder)) {
         continue;
       }
       if (!isWithin(resolvedRoot, folder)) {
         issues.push(
-          issue('blocking', 'unreadable-source', `来源文件夹不在导入目录内：${folder}`, folder),
+          issue('blocking', 'unreadable-source', `来源文件夹不在素材目录内：${folder}`, folder),
         );
         continue;
       }
@@ -411,10 +451,11 @@ export class ClassificationService {
     const valid: string[] = [];
     for (const folder of candidates) {
       try {
+        await assertSourceChain(resolvedRoot, folder);
         const stats = await assertRealDirectory(folder);
         if (Number(stats.dev) !== Number(rootStats.dev)) {
           issues.push(
-            issue('blocking', 'cross-device', `来源文件夹与导入目录不在同一文件系统：${folder}`, folder),
+            issue('blocking', 'cross-device', `来源文件夹与素材目录不在同一文件系统：${folder}`, folder),
           );
           continue;
         }
@@ -450,9 +491,9 @@ export class ClassificationService {
     params: {
       root: string;
       sidecarSet: Set<string>;
+      excludedExtensions: Set<string>;
       sidecarResolutions?: Record<string, string | null>;
-      ruleByExtension: Map<string, ClassificationRule>;
-      checkedFolders: Map<string, { path: string; exists: boolean; usable: boolean }>;
+      destination: (file: FileDescriptor) => Promise<{ path: string; purpose: ClassificationMove['purpose']; purposeLabel: string; purposeReason: string } | null>;
     },
     moves: ClassificationMove[],
     staying: string[],
@@ -479,7 +520,9 @@ export class ClassificationService {
       issues.push(issue('blocking', 'unreadable-source', warning.reason, warning.path));
     }
     const visibleFiles = allDirectFiles.filter((file) => !file.name.startsWith('.'));
-    const sidecars = visibleFiles.filter((file) => params.sidecarSet.has(file.extension));
+    const allSidecars = visibleFiles.filter((file) => params.sidecarSet.has(file.extension));
+    const sidecars = allSidecars.filter((file) => !params.excludedExtensions.has(file.extension));
+    staying.push(...allSidecars.filter((file) => params.excludedExtensions.has(file.extension)).map((file) => file.path));
     const mediaFiles = visibleFiles.filter((file) => !params.sidecarSet.has(file.extension));
     const mediaByName = new Map<string, FileDescriptor[]>();
     const mediaByStem = new Map<string, FileDescriptor[]>();
@@ -544,6 +587,8 @@ export class ClassificationService {
           ),
         );
       } else {
+        const destinations = await Promise.all(candidates.map((candidate) => params.destination(candidate)));
+        if (destinations.every((destination) => !destination || destination.path === directory)) continue;
         issues.push(
           issue(
             'blocking',
@@ -557,14 +602,9 @@ export class ClassificationService {
     }
 
     for (const media of mediaFiles) {
-      const rule = params.ruleByExtension.get(media.extension);
       const mediaSidecars = attached.get(media.path) ?? [];
-      if (!rule) {
-        staying.push(media.path, ...mediaSidecars.map((item) => item.path));
-        continue;
-      }
-      const folder = params.checkedFolders.get(rule.id);
-      if (!folder?.usable) {
+      const folder = await params.destination(media);
+      if (!folder || folder.path === path.dirname(media.path)) {
         staying.push(media.path, ...mediaSidecars.map((item) => item.path));
         continue;
       }
@@ -591,6 +631,9 @@ export class ClassificationService {
           source: groupFile.file.path,
           target,
           targetFolder: folder.path,
+          purpose: folder.purpose,
+          purposeLabel: folder.purposeLabel,
+          purposeReason: folder.purposeReason,
           kind: groupFile.kind,
           groupId,
           follows: groupFile.kind === 'sidecar' ? media.path : undefined,
@@ -619,46 +662,19 @@ export class ClassificationService {
     const rootStats = await assertRealDirectory(root);
     const plannedFolders = new Set(foldersToCreate);
 
-    for (const folder of new Set(moves.map((move) => move.targetFolder))) {
-      const targetInScope =
-        operation === 'classify'
-          ? folder === root || isDirectChild(root, folder)
-          : folder === root || isWithin(root, folder);
-      if (!targetInScope) {
-        issues.push(
-          issue(
-            'blocking',
-            'target-not-directory',
-            operation === 'classify'
-              ? '目标目录不在导入目录第一层'
-              : '目标目录不在导入目录内',
-            folder,
-          ),
-        );
+    for (const folder of new Set([...foldersToCreate, ...moves.map((move) => move.targetFolder)])) {
+      if (!isWithin(root, folder)) {
+        issues.push(issue('blocking', 'target-not-directory', '目标目录不在素材目录内', folder));
         continue;
       }
-      try {
-        const stats = await fs.lstat(folder);
-        if (stats.isSymbolicLink()) {
-          issues.push(issue('blocking', 'target-is-symlink', '目标目录变成了符号链接', folder));
-        } else if (!stats.isDirectory()) {
-          issues.push(issue('blocking', 'target-not-directory', '目标路径不再是目录', folder));
-        } else if (Number(stats.dev) !== Number(rootStats.dev)) {
-          issues.push(issue('blocking', 'cross-device', '目标目录不在同一文件系统', folder));
-        }
-      } catch (error) {
-        if (
-          (error as NodeJS.ErrnoException).code !== 'ENOENT' ||
-          !plannedFolders.has(folder)
-        ) {
-          issues.push(issue('blocking', 'target-not-directory', '目标目录状态已经变化', folder));
-        }
-      }
+      const inspected = await inspectTargetDirectory(root, folder, plannedFolders);
+      issues.push(...inspected.issues);
     }
 
     const sourceScope = new Set([root, ...sourceFolders]);
     for (const parent of new Set(moves.map((move) => path.dirname(move.source)))) {
       try {
+        await assertSourceChain(root, parent);
         const parentStats = await fs.lstat(parent);
         if (parentStats.isSymbolicLink() || !parentStats.isDirectory()) {
           issues.push(issue('blocking', 'changed-since-plan', '来源文件夹不再是真实目录', parent));
@@ -673,7 +689,7 @@ export class ClassificationService {
       const sourceInScope =
         operation === 'classify'
           ? sourceScope.has(sourceParent)
-          : sourceParent === root || isDirectChild(root, sourceParent);
+          : isWithin(root, sourceParent);
       if (!sourceInScope) {
         issues.push(
           issue('blocking', 'changed-since-plan', '来源文件不在预期目录中', move.source),
@@ -698,7 +714,7 @@ export class ClassificationService {
           );
         } else if (Number(sourceStats.dev) !== Number(rootStats.dev)) {
           issues.push(
-            issue('blocking', 'cross-device', '来源文件与导入目录不在同一文件系统', move.source),
+            issue('blocking', 'cross-device', '来源文件与素材目录不在同一文件系统', move.source),
           );
         }
       } catch {
@@ -746,6 +762,9 @@ export class ClassificationService {
       plan.moves,
       plan.foldersToCreate,
       plan.sourceFolders,
+      plan.keepEmptySourceFolders ?? true,
+      [],
+      plan.cleanupSourceFolders,
     );
   }
 
@@ -756,6 +775,9 @@ export class ClassificationService {
     moves: ClassificationMove[],
     foldersToCreate: string[],
     sourceFolders: readonly string[],
+    keepEmptySourceFolders = true,
+    restoredFolders: readonly RemovedSourceFolder[] = [],
+    cleanupSourceFolders: readonly string[] = sourceFolders,
   ): Promise<ClassificationExecutionResult> {
     if (this.running) {
       return {
@@ -815,18 +837,20 @@ export class ClassificationService {
         moves,
         completedMoveIds: [],
         createdFolders: [],
+        removedSourceFolders: [],
         phase: 'moving',
       };
       await writeJsonAtomic(this.recoveryPath, record);
 
-      for (const folder of foldersToCreate) {
-        await fs.mkdir(folder);
-        record.createdFolders.push(folder);
-        record.updatedAt = new Date().toISOString();
-        await writeJsonAtomic(this.recoveryPath, record);
-      }
-
+      const cleanupWarnings: ClassificationIssue[] = [];
       try {
+        for (const folder of foldersToCreate) {
+          await assertSourceChain(root, path.dirname(folder));
+          await fs.mkdir(folder, { mode: restoredFolders.find((item) => item.path === folder)?.mode });
+          record.createdFolders.push(folder);
+          record.updatedAt = new Date().toISOString();
+          await writeJsonAtomic(this.recoveryPath, record);
+        }
         for (const [index, move] of moves.entries()) {
           if (this.stopRequested) {
             throw new Error('用户要求停止并回滚');
@@ -843,6 +867,36 @@ export class ClassificationService {
           record.completedMoveIds.push(move.id);
           record.updatedAt = new Date().toISOString();
           await writeJsonAtomic(this.recoveryPath, record);
+        }
+        if (this.stopRequested) throw new Error('用户要求停止并回滚');
+        if (operation === 'classify' && !keepEmptySourceFolders) {
+          const targets = moves.map((move) => move.targetFolder).concat(foldersToCreate);
+          const candidates = [...cleanupSourceFolders].sort((a, b) => b.split(path.sep).length - a.split(path.sep).length);
+          for (const folder of candidates) {
+            if (this.stopRequested) throw new Error('用户要求停止并回滚');
+            if (folder === root || targets.some((target) => isWithin(folder, target))) continue;
+            let stats: Stats;
+            try {
+              await assertSourceChain(root, folder);
+              stats = await fs.lstat(folder);
+              if ((await fs.readdir(folder)).length > 0) continue;
+            } catch {
+              cleanupWarnings.push(issue('warning', 'source-cleanup-failed', '来源目录状态已变化，已保留该目录', folder));
+              continue;
+            }
+            // Persist intent before rmdir so recovery can restore a directory after a crash.
+            record.removedSourceFolders.push({ path: folder, mode: stats.mode & 0o777 });
+            await writeJsonAtomic(this.recoveryPath, record);
+            try {
+              await fs.rmdir(folder);
+            } catch (error) {
+              record.removedSourceFolders = record.removedSourceFolders.filter((item) => item.path !== folder);
+              if (!['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+                cleanupWarnings.push(issue('warning', 'source-cleanup-failed', '空来源目录无法清理，已保留', folder));
+              }
+            }
+            await writeJsonAtomic(this.recoveryPath, record);
+          }
         }
       } catch (error) {
         const rollbackSucceeded = await this.rollbackRecord(record);
@@ -862,6 +916,7 @@ export class ClassificationService {
           root,
           completedAt: new Date().toISOString(),
           moves,
+          removedSourceFolders: record.removedSourceFolders,
         };
         await writeJsonAtomic(this.undoPath, undo);
       } else {
@@ -878,8 +933,10 @@ export class ClassificationService {
       return {
         status: 'completed',
         moved: moves.length,
-        issues: [],
-        message: operation === 'classify' ? '归类完成' : '撤销完成',
+        issues: cleanupWarnings,
+        message: operation === 'classify'
+          ? `归类完成${record.removedSourceFolders.length ? `，已清理 ${record.removedSourceFolders.length} 个空来源文件夹` : ''}${cleanupWarnings.length ? '；部分来源目录已保留，请查看提示' : ''}`
+          : '撤销完成',
       };
     } finally {
       this.running = false;
@@ -892,6 +949,15 @@ export class ClassificationService {
     record.phase = 'rolling-back';
     record.updatedAt = new Date().toISOString();
     await writeJsonAtomic(this.recoveryPath, record);
+    try {
+      for (const folder of [...record.removedSourceFolders].sort((a, b) => a.path.split(path.sep).length - b.path.split(path.sep).length)) {
+        await assertSourceChain(record.root, path.dirname(folder.path));
+        if (!(await pathExists(folder.path))) await fs.mkdir(folder.path, { mode: folder.mode });
+        await assertSourceChain(record.root, folder.path);
+      }
+    } catch {
+      return false;
+    }
     const completed = new Set(record.completedMoveIds);
     const moves = record.moves.filter((move) => completed.has(move.id)).reverse();
 
@@ -905,6 +971,8 @@ export class ClassificationService {
         target: move.source,
       });
       try {
+        await assertSourceChain(record.root, path.dirname(move.source));
+        await assertSourceChain(record.root, path.dirname(move.target));
         if (!(await pathExists(move.target)) || (await pathExists(move.source))) {
           return false;
         }
@@ -919,6 +987,7 @@ export class ClassificationService {
 
     for (const folder of [...record.createdFolders].reverse()) {
       try {
+        await assertSourceChain(record.root, path.dirname(folder));
         await fs.rmdir(folder);
       } catch {
         // Only directories created by this operation are considered; non-empty ones stay.
@@ -968,7 +1037,12 @@ export class ClassificationService {
         identity,
       });
     }
-    return this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, [], []);
+    const foldersToRestore: string[] = [];
+    for (const folder of undo.removedSourceFolders) {
+      if (!(await pathExists(folder.path))) foldersToRestore.push(folder.path);
+    }
+    foldersToRestore.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
+    return this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, foldersToRestore, [], true, undo.removedSourceFolders);
   }
 
   async discardUndo(): Promise<void> {
