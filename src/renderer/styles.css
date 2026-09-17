@@ -1321,6 +1321,9 @@ select:focus {
   overflow: auto;
 }
 
+.diff-list__spacer { position: relative; }
+.diff-virtual-row { position: absolute; right: 0; left: 0; }
+
 .diff-row {
   position: relative;
   min-height: 136px;

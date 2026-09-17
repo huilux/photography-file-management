@@ -18,6 +18,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -135,17 +136,10 @@ function FileCell({
   );
 }
 
-const DiffRow = memo(function DiffRow({
-  row,
-  selected,
-  onSelect,
-  onOpen,
-  onDeleteSide,
-  deleteDisabled,
-  checkedPaths,
-  onToggleFile,
-}: {
+interface DiffRowProps {
   row: ReconcileRow;
+  position: number;
+  totalRows: number;
   selected: boolean;
   onSelect: (key: string) => void;
   onOpen: (row: ReconcileRow, filePath?: string) => void;
@@ -153,7 +147,20 @@ const DiffRow = memo(function DiffRow({
   deleteDisabled: boolean;
   checkedPaths: ReadonlySet<string>;
   onToggleFile: (filePath: string) => void;
-}) {
+}
+
+const DiffRow = memo(function DiffRow({
+  row,
+  position,
+  totalRows,
+  selected,
+  onSelect,
+  onOpen,
+  onDeleteSide,
+  deleteDisabled,
+  checkedPaths,
+  onToggleFile,
+}: DiffRowProps) {
   const copy = statusCopy[row.status];
   const StatusIcon = copy.icon;
   const deletableSides = (['A', 'B'] as const).filter(
@@ -162,6 +169,9 @@ const DiffRow = memo(function DiffRow({
   return (
     <article
       className={`diff-row diff-row--${row.status} ${selected ? 'is-selected' : ''}`}
+      role="listitem"
+      aria-posinset={position}
+      aria-setsize={totalRows}
       onClick={() => onSelect(row.key)}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.target === event.currentTarget) onOpen(row);
@@ -201,7 +211,7 @@ const DiffRow = memo(function DiffRow({
   );
 }, (previous, next) => {
   if (
-    previous.row !== next.row || previous.selected !== next.selected ||
+    previous.row !== next.row || previous.position !== next.position || previous.totalRows !== next.totalRows || previous.selected !== next.selected ||
     previous.deleteDisabled !== next.deleteDisabled || previous.onSelect !== next.onSelect ||
     previous.onOpen !== next.onOpen || previous.onDeleteSide !== next.onDeleteSide ||
     previous.onToggleFile !== next.onToggleFile
@@ -211,6 +221,148 @@ const DiffRow = memo(function DiffRow({
     (file) => previous.checkedPaths.has(file.path) === next.checkedPaths.has(file.path),
   );
 });
+
+const VIRTUAL_LIST_FALLBACK_HEIGHT = 640;
+
+function estimatedDiffRowHeight(row: ReconcileRow, narrow: boolean): number {
+  const sideHeight = (count: number) => count > 0
+    ? count * 118 + Math.max(0, count - 1) * 4 + 16
+    : row.status === 'only-a' || row.status === 'only-b' ? 134 : 16;
+  if (narrow) return 112 + sideHeight(row.filesA.length) + sideHeight(row.filesB.length);
+  return Math.max(136, sideHeight(row.filesA.length), sideHeight(row.filesB.length));
+}
+
+function rowAtOffset(offsets: number[], target: number): number {
+  let low = 0;
+  let high = offsets.length - 1;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (offsets[middle + 1] <= target) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+function MeasuredDiffRow({ top, rowProps, onHeight }: {
+  top: number;
+  rowProps: DiffRowProps;
+  onHeight: (key: string, height: number) => void;
+}) {
+  const elementRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const element = elementRef.current;
+    if (!element) return;
+    const measure = () => onHeight(rowProps.row.key, element.getBoundingClientRect().height || element.offsetHeight);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [onHeight, rowProps.row]);
+  return <div className="diff-virtual-row" ref={elementRef} style={{ top }}>
+    <DiffRow {...rowProps} />
+  </div>;
+}
+
+function VirtualReconcileRows({
+  rows,
+  resetKey,
+  selectedKey,
+  onSelect,
+  onOpen,
+  onDeleteSide,
+  deleteDisabled,
+  checkedPaths,
+  onToggleFile,
+}: {
+  rows: ReconcileRow[];
+  resetKey: string;
+  selectedKey: string;
+  onSelect: (key: string) => void;
+  onOpen: (row: ReconcileRow, filePath?: string) => void;
+  onDeleteSide: (row: ReconcileRow, side: 'A' | 'B') => void;
+  deleteDisabled: boolean;
+  checkedPaths: ReadonlySet<string>;
+  onToggleFile: (filePath: string) => void;
+}) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const measuredHeights = useRef(new Map<string, number>());
+  const lastWidth = useRef(0);
+  const [heightVersion, setHeightVersion] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(VIRTUAL_LIST_FALLBACK_HEIGHT);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [narrow, setNarrow] = useState(() => window.innerWidth <= 720);
+  const recordHeight = useCallback((key: string, height: number) => {
+    const rounded = Math.ceil(height);
+    if (rounded <= 0 || measuredHeights.current.get(key) === rounded) return;
+    measuredHeights.current.set(key, rounded);
+    setHeightVersion((version) => version + 1);
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = listRef.current;
+    if (!element) return;
+    const measure = () => {
+      const width = element.clientWidth;
+      if (width > 0 && lastWidth.current > 0 && width !== lastWidth.current) {
+        measuredHeights.current.clear();
+        setHeightVersion((version) => version + 1);
+      }
+      if (width > 0) lastWidth.current = width;
+      setViewportHeight(element.clientHeight || VIRTUAL_LIST_FALLBACK_HEIGHT);
+      setNarrow(window.innerWidth <= 720);
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(element);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+    setScrollTop(0);
+  }, [resetKey]);
+
+  const offsets = useMemo(() => {
+    const next = new Array<number>(rows.length + 1);
+    next[0] = 0;
+    for (let index = 0; index < rows.length; index += 1) {
+      next[index + 1] = next[index] + (measuredHeights.current.get(rows[index].key) ?? estimatedDiffRowHeight(rows[index], narrow));
+    }
+    return next;
+  }, [rows, narrow, heightVersion]);
+  const totalHeight = offsets[rows.length];
+  const clampedTop = Math.min(scrollTop, Math.max(0, totalHeight - viewportHeight));
+  const overscan = Math.max(400, viewportHeight);
+  const first = rowAtOffset(offsets, Math.max(0, clampedTop - overscan));
+  const last = Math.min(rows.length, rowAtOffset(offsets, clampedTop + viewportHeight + overscan) + 1);
+
+  useLayoutEffect(() => {
+    const element = listRef.current;
+    if (element && element.scrollTop > Math.max(0, totalHeight - viewportHeight)) {
+      element.scrollTop = Math.max(0, totalHeight - viewportHeight);
+      setScrollTop(element.scrollTop);
+    }
+  }, [totalHeight, viewportHeight]);
+
+  return <div className="diff-list" ref={listRef} role={rows.length ? 'list' : undefined} aria-label="目录对账结果"
+    onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
+    {rows.length === 0 ? <div className="inline-empty"><Search size={20} />当前筛选下没有素材项</div> :
+      <div className="diff-list__spacer" style={{ height: totalHeight }}>
+        {rows.slice(first, last).map((row, offset) => {
+          const index = first + offset;
+          return <MeasuredDiffRow key={row.key} top={offsets[index]} onHeight={recordHeight} rowProps={{
+            row, position: index + 1, totalRows: rows.length, selected: selectedKey === row.key,
+            onSelect, onOpen, onDeleteSide, deleteDisabled, checkedPaths, onToggleFile,
+          }} />;
+        })}
+      </div>}
+  </div>;
+}
 
 function ComparePreview({
   row,
@@ -617,20 +769,6 @@ export function ReconcileWorkspace({
     });
   }, [result, search, statusFilter, sort]);
 
-  const fileRows = useMemo(() => visibleRows.map((row) => (
-    <DiffRow
-      key={row.key}
-      row={row}
-      selected={selectedKey === row.key}
-      onSelect={setSelectedKey}
-      onOpen={openPreview}
-      onDeleteSide={requestRowDeletion}
-      deleteDisabled={deleting || loading}
-      checkedPaths={checkedPaths}
-      onToggleFile={toggleFile}
-    />
-  )), [visibleRows, selectedKey, requestRowDeletion, deleting, loading, checkedPaths, toggleFile, openPreview]);
-
   const sideSelections = useMemo(() => (['A', 'B'] as const).map((side) => {
     const filesOnSide = (rows: ReconcileRow[]) => rows
       .filter((row) => row.status !== 'matched')
@@ -784,16 +922,11 @@ export function ReconcileWorkspace({
             })}
           </div>
 
-          <div className="diff-list">
-            {visibleRows.length === 0 ? (
-              <div className="inline-empty">
-                <Search size={20} />
-                当前筛选下没有素材项
-              </div>
-            ) : (
-              fileRows
-            )}
-          </div>
+          <VirtualReconcileRows key={result.planId} rows={visibleRows}
+            resetKey={`${result.planId}\0${statusFilter}\0${sort}\0${search}`}
+            selectedKey={selectedKey} onSelect={setSelectedKey} onOpen={openPreview}
+            onDeleteSide={requestRowDeletion} deleteDisabled={deleting || loading}
+            checkedPaths={checkedPaths} onToggleFile={toggleFile} />
         </div>
       )}
 

@@ -122,6 +122,66 @@ test('大量文件下打开确认框不重绘文件卡片，勾选只更新受�
   }
 });
 
+test('大量对账结果只挂载视口附近的行，滚动后仍能处理视口外选择', async () => {
+  const count = 500;
+  const rows = Array.from({ length: count }, (_, index) => {
+    const name = `VIRTUAL_${String(index).padStart(4, '0')}`;
+    return {
+      ...result.rows[0], key: name, displayStem: name,
+      filesA: [{ ...result.rows[0].filesA[0], name: `${name}.JPG`, stem: name, path: `/a/${name}.JPG` }],
+    };
+  });
+  vi.mocked(window.photography.reconcile).mockResolvedValue({ ...result, rows, summary: { onlyA: count, onlyB: 0, matched: 0, conflicts: 0 } });
+  await click(button('开始对账'));
+  const list = document.querySelector<HTMLDivElement>('.diff-list')!;
+  expect(list.querySelectorAll('.diff-row').length).toBeLessThan(30);
+  await click(checkbox('选择 A 侧 VIRTUAL_0000.JPG'));
+  await act(async () => {
+    list.scrollTop = 420 * 136;
+    list.dispatchEvent(new Event('scroll', { bubbles: true }));
+  });
+  expect(list.querySelectorAll('.diff-row').length).toBeLessThan(30);
+  expect(checkbox('选择 A 侧 VIRTUAL_0420.JPG')).not.toBeNull();
+  expect(list.querySelector('[aria-label="选择 A 侧 VIRTUAL_0000.JPG"]')).toBeNull();
+  await click(button('删除 A 侧已选 1'));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('/a/VIRTUAL_0000.JPG');
+  await click(button('取消'));
+  await searchFor('VIRTUAL_0000');
+  expect(list.scrollTop).toBe(0);
+  expect(checkbox('选择 A 侧 VIRTUAL_0000.JPG').checked).toBe(true);
+});
+
+test('虚拟列表按实测高度排列较高的冲突行', async () => {
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains('diff-virtual-row')) {
+      const height = this.querySelector('.diff-row')?.textContent?.includes('TALL') ? 310 : 136;
+      return { height } as DOMRect;
+    }
+    return original.call(this);
+  });
+  try {
+    const file = result.rows[0].filesA[0];
+    vi.mocked(window.photography.reconcile).mockResolvedValue({
+      ...result,
+      rows: [
+        { ...result.rows[0], key: 'AAA_TALL', displayStem: 'AAA_TALL', status: 'conflict', filesA: [
+          { ...file, path: '/a/AAA_TALL.JPG', name: 'AAA_TALL.JPG' },
+          { ...file, path: '/a/AAA_TALL.JPEG', name: 'AAA_TALL.JPEG' },
+        ] },
+        { ...result.rows[0], key: 'BBB_NEXT', displayStem: 'BBB_NEXT', filesA: [{ ...file, path: '/a/BBB_NEXT.JPG', name: 'BBB_NEXT.JPG' }] },
+      ],
+      summary: { onlyA: 1, onlyB: 0, matched: 0, conflicts: 1 },
+    });
+    await click(button('开始对账'));
+    const next = [...document.querySelectorAll<HTMLElement>('.diff-virtual-row')]
+      .find((element) => element.querySelector('.diff-row')?.textContent?.includes('NEXT'));
+    expect(next?.style.top).toBe('310px');
+  } finally {
+    rect.mockRestore();
+  }
+});
+
 test('只删除 A 侧勾选的部分文件，保留未选中项和 B 侧选中项', async () => {
   await loadMultipleFiles();
   await click(checkbox('选择 A 侧 ONLY.JPG'));
