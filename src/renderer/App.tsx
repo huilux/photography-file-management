@@ -80,8 +80,8 @@ const navigation: Array<{
   {
     id: 'settings',
     label: '设置',
-    hint: '附属文件规则',
-    description: '调整附属文件识别规则，不改变磁盘上的素材。',
+    hint: '归类与附属规则',
+    description: '配置归类目录、代理识别和附属文件后缀。',
     shortcut: 'Alt 6',
     icon: Settings,
   },

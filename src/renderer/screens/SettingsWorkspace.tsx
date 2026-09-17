@@ -10,6 +10,7 @@ import type { AppPreferences } from '../../shared/contracts';
 import { DEFAULT_SIDECAR_EXTENSIONS } from '../../shared/media-formats';
 import { Button, Notice } from '../components/Ui';
 import { errorMessage, parseExtensionInput } from '../lib/format';
+import { ClassificationDefaultsSettings } from '../components/ClassificationDefaultsSettings';
 
 export function SettingsWorkspace({
   preferences,
@@ -23,6 +24,7 @@ export function SettingsWorkspace({
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [activeModule, setActiveModule] = useState<'classification' | 'sidecars'>('classification');
   const dirty = useMemo(
     () => [...extensions].sort().join('|') !== [...preferences.sidecarExtensions].sort().join('|'),
     [extensions, preferences.sidecarExtensions],
@@ -41,6 +43,12 @@ export function SettingsWorkspace({
       event.preventDefault();
       addDraft();
     }
+  }
+
+  function showModule(module: 'classification' | 'sidecars') {
+    setActiveModule(module);
+    const workspace = document.querySelector<HTMLElement>('.workspace--settings');
+    if (workspace) workspace.scrollTop = 0;
   }
 
   async function save() {
@@ -66,87 +74,110 @@ export function SettingsWorkspace({
 
   return (
     <div className="settings-layout">
-      <section className="settings-card">
-        <header>
-          <div className="settings-card__icon"><Paperclip size={20} /></div>
-          <div>
-            <span className="eyebrow">素材组关系</span>
-            <h2>附属文件后缀</h2>
-            <p>
-              这些文件不会作为独立素材展示或单独归类；识别到唯一主体后，会与主体保持同级并一起移动。
-            </p>
-          </div>
-        </header>
-
-        <div className="tag-editor">
-          <div className="tag-list">
-            {extensions.map((extension) => (
-              <span key={extension}>
-                .{extension.toLocaleLowerCase('en-US')}
-                <button
-                  aria-label={`删除 ${extension}`}
-                  onClick={() => {
-                    setExtensions((current) => current.filter((item) => item !== extension));
-                    setMessage('');
-                  }}
-                >
-                  <X size={13} />
-                </button>
-              </span>
-            ))}
-          </div>
-          <div className="tag-editor__input">
-            <input
-              value={draft}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                setError('');
-              }}
-              onKeyDown={handleKeyDown}
-              placeholder="输入后缀，例如 COS"
-            />
-            <Button tone="quiet" disabled={!draft.trim()} onClick={addDraft}>
-              <Plus size={16} />添加
-            </Button>
-          </div>
-          <small>开头的点会被忽略；保存时统一为大写，重复项不会再次添加。</small>
-        </div>
-
-        {error ? <Notice tone="danger">{error}</Notice> : null}
-        {message ? <Notice tone="success">{message}</Notice> : null}
-
-        <div className="settings-actions">
-          <Button
-            tone="quiet"
-            onClick={() => {
-              setExtensions(DEFAULT_SIDECAR_EXTENSIONS);
-              setMessage('');
-            }}
-          >
-            <RotateCcw size={16} />恢复默认值
-          </Button>
-          <Button tone={dirty ? 'primary' : 'quiet'} disabled={saving || !dirty} onClick={() => void save()}>
-            {dirty ? <Save size={16} /> : <Check size={16} />}
-            {saving ? '正在保存' : dirty ? '保存更改' : '已保存'}
-          </Button>
-        </div>
-      </section>
-
-      <aside className="settings-note">
-        <span className="eyebrow">第一版范围</span>
-        <h3>设置只管理识别规则</h3>
-        <p>
-          图片、RAW 和视频格式由应用内置识别。目录对账与重复扫描的参与后缀在各自工作区选择并记住。
-        </p>
-        <div>
-          <strong>默认值</strong>
-          <span>XMP · ACR · PP3</span>
-        </div>
-        <div>
-          <strong>不会发生</strong>
-          <span>保存设置不会移动、重命名或删除素材</span>
-        </div>
+      <aside className="settings-sidebar" aria-label="设置模块">
+        <div className="settings-sidebar__heading"><span className="eyebrow">应用设置</span><h2>按模块查看</h2></div>
+        <nav>
+          <button type="button" aria-pressed={activeModule === 'classification'} onClick={() => showModule('classification')}>
+            <strong>导入归类</strong><span>目录规则、用途与清理</span>
+          </button>
+          <button type="button" aria-pressed={activeModule === 'sidecars'} onClick={() => showModule('sidecars')}>
+            <strong>附属文件</strong><span>识别后缀与主体关系</span>
+          </button>
+        </nav>
+        <p>目录对账和重复检查的后缀范围，可在各自工作区调整。</p>
       </aside>
+      <main className="settings-main">
+        <div className="settings-module" hidden={activeModule !== 'classification'}>
+          <header className="settings-module__heading">
+            <span className="eyebrow">导入归类</span><h2>归类方式</h2>
+            <p>配置普通素材的目标目录、排除后缀、延时与代理，以及归类后是否保留空来源文件夹。</p>
+            <nav aria-label="导入归类设置项"><a href="#settings-classification-rules">目标目录规则</a><a href="#settings-exclusions">排除后缀</a><a href="#settings-purpose">延时与代理</a><a href="#settings-save">空目录与保存</a></nav>
+          </header>
+          <ClassificationDefaultsSettings preferences={preferences} setPreferences={setPreferences} />
+        </div>
+        <div className="settings-module" hidden={activeModule !== 'sidecars'}>
+          <header className="settings-module__heading"><span className="eyebrow">附属文件</span><h2>跟随主体的文件</h2><p>设置识别哪些后缀为附属文件。归类时，附属文件与对应的主体一起移动。</p></header>
+          <section className="settings-card settings-card--sidecars" id="settings-sidecars">
+            <header>
+              <div className="settings-card__icon"><Paperclip size={20} /></div>
+              <div>
+                <span className="eyebrow">素材组关系</span>
+                <h2>附属文件后缀</h2>
+                <p>
+                  这些文件不会作为独立素材展示或单独归类；识别到唯一主体后，会与主体保持同级并一起移动。
+                </p>
+              </div>
+            </header>
+
+            <div className="tag-editor">
+              <div className="tag-list">
+                {extensions.map((extension) => (
+                  <span key={extension}>
+                    .{extension.toLocaleLowerCase('en-US')}
+                    <button
+                      aria-label={`删除 ${extension}`}
+                      onClick={() => {
+                        setExtensions((current) => current.filter((item) => item !== extension));
+                        setMessage('');
+                      }}
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="tag-editor__input">
+                <input
+                  value={draft}
+                  onChange={(event) => {
+                    setDraft(event.target.value);
+                    setError('');
+                  }}
+                  onKeyDown={handleKeyDown}
+                  placeholder="输入后缀，例如 COS"
+                />
+                <Button tone="quiet" disabled={!draft.trim()} onClick={addDraft}>
+                  <Plus size={16} />添加
+                </Button>
+              </div>
+              <small>开头的点会被忽略；保存时统一为大写，重复项不会再次添加。</small>
+            </div>
+
+            {error ? <Notice tone="danger">{error}</Notice> : null}
+            {message ? <Notice tone="success">{message}</Notice> : null}
+
+            <div className="settings-actions">
+              <Button
+                tone="quiet"
+                onClick={() => {
+                  setExtensions(DEFAULT_SIDECAR_EXTENSIONS);
+                  setMessage('');
+                }}
+              >
+                <RotateCcw size={16} />恢复默认值
+              </Button>
+              <Button tone={dirty ? 'primary' : 'quiet'} disabled={saving || !dirty} onClick={() => void save()}>
+                {dirty ? <Save size={16} /> : <Check size={16} />}
+                {saving ? '正在保存' : dirty ? '保存更改' : '已保存'}
+              </Button>
+            </div>
+          </section>
+
+            <aside className="settings-note">
+              <span className="eyebrow">规则说明</span>
+              <h3>附属文件如何处理</h3>
+              <p>识别到唯一主体时，附属文件跟随主体移动。存在多个可能的主体时，归类计划会要求先确定它的归属。</p>
+            <div>
+              <strong>默认值</strong>
+              <span>XMP · ACR · PP3</span>
+            </div>
+            <div>
+              <strong>不会发生</strong>
+              <span>保存设置不会移动、重命名或删除素材</span>
+            </div>
+          </aside>
+        </div>
+      </main>
     </div>
   );
 }
