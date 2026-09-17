@@ -2110,79 +2110,74 @@ button.diff-file:hover {
   white-space: nowrap;
 }
 
-/* Classification */
-
-.classification-stepper {
-  position: relative;
+/* Shared progress for import and classification workflows. */
+.workflow-stepper {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow: hidden;
   margin: 0 0 16px;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-raised);
   box-shadow: var(--shadow-soft);
   list-style: none;
 }
 
-.classification-stepper::before {
-  display: none;
-}
-
-.classification-stepper li {
-  position: relative;
-  z-index: 1;
+.workflow-stepper li {
   display: flex;
-  min-height: 66px;
+  min-width: 0;
+  min-height: 64px;
   align-items: center;
-  justify-content: flex-start;
-  gap: 10px;
-  padding: 10px 16px;
+  gap: 11px;
+  padding: 10px 14px;
   border-right: 1px solid var(--line);
-  color: var(--faint);
-  font-size: 0.72rem;
+  color: var(--text-soft);
 }
-.classification-stepper li:last-child { border-right: 0; }
-.classification-stepper li > div { display: grid; min-width: 0; gap: 4px; }
-.classification-stepper li strong { font-size: 0.78rem; }
-.classification-stepper li small { color: var(--faint); font-size: 0.65rem; }
+.workflow-stepper li:last-child { border-right: 0; }
+.workflow-stepper__copy { display: grid; min-width: 0; gap: 2px; }
+.workflow-stepper strong { font-size: 0.8rem; font-weight: 600; line-height: 1.3; }
+.workflow-stepper small { color: var(--muted); font-size: 0.7rem; line-height: 1.35; }
 
-.classification-stepper li > span {
-  flex: 0 0 25px;
+.workflow-stepper__number {
   display: grid;
-  width: 25px;
-  height: 25px;
+  width: 27px;
+  height: 27px;
+  flex: 0 0 27px;
   place-items: center;
   border: 1px solid var(--line-strong);
   border-radius: 50%;
   color: var(--muted);
-  background: var(--surface);
+  background: var(--surface-soft);
   font-family: var(--mono);
-  font-size: 0.65rem;
+  font-size: 0.7rem;
 }
 
-.classification-stepper li.is-current {
-  color: var(--text);
-  background: var(--accent-soft);
+.workflow-stepper li.is-current {
+  background: linear-gradient(105deg,
+    color-mix(in srgb, var(--accent) 14%, var(--surface-raised)),
+    var(--surface-raised));
   box-shadow: inset 0 -2px var(--accent);
 }
 
-.classification-stepper li.is-current > span {
+.workflow-stepper li.is-current strong { color: var(--text); }
+.workflow-stepper li.is-current small { color: var(--text-soft); }
+.workflow-stepper li.is-current .workflow-stepper__number {
   border-color: var(--accent);
   color: var(--accent-contrast);
   background: var(--accent);
-  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
 }
 
-.classification-stepper li.is-complete {
-  color: var(--text-soft);
-}
-
-.classification-stepper li.is-complete > span {
-  border-color: var(--green-soft);
+.workflow-stepper li.is-complete .workflow-stepper__number {
+  border-color: color-mix(in srgb, var(--green) 36%, var(--line));
   color: var(--green);
-  background: color-mix(in srgb, var(--green) 10%, var(--surface));
+  background: var(--green-soft);
 }
+
+/* Classification */
 
 .undo-banner {
   display: flex;
@@ -3864,55 +3859,8 @@ button.diff-file:hover {
   min-width: 0;
   min-height: 0;
   height: 100%;
-  grid-template-rows: 28px auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: 12px;
-}
-
-.import-stepper {
-  display: grid;
-  margin: 0;
-  padding: 0 2px;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  list-style: none;
-}
-
-.import-stepper li {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--faint);
-}
-
-.import-stepper li::after {
-  height: 1px;
-  flex: 1;
-  margin-inline: 8px;
-  background: var(--line);
-  content: "";
-}
-
-.import-stepper li:last-child::after {
-  display: none;
-}
-
-.import-stepper span {
-  font-family: var(--mono);
-  font-size: 0.55rem;
-}
-
-.import-stepper strong {
-  font-size: 0.66rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.import-stepper .is-active {
-  color: var(--accent);
-}
-
-.import-stepper .is-active::after,
-.import-stepper .is-complete::after {
-  background: var(--accent-soft);
 }
 
 .import-workspace > .notice {
@@ -5374,9 +5322,12 @@ button.diff-file:hover {
     min-height: 260px;
   }
 
-  .classification-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .classification-stepper li { min-height: 52px; padding: 8px; border-bottom: 1px solid var(--line); }
-  .classification-stepper li small { display: none; }
+  .workflow-stepper { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workflow-stepper li { border-bottom: 1px solid var(--line); }
+  .workflow-stepper li:nth-child(2n) { border-right: 0; }
+  .workflow-stepper li:last-child,
+  .workflow-stepper li:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
+  .workflow-stepper li:last-child:nth-child(odd) { grid-column: 1 / -1; border-right: 0; }
   .source-folder-row__line { flex-wrap: wrap; }
   .source-folder-row__count { width: 100%; padding-left: 34px; }
 
@@ -5699,36 +5650,40 @@ button.diff-file:hover {
 
 /* Import keeps the path controls available without reserving a full row for them. */
 .import-workspace {
-  grid-template-rows: 28px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 .import-workspace.has-paths {
-  grid-template-rows: 28px auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
 }
 .import-workspace__topline {
-  display: flex;
+  display: grid;
   min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
 }
-.import-workspace__topline .import-stepper {
-  flex: 1;
-  min-width: 0;
-}
+.import-workspace__topline .workflow-stepper { margin: 0; }
 .import-path-toggle {
   display: inline-flex;
-  flex: 0 0 auto;
   align-items: center;
-  gap: 4px;
-  padding: 5px 6px;
-  border-radius: 5px;
-  color: var(--muted);
-  font-size: 0.68rem;
+  gap: 5px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text-soft);
+  background: var(--surface);
+  font-size: 0.72rem;
   white-space: nowrap;
 }
 .import-path-toggle:hover,
 .import-path-toggle:focus-visible {
-  color: var(--text);
-  background: var(--surface-raised);
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+@media (max-width: 720px) {
+  .import-workspace__topline { grid-template-columns: minmax(0, 1fr); }
+  .import-path-toggle { justify-self: end; }
 }
 
 /* A narrow separator provides mouse and keyboard width adjustment. */

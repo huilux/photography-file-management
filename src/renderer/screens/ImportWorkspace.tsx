@@ -23,6 +23,7 @@ import { ImportExecutionStep } from '../components/import/ImportExecutionStep';
 import { ImportPathStep } from '../components/import/ImportPathStep';
 import { ImportPlanStep } from '../components/import/ImportPlanStep';
 import { ImportSelectionStep } from '../components/import/ImportSelectionStep';
+import { WorkflowStepper, type WorkflowStep } from '../components/WorkflowStepper';
 import { Button, EmptyState, Notice, Spinner } from '../components/Ui';
 import { errorMessage, formatBytes } from '../lib/format';
 
@@ -34,6 +35,13 @@ export type ImportWorkspacePhase =
   | 'plan'
   | 'executing'
   | 'result';
+
+const importSteps: readonly WorkflowStep[] = [
+  { label: '选择路径', description: '设置来源与目标' },
+  { label: '挑选素材', description: '选择要复制的文件' },
+  { label: '检查计划', description: '核对复制明细' },
+  { label: '复制结果', description: '查看结果与下一步' },
+];
 
 interface ImportWorkspaceState {
   phase: ImportWorkspacePhase;
@@ -353,17 +361,7 @@ export function ImportWorkspace({
   return (
     <div className={`import-workspace import-workspace--${state.phase} ${showPaths ? 'has-paths' : ''}`}>
       <div className="import-workspace__topline">
-        <ol className="import-stepper" aria-label="素材导入步骤">
-          {['选择路径', '挑选素材', '检查计划', '复制结果'].map((label, index) => {
-            const step = index + 1;
-            return (
-              <li key={label} className={step === activeStep ? 'is-active' : step < activeStep ? 'is-complete' : ''}>
-                <span>{String(step).padStart(2, '0')}</span>
-                <strong>{label}</strong>
-              </li>
-            );
-          })}
-        </ol>
+        <WorkflowStepper steps={importSteps} currentStep={activeStep} label="素材导入步骤" />
         {canTogglePaths ? (
           <button
             type="button"

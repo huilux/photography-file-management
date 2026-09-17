@@ -1,12 +1,12 @@
 import { useClassificationViewport } from '../lib/useClassificationViewport';
 import { ClassificationPurposeEditor } from '../components/ClassificationPurposeEditor';
+import { WorkflowStepper, type WorkflowStep } from '../components/WorkflowStepper';
 import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, resolveClassificationPurpose } from '../../shared/classification-purpose';
 import type { ClassificationExclusion, ClassificationAssignment, ClassificationPurpose, TimeLapseGroup } from '../../shared/contracts';
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -126,29 +126,12 @@ function SourceFolderTree({
   );
 }
 
-function Stepper({ step }: { step: number }) {
-  const steps = ['选择目录', '归类规则', '检查计划', '执行结果'];
-  const descriptions = ['确定素材范围', '设置目标路径', '核对移动明细', '查看结果与撤销'];
-  return (
-    <ol className="classification-stepper" aria-label="导入归类步骤">
-      {steps.map((label, index) => {
-        const number = index + 1;
-        return (
-          <li
-            key={label}
-            aria-current={step === number ? 'step' : undefined}
-            className={`${step === number ? 'is-current' : ''} ${
-              step > number ? 'is-complete' : ''
-            }`}
-          >
-            <span>{step > number ? <Check size={14} /> : number}</span>
-            <div><strong>{label}</strong><small>{descriptions[index]}</small></div>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
+const classificationSteps: readonly WorkflowStep[] = [
+  { label: '选择目录', description: '确定素材范围' },
+  { label: '归类规则', description: '设置目标路径' },
+  { label: '检查计划', description: '核对移动明细' },
+  { label: '执行结果', description: '查看结果与撤销' },
+];
 
 function RuleEditor({
   rule,
@@ -539,7 +522,7 @@ export function ClassificationWorkspace({
 
   return (
     <>
-      <Stepper step={step} />
+      <WorkflowStepper steps={classificationSteps} currentStep={step} label="导入归类步骤" />
 
       {undo.available && step !== 4 ? (
         <div className="undo-banner">

@@ -43,6 +43,7 @@ afterEach(async () => { await act(async () => root.unmount()); document.body.rep
 
 test('parent selection cascades, partial selection remains visible, and planning includes the exact chosen scope', async () => {
   await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
+  expect(document.querySelector('[aria-label="导入归类步骤"]')?.classList.contains('workflow-stepper')).toBe(true);
   expect(document.body.textContent).toContain('素材目录');
   expect(document.body.textContent).not.toContain('相机导入目录');
   const parent = document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!;

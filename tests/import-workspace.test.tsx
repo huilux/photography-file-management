@@ -590,6 +590,11 @@ describe('mounted-media import workspace', () => {
       chooseDirectory: ReturnType<typeof vi.fn>;
       startImportScan: ReturnType<typeof vi.fn>;
     };
+    const steps = document.querySelector<HTMLOListElement>('[aria-label="素材导入步骤"]');
+    expect(steps?.classList.contains('workflow-stepper')).toBe(true);
+    expect(steps?.children).toHaveLength(4);
+    expect(steps?.querySelector('[aria-current="step"]')?.textContent).toContain('选择路径');
+    expect(steps?.textContent).toContain('设置来源与目标');
     await choosePathsAndScan(api);
 
     expect(api.startImportScan).toHaveBeenCalledWith({
@@ -610,6 +615,8 @@ describe('mounted-media import workspace', () => {
     await emit({ ...completeEvent(), scanId: '20202020-2020-4020-8020-202020202020' });
     expect(document.querySelector('.import-selection')).toBeNull();
     await emit(completeEvent());
+    expect(steps?.querySelector('[aria-current="step"]')?.textContent).toContain('挑选素材');
+    expect(steps?.querySelector('.is-complete')?.textContent).toContain('选择路径');
 
     const mp4Control = [...document.querySelectorAll<HTMLElement>('.import-extension-chip')]
       .find((item) => item.textContent?.includes('MP4'));
