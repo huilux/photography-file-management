@@ -1,3 +1,7 @@
+import { useClassificationViewport } from '../lib/useClassificationViewport';
+import { ClassificationPurposeEditor } from '../components/ClassificationPurposeEditor';
+import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, resolveClassificationPurpose } from '../../shared/classification-purpose';
+import type { ClassificationExclusion, ClassificationAssignment, ClassificationPurpose, TimeLapseGroup } from '../../shared/contracts';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -33,6 +37,7 @@ import type {
 } from '../../shared/contracts';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import { errorMessage, formatDate } from '../lib/format';
+import { DEFAULT_CLASSIFICATION_RULES, suggestClassificationRules } from '../../shared/classification-rules';
 
 function makeId(): string {
   return crypto.randomUUID();
@@ -48,46 +53,62 @@ function collectFolderPaths(nodes: SourceFolderNode[]): string[] {
   return paths;
 }
 
+function FolderCheckbox({ paths, selected, onToggle, name }: {
+  paths: string[]; selected: Set<string>; onToggle: () => void; name: string;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  const count = paths.filter((item) => selected.has(item)).length;
+  const partial = count > 0 && count < paths.length;
+  useEffect(() => { if (ref.current) ref.current.indeterminate = partial; }, [partial]);
+  return <input ref={ref} type="checkbox" aria-label={`选择 ${name} 及子文件夹`}
+    aria-checked={partial ? 'mixed' : count === paths.length}
+    checked={count === paths.length} onChange={onToggle} />;
+}
+
 function SourceFolderTree({
   nodes,
   selected,
   expanded,
   onToggle,
   onToggleExpand,
+  renderPurpose,
+  leadingRow,
 }: {
   nodes: SourceFolderNode[];
   selected: Set<string>;
   expanded: Set<string>;
   onToggle: (path: string) => void;
   onToggleExpand: (path: string) => void;
+  renderPurpose: (path: string) => React.ReactNode;
+  leadingRow?: React.ReactNode;
 }) {
   return (
     <ul className="source-folder-tree">
+      {leadingRow}
       {nodes.map((node) => (
         <li key={node.path} className="source-folder-row">
           <div className="source-folder-row__line">
             {node.children.length > 0 ? (
-              <IconButton
-                label={expanded.has(node.path) ? '收起子文件夹' : '展开子文件夹'}
+              <button
+                type="button"
+                className="source-folder-toggle"
+                aria-label={expanded.has(node.path) ? '收起子文件夹' : '展开子文件夹'}
+                aria-expanded={expanded.has(node.path)}
                 onClick={() => onToggleExpand(node.path)}
               >
-                {expanded.has(node.path) ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-              </IconButton>
+                {expanded.has(node.path) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              </button>
             ) : (
-              <span className="source-folder-row__spacer" />
+              <span className="source-folder-row__spacer" aria-hidden="true" />
             )}
             <label className="source-folder-row__select">
-              <input
-                type="checkbox"
-                checked={selected.has(node.path)}
-                onChange={() => onToggle(node.path)}
-              />
+              <FolderCheckbox paths={collectFolderPaths([node])} selected={selected}
+                onToggle={() => onToggle(node.path)} name={node.name} />
               <FolderInput size={15} />
-              <span>{node.name}</span>
+              <span title={node.path}>{node.name}</span>
             </label>
-            {node.fileCount > 0 ? (
-              <small className="source-folder-row__count">{node.fileCount} 个文件</small>
-            ) : null}
+            {renderPurpose(node.path)}
+            <small className="source-folder-row__count" title={`本层 ${node.fileCount} 个文件，不含子目录文件`} aria-label={`本层 ${node.fileCount} 个文件`}><strong>{node.fileCount.toLocaleString()}</strong><span>文件</span></small>
           </div>
           {expanded.has(node.path) && node.children.length > 0 ? (
             <SourceFolderTree
@@ -96,6 +117,7 @@ function SourceFolderTree({
               expanded={expanded}
               onToggle={onToggle}
               onToggleExpand={onToggleExpand}
+              renderPurpose={renderPurpose}
             />
           ) : null}
         </li>
@@ -106,19 +128,21 @@ function SourceFolderTree({
 
 function Stepper({ step }: { step: number }) {
   const steps = ['选择目录', '归类规则', '检查计划', '执行结果'];
+  const descriptions = ['确定素材范围', '设置目标路径', '核对移动明细', '查看结果与撤销'];
   return (
-    <ol className="classification-stepper">
+    <ol className="classification-stepper" aria-label="导入归类步骤">
       {steps.map((label, index) => {
         const number = index + 1;
         return (
           <li
             key={label}
+            aria-current={step === number ? 'step' : undefined}
             className={`${step === number ? 'is-current' : ''} ${
               step > number ? 'is-complete' : ''
             }`}
           >
             <span>{step > number ? <Check size={14} /> : number}</span>
-            <strong>{label}</strong>
+            <div><strong>{label}</strong><small>{descriptions[index]}</small></div>
           </li>
         );
       })}
@@ -144,19 +168,16 @@ function RuleEditor({
       <div className="rule-card__folder">
         <FolderInput size={18} />
         <label className="field">
-          <span>目标文件夹名称</span>
+          <span>目标目录路径</span>
           <input
             value={rule.folderName}
             onChange={(event) => onChange({ ...rule, folderName: event.target.value })}
-            placeholder="例如：成片 JPG"
+            placeholder="例如：JPG 或 Photo/JPG"
           />
         </label>
-        <IconButton label="删除这条规则" onClick={onRemove}>
-          <Trash2 size={17} />
-        </IconButton>
       </div>
       <div className="rule-card__extensions">
-        <span className="field-label">归入该文件夹的后缀</span>
+        <div className="rule-card__extensions-heading"><span className="field-label">文件后缀</span><small>已选 {rule.extensions.length} 种 · {available.filter((item) => rule.extensions.includes(item.extension)).reduce((total, item) => total + item.count, 0).toLocaleString()} 个文件</small></div>
         <div className="extension-checks">
           {available.map((item) => {
             const selected = rule.extensions.includes(item.extension);
@@ -187,6 +208,7 @@ function RuleEditor({
           })}
         </div>
       </div>
+      <div className="rule-card__actions"><IconButton label="删除这条规则" onClick={onRemove}><Trash2 size={17} /></IconButton></div>
     </article>
   );
 }
@@ -211,12 +233,13 @@ function ConfirmationDialog({
           这一步执行的是移动，不是复制或备份。开始前会重新检查每个来源、目标和文件身份。
         </p>
         <dl>
-          <div><dt>导入目录</dt><dd>{plan.root}</dd></div>
-          <div><dt>来源</dt><dd>{plan.sourceFolders.length + 1} 处（含导入目录第一层）</dd></div>
+          <div><dt>素材目录</dt><dd>{plan.root}</dd></div>
+          <div><dt>来源</dt><dd>{plan.sourceFolders.length + (plan.includeRootFiles === false ? 0 : 1)} 处（{plan.includeRootFiles === false ? '不含' : '含'}素材目录第一层）</dd></div>
           <div><dt>创建文件夹</dt><dd>{plan.summary.foldersToCreate}</dd></div>
           <div><dt>素材文件</dt><dd>{plan.summary.mediaMoves}</dd></div>
           <div><dt>跟随附属文件</dt><dd>{plan.summary.sidecarMoves}</dd></div>
           <div><dt>保持原位</dt><dd>{plan.summary.staying}</dd></div>
+          <div><dt>空来源文件夹</dt><dd>{plan.keepEmptySourceFolders === false ? '清理本次勾选且为空的目录' : '保留'}</dd></div>
         </dl>
         <div className="modal-actions">
           <Button tone="quiet" onClick={onCancel}>返回检查</Button>
@@ -244,9 +267,18 @@ export function ClassificationWorkspace({
   const [folderTree, setFolderTree] = useState<SourceFolderNode[]>([]);
   const [rootExtensions, setRootExtensions] = useState<ExtensionCount[]>([]);
   const [scanWarnings, setScanWarnings] = useState<ScanWarning[]>([]);
+  const [includeRootFiles, setIncludeRootFiles] = useState(true);
+  const exclusions = useMemo<ClassificationExclusion[]>(() => preferences.classification?.excludedExtensions?.length
+    ? [{ path: root, extensions: preferences.classification.excludedExtensions }] : [], [root, preferences.classification?.excludedExtensions]);
   const [selectedFolders, setSelectedFolders] = useState<Set<string>>(new Set());
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [assignments, setAssignments] = useState<ClassificationAssignment[]>([]);
+  const [timeLapseGroups, setTimeLapseGroups] = useState<TimeLapseGroup[]>([]);
+  const [activeFolder, setActiveFolder] = useState('');
+  const purposeConfig = preferences.classification?.purposeConfig ?? DEFAULT_PURPOSE_CONFIG;
   const [rules, setRules] = useState<ClassificationRule[]>([]);
+  const [keepEmptySourceFolders, setKeepEmptySourceFolders] = useState(preferences.classification?.keepEmptySourceFolders ?? true);
+  const [suggestionMessage, setSuggestionMessage] = useState('');
   const [plan, setPlan] = useState<ClassificationPlan | null>(null);
   const [resolutions, setResolutions] = useState<Record<string, string | null>>({});
   const [undo, setUndo] = useState<UndoSummary>({ available: false });
@@ -258,6 +290,8 @@ export function ClassificationWorkspace({
   const [confirming, setConfirming] = useState(false);
   const [undoConfirming, setUndoConfirming] = useState(false);
   const [error, setError] = useState('');
+  const workbenchRef = useRef<HTMLDivElement | null>(null);
+  useClassificationViewport(workbenchRef, step === 1 && !!root && !detecting);
   const loadedInitialRootRef = useRef<string | undefined>(undefined);
 
   const loadRoot = useCallback(async (directory: string) => {
@@ -269,12 +303,18 @@ export function ClassificationWorkspace({
         includeHidden: false,
       });
       setRoot(directory);
+      setActiveFolder(directory);
+      setAssignments([]);
+      setTimeLapseGroups([]);
       setFolderTree(scan.topLevelFolders);
       setRootExtensions(scan.rootExtensions);
       setScanWarnings(scan.warnings);
       setSelectedFolders(new Set());
-      setExpanded(new Set());
+      setIncludeRootFiles(true);
+      setExpanded(new Set(scan.topLevelFolders.map((folder) => folder.path)));
       setRules([]);
+      setResolutions({});
+      setSuggestionMessage('');
       setPlan(null);
       setStep(1);
     } catch (caught) {
@@ -297,7 +337,7 @@ export function ClassificationWorkspace({
   }, [initialRoot, loadRoot, onInitialRootConsumed]);
 
   async function chooseRoot() {
-    const choice = await window.photography.chooseDirectory('选择相机导入目录', root || undefined);
+    const choice = await window.photography.chooseDirectory('选择素材目录', root || undefined);
     if (!choice) return;
     await loadRoot(choice.path);
   }
@@ -310,21 +350,10 @@ export function ClassificationWorkspace({
   }
 
   function addSuggestedRules() {
-    const imageExtensions = available
-      .filter((item) => ['JPG', 'JPEG', 'JPE', 'PNG', 'TIF', 'TIFF', 'HEIC', 'HEIF'].includes(item.extension))
-      .map((item) => item.extension);
-    const videoExtensions = available
-      .filter((item) => ['MP4', 'MOV', 'MTS', 'M2TS', 'MKV', 'AVI', 'MXF'].includes(item.extension))
-      .map((item) => item.extension);
-    const used = new Set([...imageExtensions, ...videoExtensions]);
-    const rawExtensions = available
-      .filter((item) => !used.has(item.extension))
-      .map((item) => item.extension);
-    const suggestions: ClassificationRule[] = [];
-    if (imageExtensions.length) suggestions.push({ id: makeId(), folderName: 'JPG', extensions: imageExtensions });
-    if (rawExtensions.length) suggestions.push({ id: makeId(), folderName: 'RAW', extensions: rawExtensions });
-    if (videoExtensions.length) suggestions.push({ id: makeId(), folderName: '视频', extensions: videoExtensions });
+    const suggestions = suggestClassificationRules(available, preferences.classification?.defaultRules ?? DEFAULT_CLASSIFICATION_RULES)
+      .map((rule) => ({ ...rule, id: makeId() }));
     setRules(suggestions);
+    setSuggestionMessage(suggestions.length ? '已按设置中的默认规则生成，可继续修改本次规则。' : '当前素材没有匹配的默认规则，请添加规则或在设置中配置对应后缀。');
   }
 
   async function buildPlan(nextResolutions = resolutions) {
@@ -337,6 +366,8 @@ export function ClassificationWorkspace({
         sidecarExtensions: preferences.sidecarExtensions,
         sidecarResolutions: nextResolutions,
         sourceFolders: [...selectedFolders],
+        keepEmptySourceFolders,
+        assignments, timeLapseGroups, purposeConfig, includeRootFiles, exclusions,
       });
       setPlan(next);
       setStep(3);
@@ -364,6 +395,8 @@ export function ClassificationWorkspace({
       setExecution(result);
       if (result.status === 'completed' || result.status === 'rolled-back') {
         setStep(4);
+      } else {
+        setError([result.message, ...result.issues.map((item) => item.message)].join('；'));
       }
       setUndo(await window.photography.getUndoSummary());
     } catch (caught) {
@@ -401,35 +434,52 @@ export function ClassificationWorkspace({
     return map;
   }, [folderTree]);
 
-  const available = useMemo(() => {
-    const sidecarSet = new Set(preferences.sidecarExtensions);
-    const counts = new Map<string, number>();
-    const add = (extensions: ExtensionCount[]): void => {
-      for (const item of extensions) {
-        counts.set(item.extension, (counts.get(item.extension) ?? 0) + item.count);
+  const sourceSummary = useMemo(() => {
+    const sidecars = new Set(preferences.sidecarExtensions);
+    const counts: Record<ClassificationPurpose, Map<string, number>> = {
+      ordinary: new Map(), timelapse: new Map(), proxy: new Map(), skip: new Map(),
+    };
+    const groups = new Map<string, number>();
+    const add = (purpose: ClassificationPurpose, groupId: string | undefined, extension: string, amount: number) => {
+      if (sidecars.has(extension)) return;
+      counts[purpose].set(extension, (counts[purpose].get(extension) ?? 0) + amount);
+      if (purpose === 'timelapse' && groupId) groups.set(groupId, (groups.get(groupId) ?? 0) + amount);
+    };
+    const addDirectory = (directory: string, extensions: ExtensionCount[]) => {
+      const excluded = classificationExcludedExtensions(directory, exclusions);
+      const record = (purpose: ClassificationPurpose, groupId: string | undefined, extension: string, amount: number) => add(excluded.has(extension) ? 'skip' : purpose, groupId, extension, amount);
+      const base = resolveClassificationPurpose(root, directory, undefined, assignments, purposeConfig);
+      for (const item of extensions) record(base.purpose, base.timeLapseGroupId, item.extension, item.count);
+      for (const assignment of assignments) {
+        if (assignment.scope !== 'file' || assignment.path.slice(0, assignment.path.lastIndexOf('/')) !== directory) continue;
+        const name = assignment.path.split('/').at(-1)!;
+        const extension = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLocaleUpperCase('en-US') : '（无后缀）';
+        record(base.purpose, base.timeLapseGroupId, extension, -1);
+        record(assignment.purpose, assignment.timeLapseGroupId, extension, 1);
       }
     };
-    add(rootExtensions);
-    for (const folderPath of selectedFolders) {
-      const node = nodeByPath.get(folderPath);
-      if (node) {
-        add(node.extensions);
-      }
+    if (includeRootFiles) addDirectory(root, rootExtensions);
+    for (const folder of selectedFolders) {
+      const node = nodeByPath.get(folder);
+      if (node) addDirectory(folder, node.extensions);
     }
-    return [...counts.entries()]
-      .filter(([extension]) => extension !== '（无后缀）' && !sidecarSet.has(extension))
-      .map(([extension, count]) => ({ extension, count }))
-      .sort((a, b) => extensionCollator.compare(a.extension, b.extension));
-  }, [rootExtensions, selectedFolders, nodeByPath, preferences.sidecarExtensions]);
+    return { groups, categories: (['ordinary', 'timelapse', 'proxy', 'skip'] as const).map((purpose) => {
+      const extensions = [...counts[purpose]].filter(([, count]) => count > 0)
+        .map(([extension, count]) => ({ extension, count }))
+        .sort((a, b) => extensionCollator.compare(a.extension, b.extension));
+      return { purpose, extensions, count: extensions.reduce((sum, item) => sum + item.count, 0) };
+    }) };
+  }, [rootExtensions, selectedFolders, nodeByPath, preferences.sidecarExtensions, root, assignments, purposeConfig, includeRootFiles, exclusions]);
+  const available = sourceSummary.categories[0].extensions.filter((item) => item.extension !== '（无后缀）');
 
   function toggleFolder(folderPath: string): void {
+    const node = nodeByPath.get(folderPath);
+    if (!node) return;
+    const paths = collectFolderPaths([node]);
     setSelectedFolders((current) => {
       const next = new Set(current);
-      if (next.has(folderPath)) {
-        next.delete(folderPath);
-      } else {
-        next.add(folderPath);
-      }
+      const deselect = paths.every((item) => current.has(item));
+      for (const item of paths) { if (deselect) next.delete(item); else next.add(item); }
       return next;
     });
   }
@@ -459,12 +509,32 @@ export function ClassificationWorkspace({
     [rules],
   );
 
+  function renderPurpose(folderPath: string) {
+    const role = resolveClassificationPurpose(root, folderPath, undefined, assignments, purposeConfig);
+    const label = role.purpose === 'timelapse' ? `延时 · ${timeLapseGroups.find((group) => group.id === role.timeLapseGroupId)?.name ?? '未指定'}` : PURPOSE_LABELS[role.purpose];
+    const overrides = new Map<string, { purpose: ClassificationPurpose; label: string; count: number }>();
+    for (const item of assignments) {
+      if (item.scope !== 'file' || item.path.slice(0, item.path.lastIndexOf('/')) !== folderPath) continue;
+      const key = `${item.purpose}:${item.timeLapseGroupId ?? ''}`;
+      const entry = overrides.get(key);
+      if (entry) entry.count += 1;
+      else overrides.set(key, { purpose: item.purpose, count: 1, label: item.purpose === 'timelapse'
+        ? `延时 · ${timeLapseGroups.find((group) => group.id === item.timeLapseGroupId)?.name ?? '未指定'}` : PURPOSE_LABELS[item.purpose] });
+    }
+    const description = [`目录默认：${label}`, ...[...overrides.values()].map((item) => `单独设置：${item.label} · ${item.count} 个文件`)];
+    return <button type="button" className="purpose-badge" aria-label={`编辑 ${folderPath === root ? '素材目录' : folderPath.split('/').at(-1)} 的用途`} aria-pressed={activeFolder === folderPath} title={`${description.join('；')}；${role.reason}；点击编辑用途与文件`} onClick={() => setActiveFolder(folderPath)}>
+      <span className={`purpose-badge__tag purpose-badge--${role.purpose}`}>目录默认：{label}</span>
+      {[...overrides.entries()].map(([key, item]) => <span key={key} className={`purpose-badge__tag purpose-badge--${item.purpose}`}>单独设置：{item.label} · {item.count} 个文件</span>)}
+    </button>;
+  }
+
   const groupedMoves = useMemo(() => {
     const groups = new Map<string, ClassificationPlan['moves']>();
     for (const move of plan?.moves ?? []) {
-      groups.set(move.targetFolder, [...(groups.get(move.targetFolder) ?? []), move]);
+      const key = `${move.purposeLabel ?? '普通素材'} · ${move.targetFolder}`;
+      groups.set(key, [...(groups.get(key) ?? []), move]);
     }
-    return [...groups.entries()];
+    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [plan]);
 
   return (
@@ -497,60 +567,75 @@ export function ClassificationWorkspace({
       {step === 1 ? (
         <div className="classification-stage classification-source">
           {root || detecting ? (
-            <PathPicker label="相机导入目录" path={root} onChoose={() => void chooseRoot()} />
+            <PathPicker label="素材目录" path={root} onChoose={() => void chooseRoot()} />
           ) : null}
           {detecting ? (
             <div className="classification-detecting"><Spinner label="正在扫描来源结构" /></div>
           ) : root ? (
             <>
-              <div className="source-selection">
+              <div ref={workbenchRef} className="classification-purpose-layout"><div className="source-selection">
                 <div className="source-selection__root">
                   <FolderInput size={18} />
-                  <div>
-                    <strong>导入目录第一层（始终参与）</strong>
-                    <small>{rootExtensions.reduce((total, item) => total + item.count, 0)} 个散文件</small>
-                  </div>
+                  <div><strong>素材来源</strong><small>勾选参与归类，点击用途标签编辑</small></div>
                 </div>
-                {folderTree.length > 0 ? (
-                  <div className="source-selection__tree">
-                    <div className="source-selection__tree-head">
-                      <span className="eyebrow">勾选子文件夹作为额外来源</span>
-                      <div>
-                        <Button tone="quiet" onClick={selectAllFolders}>全选子文件夹</Button>
-                        <Button tone="quiet" onClick={clearFolders}>清空</Button>
+                <div className="source-selection__tree">
+                  <div className="source-selection__tree-head">
+                    <span className="source-selection__scope-count">{includeRootFiles ? '已选目录第一层 · ' : ''}已选 {selectedFolders.size} 个子目录</span>
+                    {folderTree.length > 0 ? <div>
+                      <Button tone="quiet" onClick={selectAllFolders}>全选子文件夹</Button>
+                      <Button tone="quiet" onClick={clearFolders}>清空</Button>
+                    </div> : null}
+                  </div>
+                  <p className="source-selection__legend">文件数仅统计本层 · 子目录可展开选择</p>
+                  <SourceFolderTree
+                    nodes={folderTree}
+                    selected={selectedFolders}
+                    expanded={expanded}
+                    onToggle={toggleFolder}
+                    onToggleExpand={toggleExpanded}
+                    renderPurpose={renderPurpose}
+                    leadingRow={<li className="source-folder-row source-folder-row--root">
+                      <div className="source-folder-row__line">
+                        <span className="source-folder-row__spacer" aria-hidden="true" />
+                        <label className="source-folder-row__select">
+                          <input type="checkbox" checked={includeRootFiles} onChange={(event) => setIncludeRootFiles(event.target.checked)} aria-label="选择目录第一层文件" />
+                          <FolderInput size={15} />
+                          <span title={root}>目录第一层</span>
+                        </label>
+                        {renderPurpose(root)}
+                        <small className="source-folder-row__count" title="仅目录第一层的文件，不含子目录文件" aria-label={`本层 ${rootExtensions.reduce((total, item) => total + item.count, 0)} 个文件`}><strong>{rootExtensions.reduce((total, item) => total + item.count, 0).toLocaleString()}</strong><span>文件</span></small>
                       </div>
-                    </div>
-                    <SourceFolderTree
-                      nodes={folderTree}
-                      selected={selectedFolders}
-                      expanded={expanded}
-                      onToggle={toggleFolder}
-                      onToggleExpand={toggleExpanded}
-                    />
-                  </div>
-                ) : null}
-              </div>
-              <div className="source-scan-summary">
-                <div>
-                  <span className="eyebrow">检测到的后缀</span>
-                  <strong>{available.reduce((total, item) => total + item.count, 0)} 个可归类文件</strong>
-                </div>
-                <div className="extension-checks extension-checks--static">
-                  {available.map((item) => (
-                    <span key={item.extension}><strong>{item.extension}</strong><small>{item.count}</small></span>
-                  ))}
+                    </li>}
+                  />
                 </div>
               </div>
+              <ClassificationPurposeEditor key={activeFolder} root={root} directory={activeFolder || root} selectedFolders={selectedFolders}
+                includeRootFiles={includeRootFiles} exclusions={exclusions}
+                sidecarExtensions={preferences.sidecarExtensions} assignments={assignments} groups={timeLapseGroups} config={purposeConfig}
+                onAssignments={setAssignments} onGroups={setTimeLapseGroups} />
+              </div>
+              <section className="source-purpose-summary" aria-label="已选来源用途统计">
+                <header><strong>已选素材概览</strong><small>随来源勾选和用途调整更新 · 数量不含附属文件，实际移动以计划为准</small></header>
+                <div className="source-purpose-summary__grid">
+                  {sourceSummary.categories.map(({ purpose, count, extensions }) => <div key={purpose} className={`source-purpose-summary__card source-purpose-summary__card--${purpose}`} aria-label={`${PURPOSE_LABELS[purpose]}统计`}>
+                    <span className="eyebrow">{PURPOSE_LABELS[purpose]}</span><strong>{count} 个文件</strong>
+                    <div className="extension-checks extension-checks--static">{extensions.map((item) => <span key={item.extension}><strong>{item.extension}</strong><small>{item.count}</small></span>)}</div>
+                    {purpose === 'timelapse' ? <div className="source-purpose-summary__groups">{timeLapseGroups.length ? timeLapseGroups.map((group) => <div key={group.id}><span>{group.name}</span><small>{Math.max(0, sourceSummary.groups.get(group.id) ?? 0)} 个文件 · {group.splitFormats ? 'JPG / RAW 分目录' : '同组存放'}</small></div>) : <small>尚未创建延时组</small>}</div> : null}
+                    {purpose === 'proxy' ? <small className="source-purpose-summary__target">目标：{purposeConfig.proxyTarget}</small> : null}
+                    {purpose === 'skip' ? <small>保持原位，不参与归类</small> : null}
+                  </div>)}
+                </div>
+              </section>
               {scanWarnings.length > 0 ? (
                 <Notice tone="warning">
                   有 {scanWarnings.length} 项被跳过：{scanWarnings.slice(0, 3).map((item) => item.path).join('、')}{scanWarnings.length > 3 ? ` 等 ${scanWarnings.length} 项` : ''}
                 </Notice>
               ) : null}
               <Notice>
-                处理范围：导入目录第一层散文件 + 你勾选的来源文件夹的直接文件；未勾选文件夹、隐藏文件和符号链接不进入计划。归类后保留空的来源子文件夹。
+                勾选父文件夹会包含全部子目录，可再取消个别子目录。目录第一层可单独取消；排除后缀的文件保持原位，隐藏文件与符号链接会跳过。
               </Notice>
               <div className="stage-actions">
-                <Button tone="primary" disabled={available.length === 0} onClick={() => setStep(2)}>
+                <Button tone="primary" disabled={(!includeRootFiles || rootExtensions.length === 0) && selectedFolders.size === 0} onClick={() => setStep(2)}>
                   配置归类规则<ArrowRight size={17} />
                 </Button>
               </div>
@@ -558,8 +643,8 @@ export function ClassificationWorkspace({
           ) : (
             <EmptyState
               icon={<FileInput />}
-              title="选择刚从相机导入的目录"
-              action={<Button tone="primary" onClick={() => void chooseRoot()}><FolderInput size={17} />选择导入目录</Button>}
+              title="选择需要归类的素材目录"
+              action={<Button tone="primary" onClick={() => void chooseRoot()}><FolderInput size={17} />选择素材目录</Button>}
             >
               应用会先统计当前层的文件后缀。此时不会创建文件夹，也不会移动任何素材。
             </EmptyState>
@@ -568,24 +653,26 @@ export function ClassificationWorkspace({
       ) : null}
 
       {step === 2 ? (
-        <div className="classification-stage">
+        <div className="classification-stage classification-rules-stage">
           <div className="stage-heading">
             <div>
               <span className="eyebrow">归类规则</span>
-              <h2>给每组后缀指定文件夹名称</h2>
-              <p>文件夹名称完全由你输入；一个后缀只能属于一条规则。</p>
+              <h2>设置素材归入的目录</h2>
+              <p>目标路径相对于素材目录，用 / 分隔层级，例如 Photo/JPG。每个后缀只归入一个目录，默认规则可在设置中配置。</p>
             </div>
             <div>
               {rules.length === 0 ? <Button tone="quiet" onClick={addSuggestedRules}>生成可编辑的建议</Button> : null}
               <Button tone="secondary" onClick={addRule}><Plus size={16} />添加规则</Button>
             </div>
           </div>
+          <Notice>延时组归入 {purposeConfig.timeLapseTarget}，代理归入 {purposeConfig.proxyTarget}；下方后缀规则只处理普通素材。可返回来源选择修改用途。</Notice>
+          {suggestionMessage ? <Notice>{suggestionMessage}</Notice> : null}
           {rules.length === 0 ? (
             <EmptyState icon={<FolderPlus />} title="还没有归类规则">
               添加规则后，输入文件夹名称并勾选要归入其中的后缀。未选中的文件会保持原位。
             </EmptyState>
           ) : (
-            <div className="rule-list">
+            <div className="rule-list" aria-label="普通素材归类规则">
               {rules.map((rule) => (
                 <RuleEditor
                   key={rule.id}
@@ -598,11 +685,15 @@ export function ClassificationWorkspace({
               ))}
             </div>
           )}
+          <label className="classification-cleanup-option">
+            <input type="checkbox" checked={keepEmptySourceFolders} onChange={(event) => setKeepEmptySourceFolders(event.target.checked)} />
+            <span><strong>归类后保留空的来源文件夹</strong><small>取消后，仅清理本次勾选且已为空的来源目录；撤销会恢复目录结构。</small></span>
+          </label>
           <div className="stage-actions stage-actions--split">
             <Button tone="quiet" onClick={() => setStep(1)}><ArrowLeft size={17} />返回选择目录</Button>
             <Button
               tone="primary"
-              disabled={planning || rules.length === 0}
+              disabled={planning}
               onClick={() => void buildPlan()}
             >
               {planning ? <Spinner label="生成移动计划" /> : <>检查移动计划<ArrowRight size={17} /></>}
@@ -613,35 +704,31 @@ export function ClassificationWorkspace({
 
       {step === 3 && plan ? (
         <div className="classification-stage plan-stage">
+          <header className={`plan-verdict ${plan.summary.blocking ? 'plan-verdict--blocking' : plan.issues.length ? 'plan-verdict--warning' : 'plan-verdict--ready'}`}>
+            {plan.summary.blocking ? <CircleAlert size={24} /> : plan.issues.length ? <AlertTriangle size={24} /> : <ShieldCheck size={24} />}
+            <div><h2>{plan.summary.blocking ? `有 ${plan.summary.blocking} 项问题需要处理` : plan.issues.length ? '请先核对提醒与移动明细' : '计划检查完成，请核对移动明细'}</h2><p>{plan.summary.blocking ? '解决下方阻止项后，才能开始归类。当前文件尚未移动。' : '当前文件尚未移动，确认来源与目标后再开始归类。'}</p></div>
+          </header>
+          <nav className="plan-navigation" aria-label="计划内容定位">
+            {plan.issues.length ? <Button tone="quiet" onClick={() => document.getElementById('classification-plan-issues')?.scrollIntoView({ block: 'start' })}>查看问题 · {plan.issues.length}</Button> : null}
+            <Button tone="quiet" onClick={() => document.getElementById('classification-plan-moves')?.scrollIntoView({ block: 'start' })}>移动明细 · {plan.moves.length}</Button>
+            {plan.staying.length ? <Button tone="quiet" onClick={() => { const section = document.getElementById('classification-plan-staying') as HTMLDetailsElement | null; if (section) { section.open = true; section.scrollIntoView({ block: 'start' }); } }}>保持原位 · {plan.staying.length}</Button> : null}
+          </nav>
+          <p className="classification-plan-policy">目录第一层：{plan.includeRootFiles === false ? '未勾选，不参与' : '参与归类'}；后缀排除：{plan.exclusions?.length ? plan.exclusions.map((item) => `${item.path.slice(root.length + 1) || '整个素材目录'} → ${item.extensions.join('、')}`).join('；') : '无'}</p>
+          <p className="classification-plan-policy">空来源文件夹：{plan.keepEmptySourceFolders === false ? '归类成功后清理，撤销时恢复' : '保留'}</p>
           <div className="plan-summary">
             <div><span>创建文件夹</span><strong>{plan.summary.foldersToCreate}</strong></div>
-            <div><span>素材移动</span><strong>{plan.summary.mediaMoves}</strong></div>
+            <div className="plan-summary__moving"><span>素材移动</span><strong>{plan.summary.mediaMoves}</strong></div>
             <div><span>附属跟随</span><strong>{plan.summary.sidecarMoves}</strong></div>
-            <div><span>保持原位</span><strong>{plan.summary.staying}</strong></div>
+            <div className="plan-summary__staying"><span>保持原位</span><strong>{plan.summary.staying}</strong></div>
             <div className={plan.summary.blocking ? 'has-blocking' : ''}><span>阻止项</span><strong>{plan.summary.blocking}</strong></div>
           </div>
 
-          {plan.sourceFolders.length > 0 ? (
-            <details className="plan-sources">
-              <summary>
-                <ChevronDown size={16} />
-                <FolderInput size={17} />
-                <strong>来源文件夹</strong>
-                <span>{plan.sourceFolders.length} 处</span>
-              </summary>
-              <div>
-                {plan.sourceFolders.map((folder) => (
-                  <div className="plan-file" key={folder}><FolderInput size={14} /><span>{folder}</span></div>
-                ))}
-              </div>
-            </details>
-          ) : null}
-
-          {plan.issues.map((item) => (
+          {plan.issues.length ? <section id="classification-plan-issues" className="plan-issues" aria-label="计划问题"><h3>需要处理与核对</h3>
+          {[...plan.issues].sort((a, b) => Number(b.severity === 'blocking') - Number(a.severity === 'blocking')).map((item) => (
             <div key={item.id} className={`plan-issue plan-issue--${item.severity}`}>
               {item.severity === 'blocking' ? <CircleAlert size={18} /> : <AlertTriangle size={18} />}
               <div>
-                <strong>{item.message}</strong>
+                <span className="plan-issue__severity">{item.severity === 'blocking' ? '阻止执行' : '需要留意'}</span><strong>{item.message}</strong>
                 {item.path ? <code>{item.path}</code> : null}
                 {item.code === 'ambiguous-sidecar' && item.path && item.candidates ? (
                   <div className="sidecar-resolution">
@@ -659,31 +746,51 @@ export function ClassificationWorkspace({
               </div>
             </div>
           ))}
+          </section> : null}
+          <div className="plan-purpose-summary" aria-label="按用途汇总（含附属文件）">
+            {(['ordinary', 'timelapse', 'proxy'] as const).map((purpose) => <div key={purpose} className={`plan-purpose--${purpose}`}><span>{PURPOSE_LABELS[purpose]}</span><strong>{plan.moves.filter((move) => (move.purpose ?? 'ordinary') === purpose).length} 个文件</strong></div>)}
+            <div className="plan-purpose--skip"><span>保持原位</span><strong>{plan.staying.length} 个文件</strong></div>
+          </div>
+          {plan.sourceFolders.length > 0 ? (
+            <details className="plan-sources">
+              <summary>
+                <ChevronDown size={16} />
+                <FolderInput size={17} />
+                <strong>来源文件夹</strong>
+                <span>{plan.sourceFolders.length} 处</span>
+              </summary>
+              <div>
+                {plan.sourceFolders.map((folder) => (
+                  <div className="plan-file" key={folder}><FolderInput size={14} /><span>{folder}</span></div>
+                ))}
+              </div>
+            </details>
+          ) : null}
 
-          <div className="plan-tree">
+
+
+          <div className="plan-tree" id="classification-plan-moves"><h3 className="plan-section-title">移动明细 <small>按用途与目标目录分组 · 路径相对于素材目录</small></h3>
             {groupedMoves.map(([folder, moves]) => (
-              <details key={folder} open>
+              <details key={folder} open className={`plan-move-group plan-purpose--${moves[0]?.purpose ?? 'ordinary'}`}>
                 <summary>
                   <ChevronDown size={16} />
                   <FolderPlus size={17} />
-                  <strong>{folder.split('/').at(-1)}</strong>
+                  <strong><span className="plan-group-purpose">{moves[0]?.purposeLabel ?? '普通素材'}</span><span className="plan-group-target">{moves[0]?.targetFolder.slice(root.length + 1)}</span></strong>
                   <span>{moves.length} 个文件</span>
                 </summary>
                 <div>
                   {moves.map((move) => (
-                    <div className={`plan-file plan-file--${move.kind}`} key={move.id}>
-                      {move.kind === 'sidecar' ? <Paperclip size={15} /> : <FileInput size={15} />}
-                      <span>{move.source.split('/').at(-1)}</span>
-                      {move.kind === 'sidecar' ? <small>附属 · 跟随 {move.follows?.split('/').at(-1)}</small> : <small>主体素材</small>}
-                      <ArrowRight size={14} />
-                      <code>{move.target}</code>
+                    <div className={`plan-transfer plan-transfer--${move.kind}`} key={move.id}>
+                      <div className="plan-transfer__source"><span className="plan-transfer__label">{move.kind === 'sidecar' ? <Paperclip size={14} /> : <FileInput size={14} />}来源{move.kind === 'sidecar' ? ' · 附属文件' : ''}</span><code title={move.source}>{move.source.slice(root.length + 1)}</code><small>{move.kind === 'sidecar' ? `跟随 ${move.follows?.split('/').at(-1)}` : move.purposeReason ?? '普通后缀规则'}</small></div>
+                      <ArrowRight size={16} className="plan-transfer__arrow" aria-hidden="true" />
+                      <div className="plan-transfer__target"><span className="plan-transfer__label">目标</span><code title={move.target}>{move.target.slice(root.length + 1)}</code></div>
                     </div>
                   ))}
                 </div>
               </details>
             ))}
             {plan.staying.length > 0 ? (
-              <details>
+              <details id="classification-plan-staying" className="plan-staying">
                 <summary>
                   <ChevronDown size={16} />
                   <RotateCcw size={17} />
@@ -730,6 +837,7 @@ export function ClassificationWorkspace({
           </div>
           <span className="eyebrow">执行结果</span>
           <h2>{execution?.message ?? '操作完成'}</h2>
+          {execution?.issues.map((item) => <Notice key={item.id} tone="warning">{item.message}{item.path ? `：${item.path}` : ''}</Notice>)}
           <p>
             {execution?.status === 'completed'
               ? `已移动 ${execution.moved} 个文件，恢复日志已安全关闭。`
@@ -747,6 +855,7 @@ export function ClassificationWorkspace({
               setPlan(null);
               setExecution(null);
               setProgress(null);
+              if (root) void loadRoot(root);
             }}
           >
             归类另一批素材
@@ -767,7 +876,7 @@ export function ClassificationWorkspace({
             <p>
               将重新检查 {undo.moveCount ?? 0} 个文件的当前位置、原位置和身份；遇到占用或变化时不会覆盖。
             </p>
-            <dl><div><dt>导入目录</dt><dd>{undo.root}</dd></div><div><dt>归类完成时间</dt><dd>{formatDate(undo.completedAt)}</dd></div></dl>
+            <dl><div><dt>素材目录</dt><dd>{undo.root}</dd></div><div><dt>归类完成时间</dt><dd>{formatDate(undo.completedAt)}</dd></div></dl>
             <div className="modal-actions">
               <Button tone="quiet" onClick={() => setUndoConfirming(false)}>取消</Button>
               <Button tone="primary" onClick={() => void executeUndo()}><Undo2 size={17} />检查并撤销</Button>

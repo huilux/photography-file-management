@@ -1,0 +1,35 @@
+/** @vitest-environment jsdom */
+import { act, useRef } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, test, vi } from 'vitest';
+import { useClassificationViewport } from '../src/renderer/lib/useClassificationViewport';
+
+test('focuses once, responds to usable viewport changes, and does not pull users back from the overview', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  let height = 680; let width = 960; let resize = () => {};
+  vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} });
+  const host = document.body.appendChild(document.createElement('div')); host.className = 'workspace';
+  Object.defineProperty(host, 'clientHeight', { get: () => height });
+  host.getBoundingClientRect = () => ({ top: 80 } as DOMRect);
+  const reactRoot = createRoot(host);
+  function Harness({ active }: { active: boolean }) {
+    const ref = useRef<HTMLDivElement | null>(null);
+    useClassificationViewport(ref, active);
+    return <div ref={(element) => { ref.current = element; if (element) element.getBoundingClientRect = () => ({ top: 80 + 240 - host.scrollTop, width } as DOMRect); }} />;
+  }
+  try {
+    await act(async () => reactRoot.render(<Harness active={false} />));
+    expect(host.scrollTop).toBe(0);
+    await act(async () => reactRoot.render(<Harness active />));
+    const panel = host.firstElementChild as HTMLElement;
+    expect(host.scrollTop).toBe(228);
+    expect(panel.style.getPropertyValue('--classification-viewport-height')).toBe('656px');
+    expect(panel.dataset.stacked).toBe('false');
+    height = 430; width = 640; await act(async () => resize());
+    expect(panel.style.getPropertyValue('--classification-viewport-height')).toBe('406px');
+    expect(panel.dataset.stacked).toBe('true');
+    host.scrollTop = 900; height = 500; await act(async () => resize());
+    expect(host.scrollTop).toBe(900);
+    expect(panel.style.getPropertyValue('--classification-viewport-height')).toBe('476px');
+  } finally { await act(async () => reactRoot.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});

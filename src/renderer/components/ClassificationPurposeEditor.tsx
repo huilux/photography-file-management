@@ -1,0 +1,211 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { BrowserFile, ClassificationExclusion, ClassificationAssignment, ClassificationPurpose, ClassificationPurposeConfig, TimeLapseGroup } from '../../shared/contracts';
+import { classificationExcludedExtensions, PURPOSE_LABELS, resolveClassificationPurpose, validateTimeLapseGroups, withinFolder } from '../../shared/classification-purpose';
+import { Button, Notice, Spinner } from './Ui';
+import { Thumbnail } from './Thumbnail';
+import { FilePreviewDialog } from './FilePreviewDialog';
+import { errorMessage, formatDate, naturalCollator } from '../lib/format';
+
+export function ClassificationPurposeEditor({ root, directory, selectedFolders, sidecarExtensions, assignments, groups, config, onAssignments, onGroups, includeRootFiles = true, exclusions = [] }: {
+  includeRootFiles?: boolean; exclusions?: ClassificationExclusion[];
+  root: string; directory: string; selectedFolders: Set<string>; sidecarExtensions: string[];
+  assignments: ClassificationAssignment[]; groups: TimeLapseGroup[]; config: ClassificationPurposeConfig;
+  onAssignments: (next: ClassificationAssignment[]) => void; onGroups: (next: TimeLapseGroup[]) => void;
+}) {
+  const [scope, setScope] = useState<'folder' | 'selected' | 'files'>('folder');
+  const [choice, setChoice] = useState(() => {
+    const role = resolveClassificationPurpose(root, directory, undefined, assignments, config);
+    return role.purpose === 'timelapse' ? `group:${role.timeLapseGroupId}` : role.purpose;
+  });
+  const [name, setName] = useState('');
+  const [splitFormats, setSplitFormats] = useState(true);
+  const [layout, setLayout] = useState<TimeLapseGroup['layout']>('preserve');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [listing, setListing] = useState<BrowserFile[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [showFiles, setShowFiles] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const anchor = useRef<string | undefined>(undefined);
+  const [sort, setSort] = useState<'name' | 'capture' | 'modified'>('name');
+  const [times, setTimes] = useState<Record<string, number | null>>({});
+  const [readingTimes, setReadingTimes] = useState(false);
+  const [page, setPage] = useState(0);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [editingGroup, setEditingGroup] = useState<string | null>(null);
+  const current = resolveClassificationPurpose(root, directory, undefined, assignments, config);
+  const inScope = directory === root ? includeRootFiles : selectedFolders.has(directory);
+  const effectiveExclusions = useMemo(() => classificationExcludedExtensions(directory, exclusions), [directory, exclusions]);
+  const editorRef = useRef<HTMLElement | null>(null);
+  const groupFormRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if ((choice === 'new' || editingGroup) && editorRef.current && groupFormRef.current) {
+      const editor = editorRef.current; const form = groupFormRef.current;
+      if (form.getBoundingClientRect().top < editor.getBoundingClientRect().top || form.getBoundingClientRect().bottom > editor.getBoundingClientRect().bottom) {
+        editor.scrollTop += form.getBoundingClientRect().top - editor.getBoundingClientRect().top - 16;
+      }
+    }
+  }, [choice, editingGroup]);
+
+  useEffect(() => {
+    if (!showFiles) return;
+    let active = true;
+    setLoading(true); setLoaded(false); setError(''); setPage(0); anchor.current = undefined; setPreview(null);
+    void window.photography.listDirectory(directory, sidecarExtensions).then((result) => {
+      if (!active) return;
+      const files = result.files.filter((file) => !file.name.startsWith('.'));
+      const previous = new Map(listing.map((file) => [file.path, file.identity]));
+      const valid = new Set(files.filter((file) => {
+        const identity = previous.get(file.path);
+        return identity && identity.dev === file.identity.dev && identity.ino === file.identity.ino && identity.size === file.identity.size && identity.mtimeMs === file.identity.mtimeMs;
+      }).map((file) => file.path));
+      setChosen((current) => new Set([...current].filter((path) => valid.has(path))));
+      setListing(files); setLoaded(true);
+      if (result.warnings.length) setError(`部分文件无法读取：${result.warnings.map((item) => item.reason).join('；')}`);
+    }).catch((caught) => { if (active) { setListing([]); setChosen(new Set()); setError(errorMessage(caught)); } })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [directory, sidecarExtensions, showFiles]);
+
+  useEffect(() => {
+    if (sort !== 'capture' || !loaded || !showFiles) { setReadingTimes(false); return; }
+    let active = true; let index = 0;
+    const values: Record<string, number | null> = {};
+    setReadingTimes(true);
+    const worker = async () => {
+      while (active && index < listing.length) {
+        const file = listing[index++];
+        try {
+          const metadata = await window.photography.getMetadata(file.path);
+          const raw = metadata.summary.find((item) => item.label === '拍摄时间')?.value;
+          const value = raw ? new Date(raw.replace(/^(\d{4}):(\d{2}):(\d{2})/u, '$1-$2-$3')).getTime() : NaN;
+          values[file.path] = Number.isFinite(value) ? value : null;
+        } catch { values[file.path] = null; }
+      }
+    };
+    void Promise.all([worker(), worker(), worker(), worker()]).then(() => {
+      if (active) { setTimes(values); setReadingTimes(false); setPage(0); anchor.current = undefined; }
+    });
+    return () => { active = false; };
+  }, [sort, listing, loaded, showFiles]);
+
+  const ordered = useMemo(() => [...listing].sort((a, b) => {
+    if (sort === 'modified') return a.mtimeMs - b.mtimeMs || naturalCollator.compare(a.name, b.name);
+    if (sort === 'capture') {
+      const left = times[a.path] ?? Infinity; const right = times[b.path] ?? Infinity;
+      if (left !== right) return left - right;
+    }
+    return naturalCollator.compare(a.name, b.name);
+  }), [listing, sort, times]);
+  const eligiblePaths = new Set(ordered.filter((file) => !effectiveExclusions.has(file.extension)).map((file) => file.path));
+  const selectedFiles = [...chosen].filter((path) => eligiblePaths.has(path));
+  const paths = scope === 'folder' ? [directory] : scope === 'selected' ? [...selectedFolders] : selectedFiles;
+  const canApply = paths.length > 0 && (scope !== 'files' || (inScope && loaded && !loading && !readingTimes && showFiles));
+
+  function apply(value: string, groupId?: string) {
+    if (!canApply || value === 'new') return;
+    const targetScope: ClassificationAssignment['scope'] = scope === 'files' ? 'file' : scope === 'folder' && directory === root ? 'directory' : 'folder';
+    const targetPaths = new Set(paths);
+    const next = assignments.filter((item) => !(item.scope === targetScope && targetPaths.has(item.path)));
+    if (value !== 'auto') {
+      const purpose = groupId || value.startsWith('group:') ? 'timelapse' : value as ClassificationPurpose;
+      // Batch folder marking keeps one structural root per selected subtree.
+      // Otherwise a proxy override on every child would flatten the proxy's internal paths.
+      const roots = scope === 'selected' ? paths.filter((path) => !paths.some((parent) => parent !== path && withinFolder(parent, path))) : paths;
+      next.push(...roots.map((path) => ({ path, scope: targetScope, purpose,
+        timeLapseGroupId: purpose === 'timelapse' ? groupId ?? value.slice(6) : undefined })));
+    }
+    onAssignments(next);
+    setMessage(`已更新 ${paths.length} 个${targetScope === 'file' ? '文件' : '目录'}的用途${scope === 'folder' && !inScope ? '；勾选来源后才会参与归类' : ''}。`);
+    setError('');
+  }
+  function saveGroup() {
+    if (!editingGroup && !canApply) return;
+    const group: TimeLapseGroup = { id: editingGroup ?? crypto.randomUUID(), name: name.trim(), layout, splitFormats };
+    const next = editingGroup ? groups.map((item) => item.id === editingGroup ? group : item) : [...groups, group];
+    const invalid = validateTimeLapseGroups(next);
+    if (invalid) { setError(invalid); return; }
+    onGroups(next);
+    if (!editingGroup) apply('timelapse', group.id);
+    setChoice(`group:${group.id}`); setEditingGroup(null); setName(''); setLayout('preserve'); setSplitFormats(true); setError('');
+  }
+  function toggleFile(filePath: string, shift: boolean) {
+    if (readingTimes || loading || !loaded || !eligiblePaths.has(filePath)) return;
+    const index = ordered.findIndex((item) => item.path === filePath);
+    const anchorPath = anchor.current;
+    setChosen((before) => {
+      const next = new Set(before);
+      const from = anchorPath ? ordered.findIndex((item) => item.path === anchorPath) : -1;
+      if (shift && from >= 0) for (const file of ordered.slice(Math.min(from, index), Math.max(from, index) + 1)) { if (eligiblePaths.has(file.path)) next.add(file.path); }
+      else if (next.has(filePath)) next.delete(filePath); else next.add(filePath);
+      return next;
+    });
+    if (!shift || !anchor.current) anchor.current = filePath;
+    setScope('files'); setMessage('');
+  }
+
+  const previewIndex = ordered.findIndex((file) => file.path === preview);
+  return <aside ref={editorRef} className="classification-purpose-editor" aria-label="素材用途编辑">
+    <header><span className="eyebrow">用途与分组</span><h3>{directory === root ? '素材目录根层' : directory.split('/').at(-1)}</h3>
+      <code>{directory}</code><p><strong>{current.purpose === 'timelapse' ? `延时 · ${groups.find((item) => item.id === current.timeLapseGroupId)?.name}` : PURPOSE_LABELS[current.purpose]}</strong> · {current.reason}</p>
+    </header>
+    {!inScope ? <Notice>{scope === 'files' ? '此目录尚未勾选，请先在左侧勾选，才能应用单个文件的用途。' : '此目录尚未勾选，用途可以预先设置，勾选后才会参与归类。'}</Notice> : null}
+    <label className="field"><span>这次修改谁的用途</span><select aria-label="修改用途的对象" value={scope} onChange={(event) => { const value = event.target.value as typeof scope; setScope(value); setShowFiles(value === 'files'); setMessage(''); }}>
+      <option value="folder">{directory === root ? '仅目录第一层文件' : '当前文件夹及子目录'}</option><option value="selected">左侧已勾选的 {selectedFolders.size} 个子目录</option><option value="files">挑选部分文件（仅当前目录）</option>
+    </select></label>
+    <p className="purpose-scope-help">左侧勾选决定哪些目录参与归类；这里选择哪些项目要改用途。{scope === 'files' ? '先在文件列表中勾选，再选择素材用途并应用。未选文件保留原用途。' : scope === 'selected' ? '将修改左侧全部已勾选子目录，不包含目录第一层。' : directory === root ? '只修改目录第一层的文件，不影响子目录。' : '将修改当前文件夹及其后代，已有的单独文件或子目录用途继续优先。'}</p>
+    <div className={`purpose-apply-row${scope === 'files' ? ' purpose-apply-row--files' : ''}`}><label className="field"><span>素材用途</span><select aria-label="素材用途" value={choice} onChange={(event) => { setChoice(event.target.value); setEditingGroup(null); setMessage(''); }}>
+      <option value="ordinary">普通素材</option><option value="proxy">代理视频</option><option value="skip">暂不处理</option><option value="auto">恢复继承 / 自动识别</option>
+      <optgroup label="延时拍摄">{groups.map((group) => <option key={group.id} value={`group:${group.id}`}>加入：{group.name}</option>)}<option value="new">新建一次延时</option></optgroup>
+    </select></label>
+    {choice !== 'new' && !editingGroup ? <Button tone="primary" disabled={!canApply} onClick={() => apply(choice)}>{scope === 'files' ? `应用到所选 ${selectedFiles.length} 个文件` : scope === 'selected' ? `应用用途到 ${selectedFolders.size} 个目录` : '应用用途到当前目录'}</Button> : null}</div>
+    {scope === 'files' ? <p className="purpose-file-help">选中的文件可单独设为普通素材、延时、代理或暂不处理，未选文件保留原用途。例如，目录已设为延时组时，可只选普通照片并设为“普通素材”。需要归入延时的 JPG 和 RAW 请一并勾选。</p> : <small>文件用途优先于文件夹；子目录的手动指定优先于父级。这里仅修改用途，未勾选的目录不会移动。</small>}
+    {choice === 'new' || editingGroup ? <div ref={groupFormRef} className="timelapse-group-form">
+      <label className="field"><span>延时拍摄名称</span><input aria-label="延时拍摄名称" value={name} placeholder="例如：积雨云" onChange={(event) => setName(event.target.value)} /></label>
+      <label className="field"><span>组内结构</span><select aria-label="延时组内结构" value={layout} onChange={(event) => setLayout(event.target.value as typeof layout)}>
+        <option value="preserve">保留来源目录结构（推荐）</option><option value="flat">合并到组目录</option>
+      </select></label>
+      <small>{layout === 'flat' ? '重名文件会阻止执行，不会覆盖或自动改名。' : '保留相对于素材目录的路径，同一次拍摄跨多个目录也能归为一组。'}</small>
+      <label className="classification-cleanup-option"><input type="checkbox" checked={splitFormats} onChange={(event) => setSplitFormats(event.target.checked)} /><span><strong>按 JPG / RAW 分目录</strong><small>分别放入本延时组的 JPG、RAW 子目录，附属文件跟随主体；其他格式保留原有归组方式。</small></span></label>
+      <small>{splitFormats ? `${config.timeLapseTarget}/${name.trim() || '拍摄组'}/JPG${layout === 'preserve' ? '/来源目录' : ''} 与 RAW${layout === 'preserve' ? '/来源目录' : ''}` : '两种格式保留在同一组内，不按格式拆分。'} 选择部分文件时，请一并选中需要的两种格式。</small>
+      <Button tone="primary" disabled={!editingGroup && !canApply} onClick={saveGroup}>{editingGroup ? '保存组设置' : '创建并加入延时组'}</Button>
+    </div> : null}
+    {error ? <Notice tone="danger">{error}</Notice> : null}
+    {message ? <Notice tone="success">{message}</Notice> : null}
+    {effectiveExclusions.size ? <Notice>全局排除：{[...effectiveExclusions].join('、')}。这些文件保持原位，排除后缀可在设置中修改。</Notice> : null}
+    {scope === 'files' ? <details open={showFiles} onToggle={(event) => setShowFiles(event.currentTarget.open)} className="purpose-files">
+      <summary>挑选文件 · 仅当前目录</summary>
+      {loading ? <Spinner label="读取当前目录文件" /> : null}
+      {loaded ? <>
+        <div className="purpose-file-tools"><select aria-label="文件排序" value={sort} onChange={(event) => { setSort(event.target.value as typeof sort); setPage(0); anchor.current = undefined; setReadingTimes(false); }}><option value="name">文件名</option><option value="capture">拍摄时间</option><option value="modified">修改时间</option></select>
+          <Button tone="quiet" disabled={readingTimes || loading || !loaded} onClick={() => { setChosen(new Set(eligiblePaths)); setScope('files'); }}>全选本层文件</Button><Button tone="quiet" onClick={() => { setChosen(new Set()); anchor.current = undefined; }}>清空选择</Button>
+        </div><p>已选 {selectedFiles.length} / {listing.length} · 勾选文件名或复选框，Shift 连选；点击缩略图预览。附属文件跟随主体。</p>
+        <p>这里的勾选用于单独修改用途。未选文件仍按原用途处理；需要留在原位时，将它们设为“暂不处理”。切换目录会清空尚未应用的选择，已应用的用途会保留。</p>
+        {readingTimes ? <Spinner label="读取拍摄时间，完成后统一排序" /> : null}
+        {sort === 'capture' ? <small>无拍摄时间的文件排在末尾，按文件名排序。</small> : null}
+        <div className="purpose-file-grid">{ordered.slice(page * 60, page * 60 + 60).map((file) => {
+          const role = resolveClassificationPurpose(root, directory, file.path, assignments, config);
+          return <div className={`purpose-file-card ${chosen.has(file.path) ? 'is-selected' : ''}`} key={file.path}>
+            <button type="button" aria-label={`预览 ${file.name}`} onClick={() => setPreview(file.path)}><Thumbnail path={file.path} kind={file.kind} size={160} lazy /></button>
+            <label><input type="checkbox" aria-label={`选择文件 ${file.name}`} checked={selectedFiles.includes(file.path)} disabled={readingTimes || effectiveExclusions.has(file.extension)} onClick={(event) => { toggleFile(file.path, event.shiftKey); }} onChange={() => {}} /><span title={file.path}>{file.name}</span></label>
+            <small title={effectiveExclusions.has(file.extension) ? '后缀已排除，保持原位' : role.reason}>{effectiveExclusions.has(file.extension) ? '已排除' : role.purpose === 'timelapse' ? groups.find((item) => item.id === role.timeLapseGroupId)?.name : PURPOSE_LABELS[role.purpose]}</small>
+            {sort === 'capture' ? <small>{times[file.path] == null ? '无拍摄时间' : formatDate(new Date(times[file.path]!).toISOString())}</small> : null}
+          </div>;
+        })}</div>
+        <div className="purpose-file-tools"><Button tone="quiet" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</Button><span>{page + 1} / {Math.max(1, Math.ceil(ordered.length / 60))}</span><Button tone="quiet" disabled={(page + 1) * 60 >= ordered.length} onClick={() => setPage(page + 1)}>下一页</Button></div>
+      </> : null}
+    </details> : null}
+    {groups.length > 0 ? <div className="timelapse-group-list"><h4>本次延时组</h4>{groups.map((group) => <div key={group.id}>
+      <div><strong>{group.name}</strong><small>{config.timeLapseTarget}/{group.name} · {group.layout === 'flat' ? '合并同层' : '保留结构'}{group.splitFormats ? ' · JPG / RAW 分目录' : ''}</small>
+        <details><summary>查看组来源 · {assignments.filter((item) => item.timeLapseGroupId === group.id && item.scope !== 'file').length} 个目录，{assignments.filter((item) => item.timeLapseGroupId === group.id && item.scope === 'file').length} 个单独文件</summary>
+          <small>仅勾选范围内的素材会归入本组；子目录或文件可以另设用途。</small>
+          {assignments.filter((item) => item.timeLapseGroupId === group.id).slice(0, 20).map((item) => <code key={`${item.scope}:${item.path}`}>{item.scope === 'folder' ? '目录及子目录' : item.scope === 'directory' ? '仅本层' : '文件'} · {item.path.slice(root.length + 1) || '素材目录根层'}</code>)}
+          {assignments.filter((item) => item.timeLapseGroupId === group.id).length > 20 ? <small>其余来源请在计划中查看。</small> : null}
+        </details></div>
+      <Button tone="quiet" onClick={() => { setEditingGroup(group.id); setName(group.name); setLayout(group.layout); setSplitFormats(group.splitFormats ?? false); }}>编辑</Button>
+      <Button tone="quiet" onClick={() => { onGroups(groups.filter((item) => item.id !== group.id)); onAssignments(assignments.filter((item) => item.timeLapseGroupId !== group.id)); setChoice('ordinary'); setEditingGroup(null); setMessage('已移除分组，相关素材恢复继承或自动用途。'); }}>移除</Button>
+    </div>)}</div> : null}
+    {previewIndex >= 0 ? <FilePreviewDialog file={ordered[previewIndex]} index={previewIndex} total={ordered.length} onClose={() => setPreview(null)} onMove={(amount) => setPreview(ordered[Math.max(0, Math.min(ordered.length - 1, previewIndex + amount))].path)} /> : null}
+  </aside>;
+}
