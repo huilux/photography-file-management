@@ -95,17 +95,23 @@ test('requires a retained copy and confirmation before moving selected duplicate
   const files = [file('first.jpg', 1), file('second.jpg', 2)];
   files[0].sidecars = [sidecar('first.jpg.xmp')];
   const plainFiles = [file('keep/third.jpg', 3), file('copies/fourth.jpg', 4)];
-  const uncertainFiles = [file('fifth.jpg', 5), file('sixth.jpg', 6)];
+  const uncertainFiles = [file('fifth.jpg', 5), file('sixth.jpg', 6), file('ninth.jpg', 8), file('twelfth.jpg', 12)];
   uncertainFiles[0].sidecars = [sidecar('fifth.jpg.xmp')];
   uncertainFiles[1].possibleSidecars = [sidecar('sixth.xmp')];
+  uncertainFiles[3].sidecars = [sidecar('twelfth.jpg.xmp')];
+  uncertainFiles[3].possibleSidecars = [sidecar('twelfth.xmp')];
   const tiedFiles = [file('seventh.jpg', 7), file('eighth.jpg', 7)];
+  const incompleteFiles = [file('tenth.jpg', 9), file('eleventh.jpg', 10)];
+  incompleteFiles[0].sidecars = [sidecar('tenth.jpg.xmp')];
+  incompleteFiles[1].sidecarCheckIncomplete = true;
   const scanResult: DuplicateScanResult = {
-    root: '/media/photos', scannedAt: '2026-09-18', scannedFiles: 8, warnings: [],
+    root: '/media/photos', scannedAt: '2026-09-18', scannedFiles: 12, warnings: [],
     groups: [
       { id: 'one', size: 100, wastedBytes: 100, files },
       { id: 'two', size: 100, wastedBytes: 100, files: plainFiles },
-      { id: 'three', size: 100, wastedBytes: 100, files: uncertainFiles },
+      { id: 'three', size: 100, wastedBytes: 300, files: uncertainFiles },
       { id: 'four', size: 100, wastedBytes: 100, files: tiedFiles },
+      { id: 'five', size: 100, wastedBytes: 100, files: incompleteFiles },
     ],
   };
   const trashDuplicates = vi.fn(async () => ({
@@ -113,7 +119,6 @@ test('requires a retained copy and confirmation before moving selected duplicate
     result: { ...scanResult, groups: [] },
   }));
   window.photography = {
-    chooseDirectory: vi.fn(async () => ({ path: '/media/photos/keep' })),
     detectExtensions: vi.fn(async () => ({ extensions: [{ extension: 'JPG', count: 2 }], warnings: [] })),
     scanDuplicates: vi.fn(async () => scanResult),
     cancelDuplicateScan: vi.fn(async () => undefined),
@@ -130,9 +135,13 @@ test('requires a retained copy and confirmation before moving selected duplicate
   const first = document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${files[0].path}"]`)!;
   const second = document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${files[1].path}"]`)!;
   expect(document.body.textContent).toContain('有附属 · XMP');
+  expect(document.body.textContent).toContain('有附属 · XMP · 待确认');
   expect(document.body.textContent).toContain('未发现附属');
   expect(document.body.textContent).toContain('疑似有附属');
-  await act(async () => button('按规则勾选').click());
+  const ruleHelp = document.querySelector<HTMLElement>('.duplicate-selection__rule p')!;
+  expect(ruleHelp.textContent).toContain('保留');
+  expect(ruleHelp.textContent).toContain('待清理');
+  await act(async () => button('勾选待清理副本').click());
   expect(second.checked).toBe(true);
   expect(first.disabled).toBe(true);
   expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${plainFiles[0].path}"]`)?.checked).toBe(false);
@@ -143,7 +152,8 @@ test('requires a retained copy and confirmation before moving selected duplicate
     rule.value = 'oldest';
     rule.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await act(async () => button('按规则勾选').click());
+  expect(ruleHelp.textContent).toContain('待清理');
+  await act(async () => button('勾选待清理副本').click());
   expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${plainFiles[1].path}"]`)?.checked).toBe(true);
   expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${uncertainFiles[1].path}"]`)?.checked).toBe(true);
   expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${tiedFiles[0].path}"]`)?.checked).toBe(false);
@@ -151,22 +161,30 @@ test('requires a retained copy and confirmation before moving selected duplicate
   await act(async () => button('移入回收站').click());
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('附属状态待确认');
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(uncertainFiles[1].possibleSidecars[0].path);
+  expect(document.querySelector('.duplicate-trash-dialog__warning')?.textContent).toContain('明确归属的附属文件仍会随主体移动');
   await act(async () => button('返回检查').click());
   await act(async () => {
     rule.value = 'newest';
     rule.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await act(async () => button('按规则勾选').click());
+  await act(async () => button('勾选待清理副本').click());
   expect(first.checked).toBe(true);
   expect(second.checked).toBe(false);
   await act(async () => {
-    rule.value = 'directory';
+    rule.value = 'withoutSidecars';
     rule.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await act(async () => button('选择').click());
-  await act(async () => button('按规则勾选').click());
-  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${plainFiles[1].path}"]`)?.checked).toBe(true);
+  expect(ruleHelp.textContent).toContain('保留');
+  expect(ruleHelp.textContent).toContain('待清理');
+  await act(async () => button('勾选待清理副本').click());
+  expect(first.checked).toBe(true);
   expect(second.checked).toBe(false);
+  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${uncertainFiles[0].path}"]`)?.checked).toBe(true);
+  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${uncertainFiles[1].path}"]`)?.checked).toBe(false);
+  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${uncertainFiles[2].path}"]`)?.checked).toBe(false);
+  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${uncertainFiles[3].path}"]`)?.checked).toBe(false);
+  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${incompleteFiles[0].path}"]`)?.checked).toBe(false);
+  expect([...rule.options].map((option) => option.textContent)).not.toContain('指定目录中的文件');
   await act(async () => button('清空勾选').click());
   await act(async () => first.click());
   expect(second.disabled).toBe(true);

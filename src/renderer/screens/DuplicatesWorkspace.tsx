@@ -32,18 +32,21 @@ import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../
 import { errorMessage, formatBytes, naturalCollator } from '../lib/format';
 
 type DuplicateSort = 'waste' | 'count' | 'name';
-type KeepRule = 'sidecars' | 'oldest' | 'newest' | 'directory';
+type KeepRule = 'sidecars' | 'withoutSidecars' | 'oldest' | 'newest';
 
 const keepRuleDescription: Record<KeepRule, string> = {
-  sidecars: '同组存在明确附属文件时，勾选没有附属且状态明确的副本。',
-  oldest: '每组保留修改时间唯一最早的文件；最早时间相同时跳过。',
-  newest: '每组保留修改时间唯一最新的文件；最新时间相同时跳过。',
-  directory: '保留指定目录内的文件，勾选同组其他目录中的副本。',
+  sidecars: '同组有明确附属文件时，保留这些文件；已确认无附属的副本勾为待清理，状态不明的保持未选。',
+  withoutSidecars: '同组有已确认无附属的文件时，保留这些文件；明确带附属的副本勾为待清理，状态不明的保持未选。',
+  oldest: '保留每组修改时间唯一最早的文件；其余副本勾为待清理，最早时间并列时不自动勾选。',
+  newest: '保留每组修改时间唯一最新的文件；其余副本勾为待清理，最新时间并列时不自动勾选。',
 };
 
-function isInsideDirectory(filePath: string, directory: string): boolean {
-  const normalized = directory.replace(/\/+$/u, '') || '/';
-  return normalized === '/' ? filePath.startsWith('/') : filePath.startsWith(`${normalized}/`);
+function hasConfirmedNoSidecars(file: DuplicateFile): boolean {
+  return file.sidecars.length === 0 && file.possibleSidecars.length === 0 && !file.sidecarCheckIncomplete;
+}
+
+function hasConfirmedSidecars(file: DuplicateFile): boolean {
+  return file.sidecars.length > 0 && file.possibleSidecars.length === 0 && !file.sidecarCheckIncomplete;
 }
 
 const progressStageLabel: Record<DuplicateScanProgress['stage'], string> = {
@@ -57,7 +60,7 @@ const progressStageLabel: Record<DuplicateScanProgress['stage'], string> = {
 function sidecarLabel(file: DuplicateFile): string {
   if (file.sidecars.length > 0) {
     const extensions = [...new Set(file.sidecars.map((sidecar) => sidecar.extension))];
-    return `有附属 · ${extensions.join('、')}`;
+    return `有附属 · ${extensions.join('、')}${file.possibleSidecars.length > 0 || file.sidecarCheckIncomplete ? ' · 待确认' : ''}`;
   }
   if (file.possibleSidecars.length > 0) return '疑似有附属';
   if (file.sidecarCheckIncomplete) return '附属状态未确认';
@@ -66,11 +69,9 @@ function sidecarLabel(file: DuplicateFile): string {
 
 function sidecarTitle(file: DuplicateFile): string {
   const references = [...file.sidecars, ...file.possibleSidecars];
-  return references.length > 0
-    ? references.map((sidecar) => sidecar.path).join('\n')
-    : file.sidecarCheckIncomplete
-      ? '同目录存在未能扫描的项目，请手动检查附属文件'
-      : '当前扫描范围内未发现关联附属文件';
+  const details = references.map((sidecar) => sidecar.path);
+  if (file.sidecarCheckIncomplete) details.push('同目录存在未能扫描的项目，请手动检查附属文件');
+  return details.length > 0 ? details.join('\n') : '当前扫描范围内未发现关联附属文件';
 }
 
 function progressCountLabel(progress: DuplicateScanProgress): string {
@@ -99,7 +100,6 @@ export function DuplicatesWorkspace({
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
   const [selectionNote, setSelectionNote] = useState('');
   const [keepRule, setKeepRule] = useState<KeepRule>('sidecars');
-  const [keepDirectory, setKeepDirectory] = useState('');
   const [confirmTrash, setConfirmTrash] = useState(false);
   const [trashing, setTrashing] = useState(false);
   const [trashFailures, setTrashFailures] = useState<Array<{ path: string; reason: string }>>([]);
@@ -157,7 +157,6 @@ export function DuplicatesWorkspace({
     const choice = await window.photography.chooseDirectory('选择重复文件扫描根目录', root || undefined);
     if (!choice) return;
     setRoot(choice.path);
-    setKeepDirectory('');
     clearResult();
     await detect(choice.path);
   }
@@ -241,7 +240,7 @@ export function DuplicatesWorkspace({
   }
 
   function togglePath(filePath: string, groupPaths: string[]) {
-    setSelectionNote('已手动调整勾选。');
+    setSelectionNote('已手动调整待清理勾选。');
     setSelectedPaths((current) => {
       const next = new Set(current);
       if (next.has(filePath)) next.delete(filePath);
@@ -250,34 +249,18 @@ export function DuplicatesWorkspace({
     });
   }
 
-  async function chooseKeepDirectory() {
-    const choice = await window.photography.chooseDirectory('选择要保留的目录', keepDirectory || root);
-    if (!choice) return;
-    if (!isInsideDirectory(choice.path, root) && choice.path !== root) {
-      setSelectionNote('请选择扫描目录内部的文件夹。');
-      return;
-    }
-    setKeepDirectory(choice.path);
-    setSelectionNote('目录已选择；点击“按规则勾选”后才会改变当前勾选。');
-  }
-
   function applyKeepRule() {
     if (!result) return;
-    if (keepRule === 'directory' && !keepDirectory) {
-      setSelectionNote('请先选择要保留的目录。');
-      return;
-    }
     const next = new Set<string>();
     let eligibleGroups = 0;
     for (const group of result.groups) {
       let toSelect: DuplicateFile[] = [];
       if (keepRule === 'sidecars') {
-        if (!group.files.some((file) => file.sidecars.length > 0)) continue;
-        toSelect = group.files.filter((file) =>
-          file.sidecars.length === 0 && file.possibleSidecars.length === 0 && !file.sidecarCheckIncomplete);
-      } else if (keepRule === 'directory') {
-        if (!group.files.some((file) => isInsideDirectory(file.path, keepDirectory))) continue;
-        toSelect = group.files.filter((file) => !isInsideDirectory(file.path, keepDirectory));
+        if (!group.files.some(hasConfirmedSidecars)) continue;
+        toSelect = group.files.filter(hasConfirmedNoSidecars);
+      } else if (keepRule === 'withoutSidecars') {
+        if (!group.files.some(hasConfirmedNoSidecars)) continue;
+        toSelect = group.files.filter(hasConfirmedSidecars);
       } else {
         const extreme = group.files.reduce((time, file) => keepRule === 'oldest'
           ? Math.min(time, file.mtimeMs)
@@ -292,8 +275,8 @@ export function DuplicatesWorkspace({
     }
     setSelectedPaths(next);
     setSelectionNote(next.size > 0
-      ? `已在 ${eligibleGroups} 组勾选 ${next.size} 个副本；其他组未满足规则，可手动选择。`
-      : '没有符合这条规则的副本；可切换规则或手动选择。');
+      ? `已在 ${eligibleGroups} 组勾选 ${next.size} 个待清理副本；其他组可手动检查。`
+      : '此规则没有选出待清理副本；可切换规则或手动勾选。');
   }
 
   async function trashSelected() {
@@ -380,14 +363,25 @@ export function DuplicatesWorkspace({
           <div>
             <span className="eyebrow">扫描范围</span>
             <h2>选择要检查的文件</h2>
-            <p>扫描只读取文件；清理操作需手动选择并确认。</p>
           </div>
           <details className="duplicates-method">
             <summary>如何判断重复？</summary>
             <p>先按文件大小和开头 64 KiB 筛选。剩下两个候选时直接逐块比较；三个及以上候选计算完整 SHA-256。哈希在理论上可能碰撞。</p>
           </details>
         </div>
-        <PathPicker label="扫描目录（包含子目录）" path={root} disabled={scanning || trashing} onChoose={() => void chooseRoot()} />
+        <div className="duplicates-setup__primary">
+          <PathPicker label="扫描目录（包含子目录）" path={root} disabled={scanning || trashing} onChoose={() => void chooseRoot()} />
+          <div className="duplicates-actions">
+            <Button tone="primary" disabled={scanning || detecting || trashing || !root || selectedExtensions.length === 0} onClick={() => void scan()}>
+              {scanning ? <Spinner label="正在扫描" /> : <><ScanSearch size={17} />开始扫描</>}
+            </Button>
+            {scanning ? (
+              <Button disabled={stopping} onClick={() => void stopScan()}>
+                {stopping ? '正在停止…' : '停止扫描'}
+              </Button>
+            ) : null}
+          </div>
+        </div>
         <div className="duplicates-options">
           <div className="duplicates-extensions">
             <div className="duplicates-extensions__heading">
@@ -416,26 +410,12 @@ export function DuplicatesWorkspace({
             )}
           </div>
           <div className="duplicates-scope">
-            <span className="field-label">扫描选项</span>
-            <label className="switch-control">
+            <label className="switch-control" title="默认跳过以「.」开头的文件和目录">
               <input type="checkbox" checked={includeHidden} disabled={scanning || detecting || trashing} onChange={(event) => void toggleHidden(event.target.checked)} />
               <span />
               包含隐藏项目
             </label>
-            <small>默认跳过以「.」开头的文件和目录。</small>
-          </div>
-        </div>
-        <div className="duplicates-actions">
-          <span className="duplicates-actions__state" aria-live="polite">{scopeStatus}</span>
-          <div>
-            <Button tone="primary" disabled={scanning || detecting || trashing || !root || selectedExtensions.length === 0} onClick={() => void scan()}>
-              {scanning ? <Spinner label="正在扫描" /> : <><ScanSearch size={17} />开始扫描</>}
-            </Button>
-            {scanning ? (
-              <Button disabled={stopping} onClick={() => void stopScan()}>
-                {stopping ? '正在停止…' : '停止扫描'}
-              </Button>
-            ) : null}
+            <span className="duplicates-actions__state" aria-live="polite">{scopeStatus}</span>
           </div>
         </div>
       </div>
@@ -504,33 +484,29 @@ export function DuplicatesWorkspace({
             <section className="duplicate-selection" aria-label="重复文件批量勾选">
               <div className="duplicate-selection__heading">
                 <div>
-                  <span className="eyebrow">批量勾选</span>
-                  <strong>选择要保留的版本</strong>
-                  <p>规则只改变勾选，每组至少留一份；仍可逐个调整。</p>
+                  <strong>批量勾选</strong>
+                  <p>规则只勾选待清理副本，不会立即移动文件。</p>
                 </div>
               </div>
               <div className="duplicate-selection__rule">
                 <label className="duplicate-selection__rule-choice">
                   <span className="field-label">保留规则</span>
-                  <select value={keepRule} disabled={trashing} onChange={(event) => { setKeepRule(event.target.value as KeepRule); setSelectionNote('规则已切换；点击“按规则勾选”后才会替换当前勾选。'); }}>
+                  <select value={keepRule} disabled={trashing} onChange={(event) => { setKeepRule(event.target.value as KeepRule); setSelectionNote('规则已切换；点击“勾选待清理副本”才会替换当前勾选。'); }}>
                     <option value="sidecars">有明确附属文件</option>
+                    <option value="withoutSidecars">没有明确附属文件</option>
                     <option value="oldest">修改时间最早</option>
                     <option value="newest">修改时间最新</option>
-                    <option value="directory">指定目录中的文件</option>
                   </select>
                 </label>
                 <p>{keepRuleDescription[keepRule]}</p>
-                {keepRule === 'directory' ? (
-                  <PathPicker compact label="要保留的目录" path={keepDirectory} disabled={trashing} onChoose={() => void chooseKeepDirectory()} />
-                ) : null}
-                <Button disabled={trashing || keepRule === 'directory' && !keepDirectory} onClick={applyKeepRule}>
-                  按规则勾选
+                <Button disabled={trashing} onClick={applyKeepRule}>
+                  勾选待清理副本
                 </Button>
               </div>
               <div className="duplicate-selection__footer">
                 <div>
-                  <strong>已选 {selectedFiles.length} 个重复文件 · {selectedSidecars.length} 个附属文件</strong>
-                  <span>预计移入回收站 {formatBytes(selectedBytes)}。{selectionNote || '应用新规则会替换当前勾选。'}</span>
+                  <strong>待清理 {selectedFiles.length} 个重复文件 · 预计随行 {selectedSidecars.length} 个附属文件</strong>
+                  <span>预计移入回收站 {formatBytes(selectedBytes)}。{selectionNote || '应用规则只会更新待清理勾选。'}</span>
                 </div>
                 <div className="duplicate-selection__actions">
                   {selectedFiles.length > 0 ? <Button tone="quiet" disabled={trashing} onClick={() => { setSelectedPaths(new Set()); setSelectionNote('已清空勾选。'); }}>清空勾选</Button> : null}
@@ -585,7 +561,7 @@ export function DuplicatesWorkspace({
                               <strong>{file.name}</strong>
                               <span>{file.path.slice(0, -file.name.length)}</span>
                             </button>
-                            <span className={`duplicate-paths__sidecars ${file.sidecars.length > 0 ? 'has-sidecars' : file.possibleSidecars.length > 0 || file.sidecarCheckIncomplete ? 'is-uncertain' : ''}`} title={sidecarTitle(file)}>
+                            <span className={`duplicate-paths__sidecars ${file.possibleSidecars.length > 0 || file.sidecarCheckIncomplete ? 'is-uncertain' : file.sidecars.length > 0 ? 'has-sidecars' : ''}`} title={sidecarTitle(file)}>
                               <Paperclip size={13} />{sidecarLabel(file)}
                             </span>
                             <div className="duplicate-paths__actions">
@@ -627,7 +603,7 @@ export function DuplicatesWorkspace({
             <h2 id="duplicates-trash-title">将 {selectedFiles.length} 个重复文件及 {selectedSidecars.length} 个附属文件移入回收站？</h2>
             <p>预计移动 {formatBytes(selectedBytes)}。每组保留的文件会在操作前重新核对，所选文件也会再次逐块比较。清空系统回收站前，磁盘空间不会立即释放。</p>
             <p>能够唯一归属的附属文件会随主体移动。移动前重新核对其归属和文件身份；归属不明确的附属文件留在原处。</p>
-            {selectedWithUncertainSidecars.length > 0 ? <p className="duplicate-trash-dialog__warning">所选文件中有 {selectedWithUncertainSidecars.length} 个附属状态待确认；相关文件不会自动跟随，请核对磁盘上的实际文件。</p> : null}
+            {selectedWithUncertainSidecars.length > 0 ? <p className="duplicate-trash-dialog__warning">所选文件中有 {selectedWithUncertainSidecars.length} 个附属状态待确认。归属不明的附属文件留在原处，明确归属的附属文件仍会随主体移动；若目录无法重新核对，主体也不会移动。</p> : null}
             <div className="duplicate-trash-dialog__list">
               {affectedGroups.map((group) => (
                 <section key={group.id}>

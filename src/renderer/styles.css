@@ -2828,7 +2828,7 @@ button.diff-file:hover {
 /* Duplicate scan */
 
 .duplicates-setup {
-  padding: 18px;
+  padding: 13px 15px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
@@ -2837,23 +2837,30 @@ button.diff-file:hover {
 
 .duplicates-setup__heading {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: 12px;
+  margin-bottom: 9px;
 }
 
 .duplicates-setup__heading h2 {
-  margin: 3px 0 2px;
+  margin: 1px 0 0;
   font-family: var(--display);
   font-size: 1.12rem;
   letter-spacing: -0.03em;
 }
 
-.duplicates-setup__heading p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.73rem;
+.duplicates-setup__primary {
+  display: flex;
+  min-width: 0;
+  align-items: stretch;
+  gap: 9px;
+}
+
+.duplicates-setup__primary .path-picker {
+  min-width: 0;
+  flex: 1;
+  padding-block: 8px;
 }
 
 .duplicates-method {
@@ -2876,10 +2883,10 @@ button.diff-file:hover {
 
 .duplicates-options {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(190px, 0.38fr);
-  align-items: start;
-  gap: 22px;
-  margin-top: 17px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  margin-top: 10px;
 }
 
 .duplicates-extensions,
@@ -2888,7 +2895,7 @@ button.diff-file:hover {
   min-width: 0;
   flex-direction: column;
   align-items: flex-start;
-  gap: 9px;
+  gap: 6px;
 }
 
 .duplicates-extensions__heading {
@@ -2899,35 +2906,25 @@ button.diff-file:hover {
   gap: 10px;
 }
 
-.duplicates-extensions__heading small,
-.duplicates-scope small {
+.duplicates-extensions__heading small {
   color: var(--muted);
   font-size: 0.68rem;
 }
 
-.duplicates-scope .switch-control {
-  margin-top: 2px;
+.duplicates-scope {
+  align-items: flex-end;
+  gap: 4px;
 }
 
 .duplicates-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  margin-top: 17px;
-  padding-top: 15px;
-  border-top: 1px solid var(--line);
+  gap: 8px;
 }
 
 .duplicates-actions__state {
   color: var(--muted);
   font-size: 0.72rem;
-}
-
-.duplicates-actions > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .duplicates-actions .button--primary {
@@ -3076,17 +3073,19 @@ button.diff-file:hover {
 
 .duplicate-selection {
   display: grid;
+  grid-template-columns: minmax(175px, 0.28fr) minmax(0, 1fr);
   border-bottom: 1px solid var(--line);
   background: var(--sunken);
 }
 
 .duplicate-selection__heading {
-  padding: 14px 16px 10px;
+  align-self: center;
+  padding: 10px 8px 10px 16px;
 }
 
 .duplicate-selection__heading strong {
   display: block;
-  margin-top: 3px;
+  margin-top: 0;
   color: var(--text-soft);
   font-size: 0.88rem;
 }
@@ -3100,15 +3099,15 @@ button.diff-file:hover {
 
 .duplicate-selection__rule {
   display: grid;
-  grid-template-columns: minmax(190px, 245px) minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 12px;
-  padding: 4px 16px 15px;
+  grid-template-columns: minmax(175px, 220px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px 9px 0;
 }
 
 .duplicate-selection__rule-choice {
   display: grid;
-  gap: 7px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -3121,10 +3120,6 @@ button.diff-file:hover {
   line-height: 1.5;
 }
 
-.duplicate-selection__rule .path-picker {
-  grid-column: 1 / -1;
-}
-
 .duplicate-selection__rule > .button {
   grid-column: 3;
   grid-row: 1;
@@ -3132,10 +3127,11 @@ button.diff-file:hover {
 
 .duplicate-selection__footer {
   display: flex;
+  grid-column: 1 / -1;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px;
+  gap: 12px;
+  padding: 8px 16px;
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
@@ -5631,14 +5627,6 @@ button.diff-file:hover {
     grid-row: 1;
   }
 
-  .duplicate-selection__footer {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .duplicate-selection__actions {
-    justify-content: flex-start;
-  }
 }
 
 @media (max-width: 620px) {
@@ -5647,7 +5635,6 @@ button.diff-file:hover {
   }
 
   .duplicate-selection__rule p,
-  .duplicate-selection__rule .path-picker,
   .duplicate-selection__rule > .button {
     grid-column: 1;
     grid-row: auto;
@@ -5655,6 +5642,18 @@ button.diff-file:hover {
 }
 
 @media (max-width: 920px) {
+  .duplicate-selection {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .duplicate-selection__heading {
+    padding: 10px 16px 3px;
+  }
+
+  .duplicate-selection__rule {
+    padding: 4px 16px 10px;
+  }
+
   body {
     overflow: auto;
   }
@@ -5797,7 +5796,7 @@ button.diff-file:hover {
   }
 
   .duplicates-setup__heading,
-  .duplicates-actions {
+  .duplicates-setup__primary {
     flex-direction: column;
     align-items: stretch;
   }
@@ -5806,8 +5805,21 @@ button.diff-file:hover {
     max-width: none;
   }
 
-  .duplicates-actions > div .button {
+  .duplicates-actions .button {
     flex: 1;
+  }
+
+  .duplicates-scope {
+    align-items: flex-start;
+  }
+
+  .duplicate-selection__footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .duplicate-selection__actions {
+    justify-content: flex-start;
   }
 
   .workspace--reconcile .reconcile-setup { grid-template-columns: minmax(0, 1fr); }
