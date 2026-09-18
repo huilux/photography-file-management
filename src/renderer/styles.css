@@ -3075,32 +3075,84 @@ button.diff-file:hover {
 }
 
 .duplicate-selection {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 13px 16px;
+  display: grid;
   border-bottom: 1px solid var(--line);
   background: var(--sunken);
 }
 
-.duplicate-selection > div {
-  display: grid;
-  gap: 3px;
+.duplicate-selection__heading {
+  padding: 14px 16px 10px;
 }
 
-.duplicate-selection strong {
-  font-size: 0.77rem;
+.duplicate-selection__heading strong {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-soft);
+  font-size: 0.88rem;
 }
 
-.duplicate-selection span {
+.duplicate-selection__heading p,
+.duplicate-selection__rule p {
+  margin: 3px 0 0;
   color: var(--muted);
-  font-size: 0.69rem;
+  font-size: 0.71rem;
 }
 
-.duplicate-selection small {
-  color: var(--faint);
-  font-size: 0.66rem;
+.duplicate-selection__rule {
+  display: grid;
+  grid-template-columns: minmax(190px, 245px) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 4px 16px 15px;
+}
+
+.duplicate-selection__rule-choice {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.duplicate-selection__rule-choice select {
+  width: 100%;
+}
+
+.duplicate-selection__rule p {
+  align-self: center;
+  line-height: 1.5;
+}
+
+.duplicate-selection__rule .path-picker {
+  grid-column: 1 / -1;
+}
+
+.duplicate-selection__rule > .button {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.duplicate-selection__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.duplicate-selection__footer > div:first-child {
+  display: grid;
+  gap: 4px;
+}
+
+.duplicate-selection__footer strong {
+  color: var(--text-soft);
+  font-size: 0.75rem;
+}
+
+.duplicate-selection__footer span {
+  color: var(--muted);
+  font-size: 0.68rem;
 }
 
 .duplicate-selection__actions {
@@ -3387,6 +3439,14 @@ button.diff-file:hover {
 }
 
 .duplicate-trash-dialog__list section > div.is-trashed span {
+  color: var(--amber);
+}
+
+.duplicate-trash-dialog__list section > div.is-sidecar span {
+  color: var(--green);
+}
+
+.duplicate-trash-dialog__list section > div.is-uncertain span {
   color: var(--amber);
 }
 
@@ -5557,13 +5617,40 @@ button.diff-file:hover {
     justify-content: flex-end;
   }
 
-  .duplicate-selection {
+  .duplicate-selection__rule {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .duplicate-selection__rule p {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .duplicate-selection__rule > .button {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .duplicate-selection__footer {
     align-items: stretch;
     flex-direction: column;
   }
 
   .duplicate-selection__actions {
     justify-content: flex-start;
+  }
+}
+
+@media (max-width: 620px) {
+  .duplicate-selection__rule {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .duplicate-selection__rule p,
+  .duplicate-selection__rule .path-picker,
+  .duplicate-selection__rule > .button {
+    grid-column: 1;
+    grid-row: auto;
   }
 }
 

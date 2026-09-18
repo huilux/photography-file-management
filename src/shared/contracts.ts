@@ -343,11 +343,7 @@ export interface DuplicateGroup {
   files: DuplicateFile[];
 }
 
-export interface DuplicateSidecar {
-  path: string;
-  name: string;
-  extension: string;
-}
+export type DuplicateSidecar = Pick<FileDescriptor, 'path' | 'name' | 'extension' | 'size' | 'identity'>;
 
 export interface DuplicateFile extends FileDescriptor {
   sidecars: DuplicateSidecar[];
@@ -377,6 +373,7 @@ export interface DuplicateTrashRequest {
 
 export interface DuplicateTrashResult {
   trashedPaths: string[];
+  trashedSidecarPaths: string[];
   failures: ScanWarning[];
   result: DuplicateScanResult;
 }

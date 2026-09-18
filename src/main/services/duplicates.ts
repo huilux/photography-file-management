@@ -242,7 +242,8 @@ export async function scanDuplicates(
   const sidecars = matchSidecars(scan.files, request.sidecarExtensions ?? DEFAULT_SIDECAR_EXTENSIONS);
   const warningDirectories = new Set(scan.warnings.map((warning) => path.dirname(warning.path)));
   const toSidecars = (filePath: string, kind: 'attached' | 'ambiguous') =>
-    (sidecars[kind].get(filePath) ?? []).map(({ path, name, extension }) => ({ path, name, extension }));
+    (sidecars[kind].get(filePath) ?? []).map(({ path, name, extension, size, identity }) =>
+      ({ path, name, extension, size, identity }));
   const groups: DuplicateGroup[] = matchedGroups.flat().map(({ files, key }, index) => {
     files.sort((a, b) => naturalCollator.compare(a.path, b.path));
     return {

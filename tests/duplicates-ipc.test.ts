@@ -36,7 +36,7 @@ test('duplicate cleanup uses the system trash after IPC validation', async () =>
   const filePath = '/media/photos/duplicate.jpg';
   const trash = vi.fn(async (_request: unknown, trashFile: (file: string) => Promise<void>) => {
     await trashFile(filePath);
-    return { trashedPaths: [filePath], failures: [], result: { groups: [] } };
+    return { trashedPaths: [filePath], trashedSidecarPaths: [], failures: [], result: { groups: [] } };
   });
   registerIpcHandlers(() => null, {
     preferences: {},

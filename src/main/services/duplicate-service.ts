@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type {
+  DuplicateFile,
   DuplicateScanResult,
   DuplicateScanProgress,
   DuplicateScanStartRequest,
@@ -7,6 +8,7 @@ import type {
   DuplicateTrashResult,
   FileDescriptor,
 } from '../../shared/contracts';
+import { DEFAULT_SIDECAR_EXTENSIONS, normalizeExtensionList } from '../../shared/media-formats';
 import { filesAreByteEqual, scanDuplicates } from './duplicates';
 import {
   assertRealDirectory,
@@ -14,14 +16,16 @@ import {
   identitiesEqual,
   identityFromStats,
   isWithin,
+  readDirectFiles,
 } from './filesystem';
 import { FileOperationLock } from './file-operation-lock';
+import { matchSidecars, type SidecarOwnership } from './sidecars';
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function assertUnchanged(root: string, file: FileDescriptor): Promise<void> {
+async function assertUnchanged(root: string, file: Pick<FileDescriptor, 'path' | 'identity'>): Promise<void> {
   const resolvedRoot = path.resolve(root);
   if (!isWithin(resolvedRoot, file.path) || path.resolve(file.path) === resolvedRoot) {
     throw new Error('文件不在扫描目录内');
@@ -43,9 +47,26 @@ async function assertUnchanged(root: string, file: FileDescriptor): Promise<void
   }
 }
 
+function samePaths(left: readonly { path: string }[], right: readonly { path: string }[]): boolean {
+  return left.length === right.length
+    && left.every((file) => right.some((candidate) => candidate.path === file.path));
+}
+
+function checkedSidecars(file: DuplicateFile, ownership: SidecarOwnership): void {
+  const current = ownership.attached.get(file.path) ?? [];
+  const possible = ownership.ambiguous.get(file.path) ?? [];
+  if (!samePaths(file.sidecars, current) || !samePaths(file.possibleSidecars, possible)
+    || file.sidecars.some((sidecar) => {
+      const found = current.find((candidate) => candidate.path === sidecar.path);
+      return !found || !identitiesEqual(found.identity, sidecar.identity);
+    })) {
+    throw new Error('附属文件或归属在扫描后发生变化，请重新扫描');
+  }
+}
+
 export class DuplicateService {
   private active: { scanId: string; controller: AbortController } | null = null;
-  private prepared: { scanId: string; result: DuplicateScanResult } | null = null;
+  private prepared: { scanId: string; result: DuplicateScanResult; sidecarExtensions: string[] } | null = null;
   private trashing = false;
 
   constructor(private readonly operationLock: FileOperationLock) {}
@@ -72,7 +93,11 @@ export class DuplicateService {
         }
       });
       controller.signal.throwIfAborted();
-      this.prepared = { scanId: request.scanId, result };
+      this.prepared = {
+        scanId: request.scanId,
+        result,
+        sidecarExtensions: normalizeExtensionList(request.sidecarExtensions ?? DEFAULT_SIDECAR_EXTENSIONS),
+      };
       return result;
     } finally {
       if (this.active?.scanId === request.scanId) this.active = null;
@@ -108,8 +133,22 @@ export class DuplicateService {
         }
       }
 
+      // Freeze each affected directory's current ownership before moving any photo.
+      const sidecarOwnership = new Map<string, SidecarOwnership | Error>();
+      const selectedDirectories = new Set([...selected].map((filePath) => path.dirname(filePath)));
+      for (const directory of selectedDirectories) {
+        try {
+          const scan = await readDirectFiles(directory, prepared.sidecarExtensions);
+          if (scan.warnings.length > 0) throw new Error('目录读取不完整，请重新扫描');
+          sidecarOwnership.set(directory, matchSidecars(scan.files, prepared.sidecarExtensions));
+        } catch (error) {
+          sidecarOwnership.set(directory, error instanceof Error ? error : new Error(String(error)));
+        }
+      }
+
       const failures: DuplicateTrashResult['failures'] = [];
       const trashedPaths: string[] = [];
+      const trashedSidecarPaths: string[] = [];
       for (const group of prepared.result.groups) {
         const candidates = group.files.filter((file) => selected.has(file.path));
         if (candidates.length === 0) continue;
@@ -132,6 +171,11 @@ export class DuplicateService {
         }
         for (const file of candidates) {
           try {
+            const ownership = sidecarOwnership.get(path.dirname(file.path));
+            if (!ownership || ownership instanceof Error) {
+              throw ownership ?? new Error('无法核对附属文件，请重新扫描');
+            }
+            checkedSidecars(file, ownership);
             await assertUnchanged(prepared.result.root, retained);
             await assertUnchanged(prepared.result.root, file);
             if (!(await filesAreByteEqual(retained.path, file.path))) {
@@ -139,8 +183,20 @@ export class DuplicateService {
             }
             await assertUnchanged(prepared.result.root, retained);
             await assertUnchanged(prepared.result.root, file);
+            for (const sidecar of file.sidecars) {
+              await assertUnchanged(prepared.result.root, sidecar);
+            }
             await trashFile(file.path);
             trashedPaths.push(file.path);
+            for (const sidecar of file.sidecars) {
+              try {
+                await assertUnchanged(prepared.result.root, sidecar);
+                await trashFile(sidecar.path);
+                trashedSidecarPaths.push(sidecar.path);
+              } catch (error) {
+                failures.push({ path: sidecar.path, reason: reasonOf(error) });
+              }
+            }
           } catch (error) {
             failures.push({ path: file.path, reason: reasonOf(error) });
           }
@@ -158,7 +214,7 @@ export class DuplicateService {
         }),
       };
       this.prepared = { ...prepared, result };
-      return { trashedPaths, failures, result };
+      return { trashedPaths, trashedSidecarPaths, failures, result };
     } finally {
       this.trashing = false;
       release();

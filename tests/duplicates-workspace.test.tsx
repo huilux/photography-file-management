@@ -82,30 +82,38 @@ test('requires a retained copy and confirmation before moving selected duplicate
   });
   const scanId = '11111111-1111-4111-8111-111111111111';
   vi.stubGlobal('crypto', { randomUUID: () => scanId });
-  const file = (name: string): DuplicateFile => ({
-    path: `/media/photos/${name}`, name, stem: name.slice(0, -4), extension: 'JPG',
-    size: 100, mtimeMs: 1, kind: 'image', identity: { size: 100, mtimeMs: 1, ino: 1, dev: 1 },
+  const file = (relativePath: string, mtimeMs: number): DuplicateFile => ({
+    path: `/media/photos/${relativePath}`, name: relativePath.split('/').at(-1)!,
+    stem: relativePath.split('/').at(-1)!.slice(0, -4), extension: 'JPG',
+    size: 100, mtimeMs, kind: 'image', identity: { size: 100, mtimeMs, ino: 1, dev: 1 },
     sidecars: [], possibleSidecars: [], sidecarCheckIncomplete: false,
   });
-  const files = [file('first.jpg'), file('second.jpg')];
-  files[0].sidecars = [{ path: '/media/photos/first.jpg.xmp', name: 'first.jpg.xmp', extension: 'XMP' }];
-  const plainFiles = [file('third.jpg'), file('fourth.jpg')];
-  const uncertainFiles = [file('fifth.jpg'), file('sixth.jpg')];
-  uncertainFiles[0].sidecars = [{ path: '/media/photos/fifth.jpg.xmp', name: 'fifth.jpg.xmp', extension: 'XMP' }];
-  uncertainFiles[1].possibleSidecars = [{ path: '/media/photos/sixth.xmp', name: 'sixth.xmp', extension: 'XMP' }];
+  const sidecar = (name: string) => ({
+    path: `/media/photos/${name}`, name, extension: 'XMP', size: 10,
+    identity: { size: 10, mtimeMs: 1, ino: 2, dev: 1 },
+  });
+  const files = [file('first.jpg', 1), file('second.jpg', 2)];
+  files[0].sidecars = [sidecar('first.jpg.xmp')];
+  const plainFiles = [file('keep/third.jpg', 3), file('copies/fourth.jpg', 4)];
+  const uncertainFiles = [file('fifth.jpg', 5), file('sixth.jpg', 6)];
+  uncertainFiles[0].sidecars = [sidecar('fifth.jpg.xmp')];
+  uncertainFiles[1].possibleSidecars = [sidecar('sixth.xmp')];
+  const tiedFiles = [file('seventh.jpg', 7), file('eighth.jpg', 7)];
   const scanResult: DuplicateScanResult = {
-    root: '/media/photos', scannedAt: '2026-09-18', scannedFiles: 6, warnings: [],
+    root: '/media/photos', scannedAt: '2026-09-18', scannedFiles: 8, warnings: [],
     groups: [
       { id: 'one', size: 100, wastedBytes: 100, files },
       { id: 'two', size: 100, wastedBytes: 100, files: plainFiles },
       { id: 'three', size: 100, wastedBytes: 100, files: uncertainFiles },
+      { id: 'four', size: 100, wastedBytes: 100, files: tiedFiles },
     ],
   };
   const trashDuplicates = vi.fn(async () => ({
-    trashedPaths: [files[0].path], failures: [],
+    trashedPaths: [files[0].path], trashedSidecarPaths: [files[0].sidecars[0].path], failures: [],
     result: { ...scanResult, groups: [] },
   }));
   window.photography = {
+    chooseDirectory: vi.fn(async () => ({ path: '/media/photos/keep' })),
     detectExtensions: vi.fn(async () => ({ extensions: [{ extension: 'JPG', count: 2 }], warnings: [] })),
     scanDuplicates: vi.fn(async () => scanResult),
     cancelDuplicateScan: vi.fn(async () => undefined),
@@ -124,12 +132,41 @@ test('requires a retained copy and confirmation before moving selected duplicate
   expect(document.body.textContent).toContain('有附属 · XMP');
   expect(document.body.textContent).toContain('未发现附属');
   expect(document.body.textContent).toContain('疑似有附属');
-  await act(async () => button('优先保留有附属文件').click());
+  await act(async () => button('按规则勾选').click());
   expect(second.checked).toBe(true);
   expect(first.disabled).toBe(true);
   expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${plainFiles[0].path}"]`)?.checked).toBe(false);
   expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${plainFiles[1].path}"]`)?.checked).toBe(false);
   expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${uncertainFiles[1].path}"]`)?.checked).toBe(false);
+  const rule = document.querySelector<HTMLSelectElement>('.duplicate-selection__rule select')!;
+  await act(async () => {
+    rule.value = 'oldest';
+    rule.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => button('按规则勾选').click());
+  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${plainFiles[1].path}"]`)?.checked).toBe(true);
+  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${uncertainFiles[1].path}"]`)?.checked).toBe(true);
+  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${tiedFiles[0].path}"]`)?.checked).toBe(false);
+  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${tiedFiles[1].path}"]`)?.checked).toBe(false);
+  await act(async () => button('移入回收站').click());
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('附属状态待确认');
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(uncertainFiles[1].possibleSidecars[0].path);
+  await act(async () => button('返回检查').click());
+  await act(async () => {
+    rule.value = 'newest';
+    rule.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => button('按规则勾选').click());
+  expect(first.checked).toBe(true);
+  expect(second.checked).toBe(false);
+  await act(async () => {
+    rule.value = 'directory';
+    rule.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => button('选择').click());
+  await act(async () => button('按规则勾选').click());
+  expect(document.querySelector<HTMLInputElement>(`input[aria-label="选择清理 ${plainFiles[1].path}"]`)?.checked).toBe(true);
+  expect(second.checked).toBe(false);
   await act(async () => button('清空勾选').click());
   await act(async () => first.click());
   expect(second.disabled).toBe(true);
@@ -138,9 +175,10 @@ test('requires a retained copy and confirmation before moving selected duplicate
   await act(async () => button('移入回收站').click());
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(files[0].path);
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(files[1].path);
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('带有或可能带有附属文件');
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(files[0].sidecars[0].path);
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('能够唯一归属的附属文件会随主体移动');
   await act(async () => button('确认移入回收站').click());
 
   expect(trashDuplicates).toHaveBeenCalledWith({ scanId, paths: [files[0].path] });
-  expect(document.body.textContent).toContain('已将 1 个文件移入系统回收站');
+  expect(document.body.textContent).toContain('已将 1 个重复文件和 1 个附属文件移入系统回收站');
 });

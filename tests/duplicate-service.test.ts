@@ -11,7 +11,7 @@ afterEach(async () => {
   await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
 });
 
-async function fixture(count = 3) {
+async function fixture(count = 3, sidecarsFor: number[] = [], ambiguousFor: number[] = []) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'duplicate-trash-'));
   temporaryDirectories.push(directory);
   const root = path.join(directory, 'photos');
@@ -23,12 +23,77 @@ async function fixture(count = 3) {
     await fs.writeFile(file, Buffer.alloc(128 * 1024, 42));
     return file;
   }));
+  await Promise.all(sidecarsFor.map((index) => fs.writeFile(`${files[index]}.xmp`, 'edit settings')));
+  await Promise.all(ambiguousFor.flatMap((index) => [
+    fs.writeFile(files[index].replace(/\.jpg$/u, '.png'), 'other photo'),
+    fs.writeFile(files[index].replace(/\.jpg$/u, '.xmp'), 'ambiguous settings'),
+  ]));
   const service = new DuplicateService(new FileOperationLock());
   const scanId = '11111111-1111-4111-8111-111111111111';
   const result = await service.scan({ scanId, root, extensions: ['JPG'], includeHidden: false });
   const move = vi.fn(async (file: string) => fs.rename(file, path.join(trash, path.basename(file))));
   return { root, trash, files, service, scanId, result, move };
 }
+
+test('moves an unambiguously attached sidecar with its selected photo', async () => {
+  const { files, service, scanId, result, move, trash } = await fixture(2, [1]);
+  const sidecar = `${files[1]}.xmp`;
+  expect(result.groups[0].files.find((file) => file.path === files[1])?.sidecars[0]?.path).toBe(sidecar);
+
+  const outcome = await service.trash({ scanId, paths: [files[1]] }, move);
+
+  expect(outcome.failures).toEqual([]);
+  expect(outcome.trashedSidecarPaths).toEqual([sidecar]);
+  expect(move).toHaveBeenCalledWith(sidecar);
+  expect(await fs.readdir(trash)).toEqual(['photo-2.jpg', 'photo-2.jpg.xmp']);
+});
+
+test('does not move a photo when its sidecar changed or appeared after scanning', async () => {
+  const changed = await fixture(2, [1]);
+  await fs.writeFile(`${changed.files[1]}.xmp`, 'different edit settings');
+  const changedResult = await changed.service.trash(
+    { scanId: changed.scanId, paths: [changed.files[1]] }, changed.move,
+  );
+  expect(changedResult.failures[0].reason).toContain('附属文件或归属在扫描后发生变化');
+  expect(changed.move).not.toHaveBeenCalled();
+
+  const appeared = await fixture(2);
+  await fs.writeFile(`${appeared.files[1]}.xmp`, 'new settings');
+  const appearedResult = await appeared.service.trash(
+    { scanId: appeared.scanId, paths: [appeared.files[1]] }, appeared.move,
+  );
+  expect(appearedResult.failures[0].reason).toContain('附属文件或归属在扫描后发生变化');
+  expect(appeared.move).not.toHaveBeenCalled();
+});
+
+test('keeps an ambiguously owned sidecar in place', async () => {
+  const { files, service, scanId, result, move, root } = await fixture(2, [], [1]);
+  const sidecar = path.join(root, 'photo-2.xmp');
+  expect(result.groups[0].files.find((file) => file.path === files[1])?.possibleSidecars[0]?.path).toBe(sidecar);
+
+  const outcome = await service.trash({ scanId, paths: [files[1]] }, move);
+
+  expect(outcome.failures).toEqual([]);
+  expect(outcome.trashedSidecarPaths).toEqual([]);
+  expect(move).not.toHaveBeenCalledWith(sidecar);
+  expect(await fs.readFile(sidecar, 'utf8')).toBe('ambiguous settings');
+});
+
+test('reports a sidecar trash failure after moving its photo', async () => {
+  const { files, service, scanId, trash } = await fixture(2, [1]);
+  const sidecar = `${files[1]}.xmp`;
+  const move = vi.fn(async (file: string) => {
+    if (file === sidecar) throw new Error('trash unavailable');
+    await fs.rename(file, path.join(trash, path.basename(file)));
+  });
+
+  const outcome = await service.trash({ scanId, paths: [files[1]] }, move);
+
+  expect(outcome.trashedPaths).toEqual([files[1]]);
+  expect(outcome.trashedSidecarPaths).toEqual([]);
+  expect(outcome.failures).toEqual([{ path: sidecar, reason: 'trash unavailable' }]);
+  expect(await fs.readFile(sidecar, 'utf8')).toBe('edit settings');
+});
 
 test('trashes selected duplicates and keeps one verified copy', async () => {
   const { files, service, scanId, result, move, trash } = await fixture();
