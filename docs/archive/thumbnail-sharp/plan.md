@@ -1,6 +1,6 @@
 # 缩略图 sharp 迁移 + 磁盘缓存 实现计划
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+状态：历史实施计划，核心功能已落地。下列未勾选的步骤、示例代码和旧行号仅作设计过程记录，不是当前待办或实现依据；手工验收不能凭本文件推定已完成。
 
 **Goal:** 把缩略图生成从 Linux 不可用的 `nativeImage.createThumbnailFromPath` 迁移到 sharp，并加上档位归一化的自有磁盘缓存 + 并发限流 + per-path 串行 + 渲染端懒加载，使单目录上千张图片在 Linux 上流畅预览。
 

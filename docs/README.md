@@ -1,26 +1,30 @@
-# 项目文档
+# 项目文档导航
 
-本项目已具备可运行的第一版实现。文档中的“第一版”均指 V1；功能规格和 GUI 信息架构继续作为实现与验收边界。
+本项目已经有可运行的 V1。以下文档分为「当前依据」和「历史记录」；不要把旧实施计划中的未勾选步骤当成当前待办。
 
-## 阅读顺序
+## 当前依据
 
-1. [项目 README](../README.md)：开发、验证、封装方式与当前实现概览。
-2. [V1 功能规格](v1-functional-specification.md)：定义应用必须做什么、文件系统边界及明确不做什么。
-3. [GUI 信息架构](gui-information-architecture.md)：定义各工作区的布局、状态和用户操作流程。
-4. [领域术语](../CONTEXT.md)：定义项目使用的规范词汇。
-5. [目录对账概念稿](mockups/directory-reconciliation-dual-pane-v2.png)：展示左右双栏缩略图 Diff 的视觉方向。
-6. [架构决策记录](adr/)：解释关键且不易逆转的技术和产品取舍。
+1. [项目 README](../README.md)：安装、验证、封装与当前能力。
+2. [V1 功能规格](v1-functional-specification.md)：功能与文件安全边界。
+3. [GUI 信息架构](gui-information-architecture.md)：现行工作区与交互流程。
+4. [领域术语](../CONTEXT.md)：项目内的规范用语。
+5. [架构决策](adr/)：已接受及被后续决策取代的取舍。阅读时以各 ADR 的状态为准。
 
-## 性能检查
+## 历史记录与提案
 
-- [大目录预览性能检查](performance-review.md)：本次修复、验证范围与其他模块的后续关注项。
+- [大目录预览性能检查](performance-review.md)：2026-09-08 的测试记录及 2026-09-18 的查重补充，测试数量不是当前总数。
+- [视觉重构提案](ui-visual-redesign-proposal.md)：尚未实施，不作为当前界面说明。
+- [缩略图设计](archive/thumbnail-sharp/spec.md)与[实施计划](archive/thumbnail-sharp/plan.md)、[素材导入设计](archive/mounted-media-import/spec.md)与[实施计划](archive/mounted-media-import/plan.md)：已完成项目的设计过程归档；具体接口和步骤可能已经过时。
 
-## 架构决策
+## 决策索引
 
-- [0001：采用本地桌面 GUI](adr/0001-local-desktop-gui.md)
-- [0002：以实时文件系统为准，不建立持久素材库](adr/0002-live-filesystem-without-media-catalog.md)
-- [0003：第一版仅正式支持 Linux](adr/0003-linux-first.md)
-- [0004：导入归类采用计划化、可恢复的同盘移动](adr/0004-journaled-reversible-classification.md)
-- [0005：采用 Electron + TypeScript + React](adr/0005-electron-desktop-runtime.md)
+- [0001 本地桌面 GUI](adr/0001-local-desktop-gui.md) · [0002 实时文件系统](adr/0002-live-filesystem-without-media-catalog.md) · [0003 Linux 优先](adr/0003-linux-first.md)
+- [0004 计划化可恢复归类](adr/0004-journaled-reversible-classification.md) · [0005 Electron 桌面运行时](adr/0005-electron-desktop-runtime.md)
+- [0006 多来源平铺](adr/0006-classification-multi-source-flatten.md)（目标层级与空目录策略已被 0008 取代）
+- [0007 独立素材导入](adr/0007-separate-mounted-media-import.md) · [0008 相对目标路径](adr/0008-classification-target-paths.md) · [0009 用途分组](adr/0009-classification-purpose-groups.md)
 
-源码与测试位于项目根目录。规格中的未完成能力应作为实现缺口处理，不通过修改术语或弱化安全边界规避。
+## 后续功能的规格与测试约定
+
+后续新功能按一个稳定的英文短名（例如 `batch-rename`）建立 `docs/features/<feature-slug>/`：`spec.md` 写目标、范围、行为和可验证的验收标准；`plan.md` 写设计取舍、模块边界、风险及迁移方案；`tasks.md` 写实施顺序，并链接到对应的 `tests/` 测试文件。影响现行 V1 契约时，同步更新本导航所列规格与 ADR；不要让新功能文档和现行规格长期矛盾。
+
+TDD 是先写失败测试、实现、再重构的开发方式，不要求特定 `docs/` 目录。本项目的自动化测试继续集中在根目录 [tests/](../tests/)，按行为或公开接口命名；`tasks.md` 记录验收标准到测试的对应关系，而不是复制测试代码。历史实施计划中的未勾选框不是当前执行状态。已完成的 Superpowers 规格和计划统一放在 `docs/archive/`，根目录被忽略的 `.superpowers/` 只保留本地过程产物，不作为项目文档。

@@ -1,8 +1,8 @@
 # 可挂载介质素材导入 Implementation Plan
 
-日期：2026-08-24
+状态：历史实施计划，核心功能已落地。下列未勾选的步骤、示例代码和命令仅作设计过程记录，不是当前待办或实现依据；真实介质与打包冒烟不能凭本文件推定已完成。
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+日期：2026-08-24
 
 **Goal:** 新增独立“素材导入”工作区，让用户从任意已挂载目录递归挑选文件，并安全复制到电脑端拍摄批次目录。
 
@@ -10,7 +10,7 @@
 
 **Tech Stack:** Node.js 22.17.1、Electron 42、TypeScript 7、React 19、Zod 4、Vitest 2、Node `fs/promises`、`crypto` 与流 API
 
-**Spec:** `docs/superpowers/specs/2026-08-23-mounted-media-import-design.md`
+**Spec:** `docs/archive/mounted-media-import/spec.md`
 
 ## Global Constraints
 
@@ -123,14 +123,14 @@ describe('import contracts', () => {
     const saved = await store.update({
       lastWorkspace: 'import',
       importer: {
-        sourceRoot: '/run/media/ming/LUMIX/DCIM',
+        sourceRoot: '/run/media/username/LUMIX/DCIM',
         destinationParent: '/photos/inbox',
         includeHidden: true,
       },
     });
     expect(saved.lastWorkspace).toBe('import');
     expect(saved.importer).toEqual({
-      sourceRoot: '/run/media/ming/LUMIX/DCIM',
+      sourceRoot: '/run/media/username/LUMIX/DCIM',
       destinationParent: '/photos/inbox',
       includeHidden: true,
     });

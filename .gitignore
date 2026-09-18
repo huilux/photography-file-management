@@ -11,3 +11,27 @@ dist/
 # Local design drafts and temporary UI verification pages
 /design-preview/
 /.preview-ux-qa.html
+/docs/mockups/directory-reconciliation-dual-pane-v2.png
+.qoder/
+
+# Unrelated local design reference
+/DESIGN.md
+
+# Per-machine assistant and editor permissions
+/.claude/settings.local.json
+/.idea/
+
+# Local environment and signing material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# TypeScript incremental cache
+*.tsbuildinfo

@@ -23,14 +23,14 @@ describe('import contracts', () => {
     const saved = await store.update({
       lastWorkspace: 'import',
       importer: {
-        sourceRoot: '/run/media/ming/LUMIX/DCIM',
+        sourceRoot: '/run/media/username/LUMIX/DCIM',
         destinationParent: '/photos/inbox',
         includeHidden: true,
       },
     });
     expect(saved.lastWorkspace).toBe('import');
     expect(saved.importer).toEqual({
-      sourceRoot: '/run/media/ming/LUMIX/DCIM',
+      sourceRoot: '/run/media/username/LUMIX/DCIM',
       destinationParent: '/photos/inbox',
       includeHidden: true,
     });

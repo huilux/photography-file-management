@@ -3,6 +3,7 @@
   "productName": "摄影素材管理",
   "version": "0.1.0",
   "description": "面向摄影素材的本地目录对账、浏览、归类与重复文件检查工具",
+  "author": "minghui",
   "main": ".vite/build/main.js",
   "private": true,
   "scripts": {

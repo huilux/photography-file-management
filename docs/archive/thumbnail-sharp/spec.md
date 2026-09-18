@@ -1,7 +1,7 @@
 # 缩略图预览修复设计：迁移到 sharp + 自有磁盘缓存
 
 - 日期：2026-07-30
-- 状态：已确认，待编写实现计划
+- 状态：历史设计，核心功能已实施；原文中的待办和代码示例不作为当前实现依据。特别是“网格尚未虚拟化”的记录已过时，现有实现使用 `VirtualMediaGrid` 与 `VirtualFilmstrip`。现状以 [V1 功能规格](../../v1-functional-specification.md)、源码与测试为准。
 - 相关代码：`src/main/services/thumbnail.ts`、`src/renderer/components/Thumbnail.tsx`、`src/main/index.ts`、`vite.main.config.ts`、`forge.config.ts`
 
 ## 1. 背景与根因
