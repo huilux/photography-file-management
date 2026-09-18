@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   ClassificationProgress,
+  DuplicateScanProgress,
   ImportProgress,
   ImportScanEvent,
   PhotographyApi,
@@ -24,6 +25,13 @@ const api: PhotographyApi = {
     ipcRenderer.invoke(IPC.classificationScanSourceFolders, request),
   scanDuplicates: (request) => ipcRenderer.invoke(IPC.duplicatesScan, request),
   cancelDuplicateScan: (scanId) => ipcRenderer.invoke(IPC.duplicatesScanCancel, scanId),
+  onDuplicateScanProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: DuplicateScanProgress) => {
+      listener(progress);
+    };
+    ipcRenderer.on(IPC.duplicatesScanProgress, handler);
+    return () => ipcRenderer.removeListener(IPC.duplicatesScanProgress, handler);
+  },
   trashDuplicates: (request) => ipcRenderer.invoke(IPC.duplicatesTrash, request),
   startImportScan: (request) => ipcRenderer.invoke(IPC.importScanStart, request),
   cancelImportScan: (scanId) => ipcRenderer.invoke(IPC.importScanCancel, scanId),

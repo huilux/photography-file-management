@@ -65,6 +65,39 @@ test('larger candidate sets are grouped by complete SHA-256', async () => {
   expect(vi.mocked(createReadStream).mock.calls.length).toBe(3);
 });
 
+test('reports scan stages and distinguishes attached, ambiguous, and absent sidecars', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'duplicate-sidecars-'));
+  temporaryDirectories.push(root);
+  const content = Buffer.alloc(128 * 1024, 0x42);
+  await Promise.all(['a', 'b', 'c'].map((name) => fs.mkdir(path.join(root, name))));
+  await Promise.all([
+    fs.writeFile(path.join(root, 'a', 'a.jpg'), content),
+    fs.writeFile(path.join(root, 'a', 'a.jpg.xmp'), 'sidecar'),
+    fs.writeFile(path.join(root, 'b', 'b.jpg'), content),
+    fs.writeFile(path.join(root, 'b', 'b.png'), 'unrelated'),
+    fs.writeFile(path.join(root, 'b', 'b.xmp'), 'ambiguous'),
+    fs.writeFile(path.join(root, 'c', 'c.jpg'), content),
+  ]);
+  const progress: Array<{ stage: string; completed: number; total: number | null }> = [];
+
+  const result = await scanDuplicates(
+    { root, extensions: ['JPG'], includeHidden: false, sidecarExtensions: ['XMP'] },
+    undefined,
+    (event) => progress.push(event),
+  );
+
+  expect(result.groups).toHaveLength(1);
+  const files = new Map(result.groups[0].files.map((file) => [file.name, file]));
+  expect(files.get('a.jpg')?.sidecars.map((sidecar) => sidecar.name)).toEqual(['a.jpg.xmp']);
+  expect(files.get('b.jpg')?.possibleSidecars.map((sidecar) => sidecar.name)).toEqual(['b.xmp']);
+  expect(files.get('c.jpg')?.sidecars).toEqual([]);
+  expect(files.get('c.jpg')?.possibleSidecars).toEqual([]);
+  expect(progress).toContainEqual({ stage: 'listing', completed: 6, total: 6 });
+  expect(progress).toContainEqual({ stage: 'fingerprinting', completed: 3, total: 3 });
+  expect(progress).toContainEqual({ stage: 'hashing', completed: 3, total: 3 });
+  expect(progress.at(-1)).toEqual({ stage: 'finalizing', completed: 0, total: null });
+});
+
 test('an aborted duplicate scan does not publish a completed result', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'duplicate-abort-'));
   temporaryDirectories.push(root);

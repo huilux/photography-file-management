@@ -76,5 +76,30 @@ test('duplicate scan cancellation reaches the matching main-process task', async
   await electronMocks.handlers.get(IPC.duplicatesScanCancel)!(null, scanId);
 
   await expect(running).rejects.toMatchObject({ name: 'AbortError' });
-  expect(scanDuplicates).toHaveBeenCalledWith(expect.objectContaining({ scanId }), expect.any(AbortSignal));
+  expect(scanDuplicates).toHaveBeenCalledWith(expect.objectContaining({ scanId }), expect.any(AbortSignal), expect.any(Function));
+});
+
+test('duplicate scan progress is forwarded to the renderer with its scan id', async () => {
+  const scanId = '11111111-1111-4111-8111-111111111111';
+  const send = vi.fn();
+  vi.mocked(scanDuplicates).mockImplementation(async (_request, _signal, onProgress) => {
+    onProgress?.({ stage: 'fingerprinting', completed: 2, total: 4 });
+    return { root: '/media/photos', scannedAt: '2026-09-18', groups: [], warnings: [], scannedFiles: 4 };
+  });
+  registerIpcHandlers(() => ({ isDestroyed: () => false, webContents: { send } }) as never, {
+    preferences: {},
+    importer: { setScanListener: vi.fn(), setProgressListener: vi.fn() },
+    classification: { setProgressListener: vi.fn() },
+    reconcile: {},
+    duplicates: new DuplicateService(new FileOperationLock()),
+    thumbnail: {},
+  } as never);
+
+  await electronMocks.handlers.get(IPC.duplicatesScan)!(null, {
+    scanId, root: '/media/photos', extensions: ['JPG'], includeHidden: false,
+  });
+
+  expect(send).toHaveBeenCalledWith(IPC.duplicatesScanProgress, {
+    scanId, stage: 'fingerprinting', completed: 2, total: 4,
+  });
 });

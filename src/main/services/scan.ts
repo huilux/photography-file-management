@@ -16,6 +16,7 @@ export interface RecursiveScanOptions {
   recursive: boolean;
   includeHidden: boolean;
   signal?: AbortSignal;
+  onFileDiscovered?: (count: number) => void;
 }
 
 export async function scanRealFiles(
@@ -71,6 +72,7 @@ export async function scanRealFiles(
           options.signal?.throwIfAborted();
           if (!stats.isSymbolicLink() && stats.isFile()) {
             files.push(descriptorFromStats(entryPath, stats));
+            options.onFileDiscovered?.(files.length);
           }
         } catch (error) {
           options.signal?.throwIfAborted();

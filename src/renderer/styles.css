@@ -2982,12 +2982,40 @@ button.diff-file:hover {
   background: var(--line-strong);
 }
 
+.duplicates-pending__progress {
+  width: min(330px, 100%);
+  margin-top: 17px;
+}
+
+.duplicates-pending__progress > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.duplicates-pending__progress strong {
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.duplicates-pending__progress .duplicates-pending__track {
+  width: 100%;
+  margin-top: 9px;
+}
+
 .duplicates-pending__track span {
   display: block;
   width: 35%;
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
+}
+
+.duplicates-pending__track.is-indeterminate span {
   animation: duplicates-scan-sweep 1.5s ease-in-out infinite alternate;
 }
 
@@ -2996,7 +3024,7 @@ button.diff-file:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .duplicates-pending__track span { animation: none; }
+  .duplicates-pending__track.is-indeterminate span { animation: none; }
 }
 
 .muted-copy {
@@ -3068,6 +3096,18 @@ button.diff-file:hover {
 .duplicate-selection span {
   color: var(--muted);
   font-size: 0.69rem;
+}
+
+.duplicate-selection small {
+  color: var(--faint);
+  font-size: 0.66rem;
+}
+
+.duplicate-selection__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 7px;
 }
 
 .duplicate-selection .button {
@@ -3159,12 +3199,43 @@ button.diff-file:hover {
 
 .duplicate-paths__row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto;
+  grid-template-columns: 22px minmax(0, 1fr) minmax(120px, auto) auto;
   align-items: center;
   gap: 12px;
   min-height: 54px;
   padding: 7px 11px 7px 14px;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 52%, transparent);
+}
+
+.duplicate-paths__sidecars {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 170px;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  padding: 4px 6px;
+  border-radius: 4px;
+  color: var(--muted);
+  background: var(--surface-soft);
+  font-size: 0.67rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.duplicate-paths__sidecars svg {
+  flex: 0 0 auto;
+}
+
+.duplicate-paths__sidecars.has-sidecars {
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.duplicate-paths__sidecars.is-uncertain {
+  color: var(--amber);
+  background: var(--amber-soft);
 }
 
 .duplicate-paths__row.is-selected {
@@ -3284,6 +3355,10 @@ button.diff-file:hover {
   gap: 10px;
   margin: 16px 0;
   overflow: auto;
+}
+
+.duplicate-trash-dialog > p.duplicate-trash-dialog__warning {
+  color: var(--amber);
 }
 
 .duplicate-trash-dialog__list section {
@@ -5467,6 +5542,31 @@ button.diff-file:hover {
   }
 }
 
+@media (max-width: 1100px) {
+  .duplicate-paths__row {
+    grid-template-columns: 22px minmax(0, 1fr);
+    gap: 7px;
+  }
+
+  .duplicate-paths__sidecars,
+  .duplicate-paths__actions {
+    grid-column: 2;
+  }
+
+  .duplicate-paths__actions {
+    justify-content: flex-end;
+  }
+
+  .duplicate-selection {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .duplicate-selection__actions {
+    justify-content: flex-start;
+  }
+}
+
 @media (max-width: 920px) {
   body {
     overflow: auto;
@@ -5621,21 +5721,6 @@ button.diff-file:hover {
 
   .duplicates-actions > div .button {
     flex: 1;
-  }
-
-  .duplicate-paths__row {
-    grid-template-columns: 22px minmax(0, 1fr);
-    gap: 7px;
-  }
-
-  .duplicate-paths__actions {
-    grid-column: 2;
-    justify-content: flex-end;
-  }
-
-  .duplicate-selection {
-    align-items: stretch;
-    flex-direction: column;
   }
 
   .workspace--reconcile .reconcile-setup { grid-template-columns: minmax(0, 1fr); }

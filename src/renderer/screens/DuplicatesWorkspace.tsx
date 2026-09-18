@@ -5,6 +5,7 @@ import {
   Maximize2,
   FolderSearch,
   HardDrive,
+  Paperclip,
   ScanSearch,
   SquareArrowOutUpRight,
   Trash2,
@@ -19,6 +20,8 @@ import {
 } from 'react';
 import type {
   AppPreferences,
+  DuplicateFile,
+  DuplicateScanProgress,
   DuplicateScanResult,
   FileDescriptor,
   ExtensionCount,
@@ -29,6 +32,38 @@ import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../
 import { errorMessage, formatBytes, naturalCollator } from '../lib/format';
 
 type DuplicateSort = 'waste' | 'count' | 'name';
+
+const progressStageLabel: Record<DuplicateScanProgress['stage'], string> = {
+  listing: '列出目录中的文件',
+  fingerprinting: '读取同尺寸文件的开头',
+  hashing: '计算候选文件的完整哈希',
+  comparing: '逐块比较两文件候选',
+  finalizing: '整理重复组和附属文件',
+};
+
+function sidecarLabel(file: DuplicateFile): string {
+  if (file.sidecars.length > 0) {
+    const extensions = [...new Set(file.sidecars.map((sidecar) => sidecar.extension))];
+    return `有附属 · ${extensions.join('、')}`;
+  }
+  if (file.possibleSidecars.length > 0) return '疑似有附属';
+  if (file.sidecarCheckIncomplete) return '附属状态未确认';
+  return '未发现附属';
+}
+
+function sidecarTitle(file: DuplicateFile): string {
+  const references = [...file.sidecars, ...file.possibleSidecars];
+  return references.length > 0
+    ? references.map((sidecar) => sidecar.path).join('\n')
+    : file.sidecarCheckIncomplete
+      ? '同目录存在未能扫描的项目，请手动检查附属文件'
+      : '当前扫描范围内未发现关联附属文件';
+}
+
+function progressCountLabel(progress: DuplicateScanProgress): string {
+  if (progress.total !== null) return `${progress.completed} / ${progress.total}`;
+  return progress.stage === 'listing' ? `${progress.completed} 个文件` : '正在整理';
+}
 
 export function DuplicatesWorkspace({
   preferences,
@@ -47,7 +82,9 @@ export function DuplicatesWorkspace({
   );
   const [result, setResult] = useState<DuplicateScanResult | null>(null);
   const [resultScanId, setResultScanId] = useState<string | null>(null);
+  const [scanProgress, setScanProgress] = useState<DuplicateScanProgress | null>(null);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+  const [selectionNote, setSelectionNote] = useState('');
   const [confirmTrash, setConfirmTrash] = useState(false);
   const [trashing, setTrashing] = useState(false);
   const [trashFailures, setTrashFailures] = useState<Array<{ path: string; reason: string }>>([]);
@@ -66,6 +103,7 @@ export function DuplicatesWorkspace({
     setResult(null);
     setResultScanId(null);
     setSelectedPaths(new Set());
+    setSelectionNote('');
     setConfirmTrash(false);
     setTrashFailures([]);
   }
@@ -137,6 +175,7 @@ export function DuplicatesWorkspace({
     setStatus('');
     setError('');
     clearResult();
+    setScanProgress({ scanId, stage: 'listing', completed: 0, total: null });
     void window.photography.updatePreferences({
       duplicates: { root, extensions: selectedExtensions, includeHidden },
     }).then(setPreferences).catch((caught) => {
@@ -148,6 +187,7 @@ export function DuplicatesWorkspace({
         root,
         extensions: selectedExtensions,
         includeHidden,
+        sidecarExtensions: preferences.sidecarExtensions,
       });
       if (activeScanId.current === scanId && !stopRequested.current) {
         setResult(nextResult);
@@ -163,6 +203,7 @@ export function DuplicatesWorkspace({
         activeScanId.current = null;
         setScanning(false);
         setStopping(false);
+        setScanProgress(null);
       }
     }
   }
@@ -184,12 +225,31 @@ export function DuplicatesWorkspace({
   }
 
   function togglePath(filePath: string, groupPaths: string[]) {
+    setSelectionNote('已手动调整勾选。');
     setSelectedPaths((current) => {
       const next = new Set(current);
       if (next.has(filePath)) next.delete(filePath);
       else if (groupPaths.some((path) => !next.has(path) && path !== filePath)) next.add(filePath);
       return next;
     });
+  }
+
+  function selectFilesWithoutSidecars() {
+    if (!result) return;
+    const next = new Set<string>();
+    let eligibleGroups = 0;
+    for (const group of result.groups) {
+      if (!group.files.some((file) => file.sidecars.length > 0)) continue;
+      const unprotected = group.files.filter((file) =>
+        file.sidecars.length === 0 && file.possibleSidecars.length === 0 && !file.sidecarCheckIncomplete);
+      if (unprotected.length === 0) continue;
+      for (const file of unprotected) next.add(file.path);
+      eligibleGroups += 1;
+    }
+    setSelectedPaths(next);
+    setSelectionNote(next.size > 0
+      ? `已在 ${eligibleGroups} 组标记 ${next.size} 个未发现附属文件的副本；其他组请手动选择。`
+      : '没有可按这条规则标记的副本；可逐个手动选择。');
   }
 
   async function trashSelected() {
@@ -205,6 +265,7 @@ export function DuplicatesWorkspace({
       });
       setResult(outcome.result);
       setSelectedPaths(new Set(outcome.failures.map((failure) => failure.path)));
+      setSelectionNote('');
       setTrashFailures(outcome.failures);
       setStatus(outcome.trashedPaths.length > 0
         ? `已将 ${outcome.trashedPaths.length} 个文件移入系统回收站。`
@@ -218,11 +279,17 @@ export function DuplicatesWorkspace({
   }
 
   useEffect(() => {
+    const unsubscribeProgress = window.photography.onDuplicateScanProgress((progress) => {
+      if (activeScanId.current === progress.scanId && !stopRequested.current) {
+        setScanProgress(progress);
+      }
+    });
     if (root) {
       void detect(root);
     }
     return () => {
       detectGeneration.current += 1;
+      unsubscribeProgress();
       const scanId = activeScanId.current;
       activeScanId.current = null;
       if (scanId) void window.photography.cancelDuplicateScan(scanId).catch(() => undefined);
@@ -248,6 +315,7 @@ export function DuplicatesWorkspace({
   const involved = result?.groups.reduce((total, group) => total + group.files.length, 0) ?? 0;
   const selectedFiles = result?.groups.flatMap((group) => group.files.filter((file) => selectedPaths.has(file.path))) ?? [];
   const selectedBytes = selectedFiles.reduce((total, file) => total + file.size, 0);
+  const selectedWithSidecars = selectedFiles.filter((file) => file.sidecars.length > 0 || file.possibleSidecars.length > 0);
   const affectedGroups = result?.groups.filter((group) => group.files.some((file) => selectedPaths.has(file.path))) ?? [];
   const scopeStatus = scanning
     ? stopping ? '正在停止扫描，未完成的结果不会显示' : '正在读取文件内容；可随时停止扫描'
@@ -337,9 +405,21 @@ export function DuplicatesWorkspace({
       {scanning ? (
         <section className="duplicates-pending" aria-label="重复文件扫描中">
           <div className="duplicates-pending__mark"><ScanSearch size={25} /></div>
-          <h2>{stopping ? '正在停止扫描' : '正在检查文件内容'}</h2>
-          <p>{stopping ? '当前读取结束后会退出，未完成的结果不会显示。' : '按文件大小和内容逐步筛选候选。扫描完成后一次显示结果。'}</p>
-          <div className="duplicates-pending__track" aria-hidden="true"><span /></div>
+          <h2>{stopping ? '正在停止扫描' : (scanProgress ? progressStageLabel[scanProgress.stage] : '正在准备扫描')}</h2>
+          <p>{stopping ? '当前读取结束后会退出，未完成的结果不会显示。' : '当前阶段的进度如下；扫描完成后一次显示结果。'}</p>
+          {scanProgress ? (
+            <div className="duplicates-pending__progress">
+              <div><span>{progressStageLabel[scanProgress.stage]}</span><strong>{progressCountLabel(scanProgress)}</strong></div>
+              <div
+                className={`duplicates-pending__track ${scanProgress.total === null ? 'is-indeterminate' : ''}`}
+                role="progressbar"
+                aria-label="当前扫描阶段进度"
+                aria-valuemin={scanProgress.total === null ? undefined : 0}
+                aria-valuemax={scanProgress.total === null ? undefined : scanProgress.total || 1}
+                aria-valuenow={scanProgress.total === null ? undefined : scanProgress.total === 0 ? 1 : scanProgress.completed}
+              ><span style={scanProgress.total === null ? undefined : { width: `${scanProgress.total === 0 ? 100 : Math.min(100, Math.round(scanProgress.completed / scanProgress.total * 100))}%` }} /></div>
+            </div>
+          ) : null}
         </section>
       ) : !result ? (
         <EmptyState
@@ -374,12 +454,17 @@ export function DuplicatesWorkspace({
           {groups.length > 0 ? (
             <div className="duplicate-selection">
               <div>
-                <strong>手动选择要清理的副本</strong>
+                <strong>选择要清理的副本</strong>
                 <span>每组至少保留一份。已选 {selectedFiles.length} 个，合计 {formatBytes(selectedBytes)}。</span>
+                <small>{selectionNote || `按设置中的 ${preferences.sidecarExtensions.join('、') || '附属'} 后缀识别同目录附属文件；仅在同组有明确关联时辅助勾选，并替换当前选择。`}</small>
               </div>
-              <Button tone="danger" disabled={selectedFiles.length === 0 || trashing} onClick={() => setConfirmTrash(true)}>
-                <Trash2 size={16} />移入回收站
-              </Button>
+              <div className="duplicate-selection__actions">
+                <Button tone="quiet" disabled={trashing} onClick={selectFilesWithoutSidecars}><Paperclip size={15} />优先保留有附属文件</Button>
+                {selectedFiles.length > 0 ? <Button tone="quiet" disabled={trashing} onClick={() => { setSelectedPaths(new Set()); setSelectionNote('已清空勾选。'); }}>清空勾选</Button> : null}
+                <Button tone="danger" disabled={selectedFiles.length === 0 || trashing} onClick={() => setConfirmTrash(true)}>
+                  <Trash2 size={16} />移入回收站
+                </Button>
+              </div>
             </div>
           ) : null}
 
@@ -426,6 +511,9 @@ export function DuplicatesWorkspace({
                               <strong>{file.name}</strong>
                               <span>{file.path.slice(0, -file.name.length)}</span>
                             </button>
+                            <span className={`duplicate-paths__sidecars ${file.sidecars.length > 0 ? 'has-sidecars' : file.possibleSidecars.length > 0 || file.sidecarCheckIncomplete ? 'is-uncertain' : ''}`} title={sidecarTitle(file)}>
+                              <Paperclip size={13} />{sidecarLabel(file)}
+                            </span>
                             <div className="duplicate-paths__actions">
                               <small>{file.extension || 'FILE'}</small>
                               <IconButton label={`预览 ${file.name}`} onClick={() => setPreview({ files: group.files, path: file.path })}><Maximize2 size={15} /></IconButton>
@@ -465,6 +553,7 @@ export function DuplicatesWorkspace({
             <h2 id="duplicates-trash-title">将 {selectedFiles.length} 个文件移入回收站？</h2>
             <p>预计移动 {formatBytes(selectedBytes)}。每组保留的文件会在操作前重新核对，所选文件也会再次逐块比较。清空系统回收站前，磁盘空间不会立即释放。</p>
             <p>这里只处理勾选的文件；同名 XMP 等附属文件不会自动移动。</p>
+            {selectedWithSidecars.length > 0 ? <p className="duplicate-trash-dialog__warning">所选文件中有 {selectedWithSidecars.length} 个带有或可能带有附属文件；这些附属文件将留在原处。</p> : null}
             <div className="duplicate-trash-dialog__list">
               {affectedGroups.map((group) => (
                 <section key={group.id}>

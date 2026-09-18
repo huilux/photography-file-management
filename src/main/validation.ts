@@ -161,6 +161,7 @@ export const duplicateScanSchema = z
     root: absolutePathSchema,
     extensions: nonEmptyExtensionListSchema,
     includeHidden: z.boolean(),
+    sidecarExtensions: extensionListSchema.optional(),
   })
   .strict();
 

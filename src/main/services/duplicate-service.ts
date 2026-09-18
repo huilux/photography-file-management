@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type {
   DuplicateScanResult,
+  DuplicateScanProgress,
   DuplicateScanStartRequest,
   DuplicateTrashRequest,
   DuplicateTrashResult,
@@ -49,13 +50,27 @@ export class DuplicateService {
 
   constructor(private readonly operationLock: FileOperationLock) {}
 
-  async scan(request: DuplicateScanStartRequest): Promise<DuplicateScanResult> {
+  async scan(
+    request: DuplicateScanStartRequest,
+    onProgress?: (progress: DuplicateScanProgress) => void,
+  ): Promise<DuplicateScanResult> {
     if (this.active || this.trashing) throw new Error('已有重复检查操作正在运行');
     const controller = new AbortController();
     this.prepared = null;
     this.active = { scanId: request.scanId, controller };
+    let lastProgressAt = 0;
+    let lastStage: DuplicateScanProgress['stage'] | null = null;
     try {
-      const result = await scanDuplicates(request, controller.signal);
+      const result = await scanDuplicates(request, controller.signal, (progress) => {
+        if (!onProgress || controller.signal.aborted) return;
+        const now = Date.now();
+        if (progress.stage !== lastStage || now - lastProgressAt >= 100
+          || progress.total !== null && progress.completed === progress.total) {
+          onProgress({ scanId: request.scanId, ...progress });
+          lastProgressAt = now;
+          lastStage = progress.stage;
+        }
+      });
       controller.signal.throwIfAborted();
       this.prepared = { scanId: request.scanId, result };
       return result;

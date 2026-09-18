@@ -151,7 +151,12 @@ export function registerIpcHandlers(
   );
   ipcMain.handle(IPC.duplicatesScan, async (_event, raw: unknown) => {
     const request = parseOrThrow(duplicateScanSchema, raw);
-    return services.duplicates.scan(request);
+    return services.duplicates.scan(request, (progress) => {
+      const window = getWindow();
+      if (window && !window.isDestroyed()) {
+        window.webContents.send(IPC.duplicatesScanProgress, progress);
+      }
+    });
   });
   ipcMain.handle(IPC.duplicatesScanCancel, async (_event, raw: unknown) => {
     const scanId = parseOrThrow(duplicateScanCancelSchema, raw);

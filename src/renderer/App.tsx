@@ -329,7 +329,8 @@ export function App() {
             className={`workspace-heading__safety workspace-heading__safety--${
               activeWorkspace === 'classify' ||
               activeWorkspace === 'import' ||
-              activeWorkspace === 'reconcile'
+              activeWorkspace === 'reconcile' ||
+              activeWorkspace === 'duplicates'
                 ? 'write'
                 : 'safe'
             }`}
@@ -348,6 +349,11 @@ export function App() {
               <>
                 <Trash2 size={16} />
                 <span><small>安全清理</small><strong>选择删除方式后确认</strong></span>
+              </>
+            ) : activeWorkspace === 'duplicates' ? (
+              <>
+                <Trash2 size={16} />
+                <span><small>手动清理</small><strong>确认后移入回收站</strong></span>
               </>
             ) : activeWorkspace === 'settings' ? (
               <>

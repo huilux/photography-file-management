@@ -20,6 +20,7 @@ import {
   readDirectFiles,
 } from './filesystem';
 import { FileOperationLock } from './file-operation-lock';
+import { matchSidecars } from './sidecars';
 
 interface PreparedReconcilePlan {
   files: Map<
@@ -50,54 +51,6 @@ function groupByStem(
     }
   }
   return groups;
-}
-
-function uniqueFiles(files: readonly FileDescriptor[]): FileDescriptor[] {
-  return [...new Map(files.map((file) => [file.path, file])).values()];
-}
-
-function isDarktableVersionOf(sidecarBase: string, candidate: FileDescriptor): boolean {
-  const escapedStem = candidate.stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const escapedExtension = candidate.extension.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${escapedStem}_[0-9]+\\.${escapedExtension}$`, 'iu').test(sidecarBase);
-}
-
-function sidecarsByOwner(
-  files: readonly FileDescriptor[],
-  sidecarExtensions: Set<string>,
-): Map<string, FileDescriptor[]> {
-  const mediaFiles = files.filter((file) => !sidecarExtensions.has(file.extension));
-  const sidecars = files.filter((file) => sidecarExtensions.has(file.extension));
-  const mediaByName = new Map<string, FileDescriptor[]>();
-  const mediaByStem = new Map<string, FileDescriptor[]>();
-  for (const media of mediaFiles) {
-    const nameKey = comparisonKey(media.name);
-    const stemKey = comparisonKey(media.stem);
-    mediaByName.set(nameKey, [...(mediaByName.get(nameKey) ?? []), media]);
-    mediaByStem.set(stemKey, [...(mediaByStem.get(stemKey) ?? []), media]);
-  }
-
-  const attached = new Map<string, FileDescriptor[]>();
-  for (const sidecar of sidecars) {
-    const sidecarBase = sidecar.name.slice(0, -(sidecar.extension.length + 1));
-    let candidates = uniqueFiles([
-      ...(mediaByName.get(comparisonKey(sidecarBase)) ?? []),
-      ...mediaFiles.filter((candidate) => isDarktableVersionOf(sidecarBase, candidate)),
-    ]);
-    if (candidates.length === 0) {
-      const stemCandidates = uniqueFiles(
-        mediaByStem.get(comparisonKey(sidecarBase)) ?? [],
-      );
-      const rawCandidates = stemCandidates.filter((candidate) => candidate.kind === 'raw');
-      candidates = rawCandidates.length === 1 ? rawCandidates : stemCandidates;
-    }
-    if (candidates.length !== 1) {
-      continue;
-    }
-    const ownerPath = candidates[0].path;
-    attached.set(ownerPath, [...(attached.get(ownerPath) ?? []), sidecar]);
-  }
-  return attached;
 }
 
 function resultFromFiles(
@@ -178,9 +131,8 @@ export class ReconcileService {
     const filesB = scanB.files;
     const planId = randomUUID();
     const result = resultFromFiles(request, filesA, filesB, planId);
-    const sidecarSet = new Set(normalizeExtensionList(request.sidecarExtensions));
-    const attachedA = sidecarsByOwner(filesA, sidecarSet);
-    const attachedB = sidecarsByOwner(filesB, sidecarSet);
+    const attachedA = matchSidecars(filesA, request.sidecarExtensions).attached;
+    const attachedB = matchSidecars(filesB, request.sidecarExtensions).attached;
     const files = new Map(
       result.rows
         .filter((row) => row.status !== 'matched')

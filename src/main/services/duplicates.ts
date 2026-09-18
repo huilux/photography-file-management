@@ -1,16 +1,19 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import type {
   DuplicateGroup,
+  DuplicateScanProgress,
   DuplicateScanRequest,
   DuplicateScanResult,
   FileDescriptor,
   ScanWarning,
 } from '../../shared/contracts';
-import { normalizeExtensionList } from '../../shared/media-formats';
+import { DEFAULT_SIDECAR_EXTENSIONS, normalizeExtensionList } from '../../shared/media-formats';
 import { naturalCollator } from './filesystem';
 import { scanRealFiles } from './scan';
+import { matchSidecars } from './sidecars';
 
 async function mapWithConcurrency<T, R>(
   values: readonly T[],
@@ -131,19 +134,29 @@ function groupBy<T>(values: readonly T[], keyOf: (value: T) => string): Map<stri
 export async function scanDuplicates(
   request: DuplicateScanRequest,
   signal?: AbortSignal,
+  onProgress?: (progress: Omit<DuplicateScanProgress, 'scanId'>) => void,
 ): Promise<DuplicateScanResult> {
   signal?.throwIfAborted();
+  const emit = (stage: DuplicateScanProgress['stage'], completed: number, total: number | null): void => {
+    if (!signal?.aborted) onProgress?.({ stage, completed, total });
+  };
+  emit('listing', 0, null);
   const scan = await scanRealFiles(request.root, {
     recursive: true,
     includeHidden: request.includeHidden,
     signal,
+    onFileDiscovered: (count) => emit('listing', count, null),
   });
+  emit('listing', scan.files.length, scan.files.length);
   const warnings: ScanWarning[] = [...scan.warnings];
   const allowed = new Set(normalizeExtensionList(request.extensions));
   const candidates = scan.files.filter((file) => allowed.has(file.extension));
   const sizeGroups = [...groupBy(candidates, (file) => String(file.size)).values()].filter(
     (group) => group.length > 1,
   );
+  const fingerprintCandidates = sizeGroups.flat();
+  let fingerprinted = 0;
+  emit('fingerprinting', 0, fingerprintCandidates.length);
   const warn = (file: FileDescriptor, error: unknown): void => {
     signal?.throwIfAborted();
     warnings.push({
@@ -154,12 +167,14 @@ export async function scanDuplicates(
 
   // The short prefix only filters candidates. Pairs get one direct comparison;
   // larger candidate sets get one complete SHA-256 pass per file.
-  const fingerprints = await mapWithConcurrency(sizeGroups.flat(), 4, async (file) => {
+  const fingerprints = await mapWithConcurrency(fingerprintCandidates, 4, async (file) => {
     try {
       return { file, fingerprint: await fingerprintFile(file.path, signal) };
     } catch (error) {
       warn(file, error);
       return null;
+    } finally {
+      emit('fingerprinting', ++fingerprinted, fingerprintCandidates.length);
     }
   }, signal);
   const fingerprintGroups = [...groupBy(
@@ -173,12 +188,16 @@ export async function scanDuplicates(
   const needsHash = fingerprintGroups
     .filter((group) => group.length > 2 && group[0].file.size > FINGERPRINT_BYTES)
     .flat();
+  let hashedCount = 0;
+  if (needsHash.length > 0) emit('hashing', 0, needsHash.length);
   const hashed = await mapWithConcurrency(needsHash, 4, async ({ file }) => {
     try {
       return { file, hash: await hashFile(file.path, signal) };
     } catch (error) {
       warn(file, error);
       return null;
+    } finally {
+      emit('hashing', ++hashedCount, needsHash.length);
     }
   }, signal);
   const hashesByPath = new Map(
@@ -186,6 +205,9 @@ export async function scanDuplicates(
       .map((entry) => [entry.file.path, entry.hash] as const),
   );
 
+  const pairCount = fingerprintGroups.filter((group) => group.length === 2).length;
+  let compared = 0;
+  if (pairCount > 0) emit('comparing', 0, pairCount);
   const matchedGroups = await mapWithConcurrency(fingerprintGroups, 4, async (fingerprintGroup) => {
     const matches: { files: FileDescriptor[]; key: string }[] = [];
     if (fingerprintGroup.length === 2) {
@@ -197,6 +219,8 @@ export async function scanDuplicates(
       } catch (error) {
         signal?.throwIfAborted();
         for (const file of files) warn(file, error);
+      } finally {
+        emit('comparing', ++compared, pairCount);
       }
     } else {
       const valid = fingerprintGroup.flatMap(({ file }) => {
@@ -214,13 +238,23 @@ export async function scanDuplicates(
     return matches;
   }, signal);
   signal?.throwIfAborted();
+  emit('finalizing', 0, null);
+  const sidecars = matchSidecars(scan.files, request.sidecarExtensions ?? DEFAULT_SIDECAR_EXTENSIONS);
+  const warningDirectories = new Set(scan.warnings.map((warning) => path.dirname(warning.path)));
+  const toSidecars = (filePath: string, kind: 'attached' | 'ambiguous') =>
+    (sidecars[kind].get(filePath) ?? []).map(({ path, name, extension }) => ({ path, name, extension }));
   const groups: DuplicateGroup[] = matchedGroups.flat().map(({ files, key }, index) => {
     files.sort((a, b) => naturalCollator.compare(a.path, b.path));
     return {
       id: `${key}:${files[0].size}:${index}`,
       size: files[0].size,
       wastedBytes: files[0].size * (files.length - 1),
-      files,
+      files: files.map((file) => ({
+        ...file,
+        sidecars: toSidecars(file.path, 'attached'),
+        possibleSidecars: toSidecars(file.path, 'ambiguous'),
+        sidecarCheckIncomplete: warningDirectories.has(path.dirname(file.path)),
+      })),
     };
   });
 

@@ -329,6 +329,7 @@ export interface DuplicateScanRequest {
   root: string;
   extensions: string[];
   includeHidden: boolean;
+  sidecarExtensions?: string[];
 }
 
 export interface DuplicateScanStartRequest extends DuplicateScanRequest {
@@ -339,7 +340,26 @@ export interface DuplicateGroup {
   id: string;
   size: number;
   wastedBytes: number;
-  files: FileDescriptor[];
+  files: DuplicateFile[];
+}
+
+export interface DuplicateSidecar {
+  path: string;
+  name: string;
+  extension: string;
+}
+
+export interface DuplicateFile extends FileDescriptor {
+  sidecars: DuplicateSidecar[];
+  possibleSidecars: DuplicateSidecar[];
+  sidecarCheckIncomplete: boolean;
+}
+
+export interface DuplicateScanProgress {
+  scanId: string;
+  stage: 'listing' | 'fingerprinting' | 'hashing' | 'comparing' | 'finalizing';
+  completed: number;
+  total: number | null;
 }
 
 export interface DuplicateScanResult {
@@ -570,6 +590,7 @@ export interface PhotographyApi {
   scanSourceFolders(request: ScanSourceFoldersRequest): Promise<ScanSourceFoldersResult>;
   scanDuplicates(request: DuplicateScanStartRequest): Promise<DuplicateScanResult>;
   cancelDuplicateScan(scanId: string): Promise<void>;
+  onDuplicateScanProgress(listener: (progress: DuplicateScanProgress) => void): () => void;
   trashDuplicates(request: DuplicateTrashRequest): Promise<DuplicateTrashResult>;
   startImportScan(request: ImportScanStartRequest): Promise<ImportScanStarted>;
   cancelImportScan(scanId: string): Promise<void>;

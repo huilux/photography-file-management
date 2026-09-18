@@ -11,6 +11,7 @@ export const IPC = {
   classificationScanSourceFolders: 'classification:scan-source-folders',
   duplicatesScan: 'duplicates:scan',
   duplicatesScanCancel: 'duplicates:scan-cancel',
+  duplicatesScanProgress: 'duplicates:scan-progress',
   duplicatesTrash: 'duplicates:trash',
   importScanStart: 'import:scan-start',
   importScanCancel: 'import:scan-cancel',
