@@ -72,8 +72,8 @@ const navigation: Array<{
   {
     id: 'duplicates',
     label: '重复检查',
-    hint: '逐字节复核',
-    description: '递归识别内容完全相同的文件，不自动删除任何副本。',
+    hint: '内容指纹比对',
+    description: '递归检查内容重复的文件，手动选择副本后可移入回收站。',
     shortcut: 'Alt 5',
     icon: Files,
   },

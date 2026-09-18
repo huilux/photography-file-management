@@ -47,11 +47,13 @@ export function PathPicker({
   path,
   onChoose,
   compact = false,
+  disabled = false,
 }: {
   label: string;
   path?: string;
   onChoose: () => void;
   compact?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <div className={`path-picker ${compact ? 'path-picker--compact' : ''}`}>
@@ -61,7 +63,7 @@ export function PathPicker({
           {path || '尚未选择目录'}
         </span>
       </div>
-      <Button tone="quiet" onClick={onChoose}>
+      <Button tone="quiet" onClick={onChoose} disabled={disabled}>
         <FolderOpen size={16} />
         {path ? '更换' : '选择'}
       </Button>
@@ -121,4 +123,3 @@ export function Spinner({ label = '正在处理' }: { label?: string }) {
     </span>
   );
 }
-

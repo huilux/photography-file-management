@@ -4,6 +4,7 @@ import { app, BrowserWindow, dialog, session } from 'electron';
 import { registerIpcHandlers } from './ipc';
 import { ClassificationService } from './services/classification';
 import { FileOperationLock } from './services/file-operation-lock';
+import { DuplicateService } from './services/duplicate-service';
 import { ImportService } from './services/import-service';
 import { ReconcileService } from './services/reconcile';
 import { PreferencesStore } from './services/preferences';
@@ -100,6 +101,7 @@ app.whenReady().then(() => {
       classification: new ClassificationService(storageDirectory, fileOperationLock),
       importer: importService,
       reconcile: new ReconcileService(fileOperationLock),
+      duplicates: new DuplicateService(fileOperationLock),
       thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
     },
   );

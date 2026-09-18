@@ -16,12 +16,14 @@ async function mapWithConcurrency<T, R>(
   values: readonly T[],
   concurrency: number,
   mapper: (value: T) => Promise<R>,
+  signal?: AbortSignal,
 ): Promise<R[]> {
   const results = new Array<R>(values.length);
   let cursor = 0;
 
   async function worker(): Promise<void> {
     while (cursor < values.length) {
+      signal?.throwIfAborted();
       const index = cursor;
       cursor += 1;
       results[index] = await mapper(values[index]);
@@ -31,32 +33,67 @@ async function mapWithConcurrency<T, R>(
   await Promise.all(
     Array.from({ length: Math.min(concurrency, values.length) }, () => worker()),
   );
+  signal?.throwIfAborted();
   return results;
 }
 
-function hashFile(filePath: string): Promise<string> {
+const FINGERPRINT_BYTES = 64 * 1024;
+
+async function fingerprintFile(filePath: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
+  const handle = await fs.open(filePath, 'r');
+  try {
+    signal?.throwIfAborted();
+    const buffer = Buffer.allocUnsafe(FINGERPRINT_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    signal?.throwIfAborted();
+    return createHash('sha256').update(buffer.subarray(0, bytesRead)).digest('hex');
+  } finally {
+    await handle.close();
+  }
+}
+
+function hashFile(filePath: string, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
+    try {
+      signal?.throwIfAborted();
+    } catch (error) {
+      reject(error);
+      return;
+    }
     const hash = createHash('sha256');
-    const stream = createReadStream(filePath);
+    const stream = createReadStream(filePath, { signal });
     stream.on('data', (chunk) => hash.update(chunk));
     stream.on('error', reject);
-    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('end', () => {
+      try {
+        signal?.throwIfAborted();
+        resolve(hash.digest('hex'));
+      } catch (error) {
+        reject(error);
+      }
+    });
   });
 }
 
-async function filesAreByteEqual(left: string, right: string): Promise<boolean> {
-  const [leftHandle, rightHandle] = await Promise.all([fs.open(left, 'r'), fs.open(right, 'r')]);
+export async function filesAreByteEqual(left: string, right: string, signal?: AbortSignal): Promise<boolean> {
+  signal?.throwIfAborted();
+  const leftHandle = await fs.open(left, 'r');
+  let rightHandle: Awaited<ReturnType<typeof fs.open>> | null = null;
   const blockSize = 1024 * 1024;
   const leftBuffer = Buffer.allocUnsafe(blockSize);
   const rightBuffer = Buffer.allocUnsafe(blockSize);
   let position = 0;
 
   try {
+    rightHandle = await fs.open(right, 'r');
     while (true) {
+      signal?.throwIfAborted();
       const [leftRead, rightRead] = await Promise.all([
         leftHandle.read(leftBuffer, 0, blockSize, position),
         rightHandle.read(rightBuffer, 0, blockSize, position),
       ]);
+      signal?.throwIfAborted();
       if (leftRead.bytesRead !== rightRead.bytesRead) {
         return false;
       }
@@ -73,7 +110,7 @@ async function filesAreByteEqual(left: string, right: string): Promise<boolean> 
       position += leftRead.bytesRead;
     }
   } finally {
-    await Promise.all([leftHandle.close(), rightHandle.close()]);
+    await Promise.all([leftHandle.close(), rightHandle?.close()]);
   }
 }
 
@@ -91,30 +128,15 @@ function groupBy<T>(values: readonly T[], keyOf: (value: T) => string): Map<stri
   return groups;
 }
 
-async function partitionByExactBytes(files: FileDescriptor[]): Promise<FileDescriptor[][]> {
-  const partitions: FileDescriptor[][] = [];
-  for (const file of files) {
-    let placed = false;
-    for (const partition of partitions) {
-      if (await filesAreByteEqual(partition[0].path, file.path)) {
-        partition.push(file);
-        placed = true;
-        break;
-      }
-    }
-    if (!placed) {
-      partitions.push([file]);
-    }
-  }
-  return partitions;
-}
-
 export async function scanDuplicates(
   request: DuplicateScanRequest,
+  signal?: AbortSignal,
 ): Promise<DuplicateScanResult> {
+  signal?.throwIfAborted();
   const scan = await scanRealFiles(request.root, {
     recursive: true,
     includeHidden: request.includeHidden,
+    signal,
   });
   const warnings: ScanWarning[] = [...scan.warnings];
   const allowed = new Set(normalizeExtensionList(request.extensions));
@@ -122,49 +144,85 @@ export async function scanDuplicates(
   const sizeGroups = [...groupBy(candidates, (file) => String(file.size)).values()].filter(
     (group) => group.length > 1,
   );
-  const groups: DuplicateGroup[] = [];
-
-  for (const sizeGroup of sizeGroups) {
-    const hashed = await mapWithConcurrency(sizeGroup, 4, async (file) => {
-      try {
-        return { file, hash: await hashFile(file.path) };
-      } catch (error) {
-        warnings.push({
-          path: file.path,
-          reason: error instanceof Error ? error.message : String(error),
-        });
-        return null;
-      }
+  const warn = (file: FileDescriptor, error: unknown): void => {
+    signal?.throwIfAborted();
+    warnings.push({
+      path: file.path,
+      reason: error instanceof Error ? error.message : String(error),
     });
-    const validHashes = hashed.filter(
-      (entry): entry is { file: FileDescriptor; hash: string } => entry !== null,
-    );
-    const hashGroups = [...groupBy(validHashes, (entry) => entry.hash).values()].filter(
-      (group) => group.length > 1,
-    );
+  };
 
-    for (const hashGroup of hashGroups) {
-      let exactPartitions: FileDescriptor[][];
+  // The short prefix only filters candidates. Pairs get one direct comparison;
+  // larger candidate sets get one complete SHA-256 pass per file.
+  const fingerprints = await mapWithConcurrency(sizeGroups.flat(), 4, async (file) => {
+    try {
+      return { file, fingerprint: await fingerprintFile(file.path, signal) };
+    } catch (error) {
+      warn(file, error);
+      return null;
+    }
+  }, signal);
+  const fingerprintGroups = [...groupBy(
+    fingerprints.filter(
+      (entry): entry is { file: FileDescriptor; fingerprint: string } => entry !== null,
+    ),
+    (entry) => `${entry.file.size}:${entry.fingerprint}`,
+  ).values()].filter((group) => group.length > 1);
+
+  // For two candidates a direct comparison can stop at the first differing block.
+  const needsHash = fingerprintGroups
+    .filter((group) => group.length > 2 && group[0].file.size > FINGERPRINT_BYTES)
+    .flat();
+  const hashed = await mapWithConcurrency(needsHash, 4, async ({ file }) => {
+    try {
+      return { file, hash: await hashFile(file.path, signal) };
+    } catch (error) {
+      warn(file, error);
+      return null;
+    }
+  }, signal);
+  const hashesByPath = new Map(
+    hashed.filter((entry): entry is { file: FileDescriptor; hash: string } => entry !== null)
+      .map((entry) => [entry.file.path, entry.hash] as const),
+  );
+
+  const matchedGroups = await mapWithConcurrency(fingerprintGroups, 4, async (fingerprintGroup) => {
+    const matches: { files: FileDescriptor[]; key: string }[] = [];
+    if (fingerprintGroup.length === 2) {
+      const files = fingerprintGroup.map((entry) => entry.file);
       try {
-        exactPartitions = await partitionByExactBytes(hashGroup.map((entry) => entry.file));
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        for (const entry of hashGroup) {
-          warnings.push({ path: entry.file.path, reason });
+        if (await filesAreByteEqual(files[0].path, files[1].path, signal)) {
+          matches.push({ files, key: fingerprintGroup[0].fingerprint });
         }
-        continue;
+      } catch (error) {
+        signal?.throwIfAborted();
+        for (const file of files) warn(file, error);
       }
-      for (const files of exactPartitions.filter((partition) => partition.length > 1)) {
-        files.sort((a, b) => naturalCollator.compare(a.path, b.path));
-        groups.push({
-          id: `${hashGroup[0].hash}:${files[0].size}:${groups.length}`,
-          size: files[0].size,
-          wastedBytes: files[0].size * (files.length - 1),
-          files,
-        });
+    } else {
+      const valid = fingerprintGroup.flatMap(({ file }) => {
+        const hash = file.size <= FINGERPRINT_BYTES
+          ? fingerprintGroup[0].fingerprint
+          : hashesByPath.get(file.path);
+        return hash ? [{ file, hash }] : [];
+      });
+      for (const hashGroup of groupBy(valid, (entry) => entry.hash).values()) {
+        if (hashGroup.length > 1) {
+          matches.push({ files: hashGroup.map((entry) => entry.file), key: hashGroup[0].hash });
+        }
       }
     }
-  }
+    return matches;
+  }, signal);
+  signal?.throwIfAborted();
+  const groups: DuplicateGroup[] = matchedGroups.flat().map(({ files, key }, index) => {
+    files.sort((a, b) => naturalCollator.compare(a.path, b.path));
+    return {
+      id: `${key}:${files[0].size}:${index}`,
+      size: files[0].size,
+      wastedBytes: files[0].size * (files.length - 1),
+      files,
+    };
+  });
 
   groups.sort(
     (a, b) =>
@@ -182,4 +240,3 @@ export async function scanDuplicates(
     scannedFiles: candidates.length,
   };
 }
-

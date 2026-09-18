@@ -331,6 +331,10 @@ export interface DuplicateScanRequest {
   includeHidden: boolean;
 }
 
+export interface DuplicateScanStartRequest extends DuplicateScanRequest {
+  scanId: string;
+}
+
 export interface DuplicateGroup {
   id: string;
   size: number;
@@ -344,6 +348,17 @@ export interface DuplicateScanResult {
   groups: DuplicateGroup[];
   warnings: ScanWarning[];
   scannedFiles: number;
+}
+
+export interface DuplicateTrashRequest {
+  scanId: string;
+  paths: string[];
+}
+
+export interface DuplicateTrashResult {
+  trashedPaths: string[];
+  failures: ScanWarning[];
+  result: DuplicateScanResult;
 }
 
 export interface ClassificationRule {
@@ -553,7 +568,9 @@ export interface PhotographyApi {
   getMetadata(path: string): Promise<MediaMetadata>;
   detectExtensions(request: DetectExtensionsRequest): Promise<DetectExtensionsResult>;
   scanSourceFolders(request: ScanSourceFoldersRequest): Promise<ScanSourceFoldersResult>;
-  scanDuplicates(request: DuplicateScanRequest): Promise<DuplicateScanResult>;
+  scanDuplicates(request: DuplicateScanStartRequest): Promise<DuplicateScanResult>;
+  cancelDuplicateScan(scanId: string): Promise<void>;
+  trashDuplicates(request: DuplicateTrashRequest): Promise<DuplicateTrashResult>;
   startImportScan(request: ImportScanStartRequest): Promise<ImportScanStarted>;
   cancelImportScan(scanId: string): Promise<void>;
   invalidateImportPlan(): Promise<void>;

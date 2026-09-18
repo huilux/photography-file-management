@@ -23,6 +23,8 @@ const api: PhotographyApi = {
   scanSourceFolders: (request) =>
     ipcRenderer.invoke(IPC.classificationScanSourceFolders, request),
   scanDuplicates: (request) => ipcRenderer.invoke(IPC.duplicatesScan, request),
+  cancelDuplicateScan: (scanId) => ipcRenderer.invoke(IPC.duplicatesScanCancel, scanId),
+  trashDuplicates: (request) => ipcRenderer.invoke(IPC.duplicatesTrash, request),
   startImportScan: (request) => ipcRenderer.invoke(IPC.importScanStart, request),
   cancelImportScan: (scanId) => ipcRenderer.invoke(IPC.importScanCancel, scanId),
   invalidateImportPlan: () => ipcRenderer.invoke(IPC.importPlanInvalidate),

@@ -157,11 +157,19 @@ export const openWithSchema = z.object({
 
 export const duplicateScanSchema = z
   .object({
+    scanId: z.string().uuid(),
     root: absolutePathSchema,
     extensions: nonEmptyExtensionListSchema,
     includeHidden: z.boolean(),
   })
   .strict();
+
+export const duplicateScanCancelSchema = z.string().uuid();
+
+export const duplicateTrashSchema = z.object({
+  scanId: z.string().uuid(),
+  paths: z.array(absolutePathSchema).min(1).max(10000),
+}).strict();
 
 export const classificationPlanRequestSchema = z
   .object({

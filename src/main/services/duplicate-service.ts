@@ -1,0 +1,152 @@
+import path from 'node:path';
+import type {
+  DuplicateScanResult,
+  DuplicateScanStartRequest,
+  DuplicateTrashRequest,
+  DuplicateTrashResult,
+  FileDescriptor,
+} from '../../shared/contracts';
+import { filesAreByteEqual, scanDuplicates } from './duplicates';
+import {
+  assertRealDirectory,
+  assertRealFile,
+  identitiesEqual,
+  identityFromStats,
+  isWithin,
+} from './filesystem';
+import { FileOperationLock } from './file-operation-lock';
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function assertUnchanged(root: string, file: FileDescriptor): Promise<void> {
+  const resolvedRoot = path.resolve(root);
+  if (!isWithin(resolvedRoot, file.path) || path.resolve(file.path) === resolvedRoot) {
+    throw new Error('文件不在扫描目录内');
+  }
+  const directories: string[] = [];
+  for (let directory = path.dirname(file.path); ; directory = path.dirname(directory)) {
+    directories.push(directory);
+    if (directory === resolvedRoot) break;
+    if (!isWithin(resolvedRoot, directory) || directory === path.dirname(directory)) {
+      throw new Error('文件路径已超出扫描目录');
+    }
+  }
+  for (const directory of directories.reverse()) {
+    await assertRealDirectory(directory);
+  }
+  const current = await assertRealFile(file.path);
+  if (!identitiesEqual(identityFromStats(current), file.identity)) {
+    throw new Error('文件在扫描后发生变化，请重新扫描');
+  }
+}
+
+export class DuplicateService {
+  private active: { scanId: string; controller: AbortController } | null = null;
+  private prepared: { scanId: string; result: DuplicateScanResult } | null = null;
+  private trashing = false;
+
+  constructor(private readonly operationLock: FileOperationLock) {}
+
+  async scan(request: DuplicateScanStartRequest): Promise<DuplicateScanResult> {
+    if (this.active || this.trashing) throw new Error('已有重复检查操作正在运行');
+    const controller = new AbortController();
+    this.prepared = null;
+    this.active = { scanId: request.scanId, controller };
+    try {
+      const result = await scanDuplicates(request, controller.signal);
+      controller.signal.throwIfAborted();
+      this.prepared = { scanId: request.scanId, result };
+      return result;
+    } finally {
+      if (this.active?.scanId === request.scanId) this.active = null;
+    }
+  }
+
+  cancel(scanId: string): void {
+    if (this.active?.scanId === scanId) this.active.controller.abort();
+  }
+
+  async trash(
+    request: DuplicateTrashRequest,
+    trashFile: (filePath: string) => Promise<void>,
+  ): Promise<DuplicateTrashResult> {
+    const release = this.operationLock.acquire('duplicates');
+    if (!release) throw new Error('已有文件操作正在执行，暂时不能清理重复文件');
+    this.trashing = true;
+    try {
+      const prepared = this.prepared;
+      if (!prepared || prepared.scanId !== request.scanId) {
+        throw new Error('扫描结果已失效，请重新扫描');
+      }
+      const selected = new Set(request.paths);
+      const filesByPath = new Map(prepared.result.groups.flatMap((group) =>
+        group.files.map((file) => [file.path, file] as const)));
+      if ([...selected].some((filePath) => !filesByPath.has(filePath))) {
+        throw new Error('所选路径不在当前重复扫描结果中');
+      }
+      for (const group of prepared.result.groups) {
+        if (group.files.some((file) => selected.has(file.path))
+          && group.files.every((file) => selected.has(file.path))) {
+          throw new Error('每组重复文件至少保留一份');
+        }
+      }
+
+      const failures: DuplicateTrashResult['failures'] = [];
+      const trashedPaths: string[] = [];
+      for (const group of prepared.result.groups) {
+        const candidates = group.files.filter((file) => selected.has(file.path));
+        if (candidates.length === 0) continue;
+        let retained: FileDescriptor | null = null;
+        for (const file of group.files) {
+          if (selected.has(file.path)) continue;
+          try {
+            await assertUnchanged(prepared.result.root, file);
+            retained = file;
+            break;
+          } catch {
+            // Another unselected copy may still provide a valid retained file.
+          }
+        }
+        if (!retained) {
+          for (const file of candidates) {
+            failures.push({ path: file.path, reason: '没有可验证的保留副本，请重新扫描' });
+          }
+          continue;
+        }
+        for (const file of candidates) {
+          try {
+            await assertUnchanged(prepared.result.root, retained);
+            await assertUnchanged(prepared.result.root, file);
+            if (!(await filesAreByteEqual(retained.path, file.path))) {
+              throw new Error('与保留文件的内容不一致，请重新扫描');
+            }
+            await assertUnchanged(prepared.result.root, retained);
+            await assertUnchanged(prepared.result.root, file);
+            await trashFile(file.path);
+            trashedPaths.push(file.path);
+          } catch (error) {
+            failures.push({ path: file.path, reason: reasonOf(error) });
+          }
+        }
+      }
+
+      const trashed = new Set(trashedPaths);
+      const result: DuplicateScanResult = {
+        ...prepared.result,
+        groups: prepared.result.groups.flatMap((group) => {
+          const files = group.files.filter((file) => !trashed.has(file.path));
+          return files.length > 1
+            ? [{ ...group, files, wastedBytes: group.size * (files.length - 1) }]
+            : [];
+        }),
+      };
+      this.prepared = { ...prepared, result };
+      return { trashedPaths, failures, result };
+    } finally {
+      this.trashing = false;
+      release();
+    }
+  }
+}

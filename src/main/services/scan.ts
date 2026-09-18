@@ -15,6 +15,7 @@ import { descriptorFromStats, naturalCollator } from './filesystem';
 export interface RecursiveScanOptions {
   recursive: boolean;
   includeHidden: boolean;
+  signal?: AbortSignal;
 }
 
 export async function scanRealFiles(
@@ -25,15 +26,18 @@ export async function scanRealFiles(
   const warnings: ScanWarning[] = [];
 
   async function visit(directory: string): Promise<void> {
+    options.signal?.throwIfAborted();
     let entries;
     try {
       const directoryStats = await fs.lstat(directory);
+      options.signal?.throwIfAborted();
       if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) {
         warnings.push({ path: directory, reason: '已跳过符号链接或非目录项目' });
         return;
       }
       entries = await fs.readdir(directory, { withFileTypes: true });
     } catch (error) {
+      options.signal?.throwIfAborted();
       warnings.push({
         path: directory,
         reason: error instanceof Error ? error.message : String(error),
@@ -41,8 +45,10 @@ export async function scanRealFiles(
       return;
     }
 
-    await Promise.all(
-      entries.map(async (entry) => {
+    for (let start = 0; start < entries.length; start += 32) {
+      options.signal?.throwIfAborted();
+      await Promise.all(entries.slice(start, start + 32).map(async (entry) => {
+        options.signal?.throwIfAborted();
         const entryPath = path.join(directory, entry.name);
         if (!options.includeHidden && entry.name.startsWith('.')) {
           return;
@@ -62,20 +68,23 @@ export async function scanRealFiles(
         }
         try {
           const stats = await fs.lstat(entryPath);
+          options.signal?.throwIfAborted();
           if (!stats.isSymbolicLink() && stats.isFile()) {
             files.push(descriptorFromStats(entryPath, stats));
           }
         } catch (error) {
+          options.signal?.throwIfAborted();
           warnings.push({
             path: entryPath,
             reason: error instanceof Error ? error.message : String(error),
           });
         }
-      }),
-    );
+      }));
+    }
   }
 
   await visit(root);
+  options.signal?.throwIfAborted();
   files.sort((a, b) => naturalCollator.compare(a.path, b.path));
   warnings.sort((a, b) => naturalCollator.compare(a.path, b.path));
   return { files, warnings };
@@ -201,4 +210,3 @@ export async function scanSourceFolders(
     warnings,
   };
 }
-

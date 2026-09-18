@@ -6,7 +6,7 @@ import type { PreferencesPatch } from '../shared/contracts';
 import { listDirectory } from './services/browser';
 import { ClassificationService } from './services/classification';
 import { ImportService } from './services/import-service';
-import { scanDuplicates } from './services/duplicates';
+import { DuplicateService } from './services/duplicate-service';
 import { detectExtensions, scanSourceFolders } from './services/scan';
 import { getMediaMetadata } from './services/metadata';
 import { PreferencesStore } from './services/preferences';
@@ -20,6 +20,8 @@ import {
   detectExtensionsSchema,
   directoryChoiceSchema,
   duplicateScanSchema,
+  duplicateScanCancelSchema,
+  duplicateTrashSchema,
   importPlanRequestSchema,
   importPlanIdSchema,
   importScanCancelSchema,
@@ -40,6 +42,7 @@ export interface IpcServices {
   classification: ClassificationService;
   importer: ImportService;
   reconcile: ReconcileService;
+  duplicates: DuplicateService;
   thumbnail: ThumbnailService;
 }
 
@@ -146,9 +149,31 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.classificationScanSourceFolders, async (_event, raw: unknown) =>
     scanSourceFolders(parseOrThrow(scanSourceFoldersSchema, raw)),
   );
-  ipcMain.handle(IPC.duplicatesScan, async (_event, raw: unknown) =>
-    scanDuplicates(parseOrThrow(duplicateScanSchema, raw)),
-  );
+  ipcMain.handle(IPC.duplicatesScan, async (_event, raw: unknown) => {
+    const request = parseOrThrow(duplicateScanSchema, raw);
+    return services.duplicates.scan(request);
+  });
+  ipcMain.handle(IPC.duplicatesScanCancel, async (_event, raw: unknown) => {
+    const scanId = parseOrThrow(duplicateScanCancelSchema, raw);
+    services.duplicates.cancel(scanId);
+  });
+  ipcMain.handle(IPC.duplicatesTrash, async (_event, raw: unknown) => {
+    const request = parseOrThrow(duplicateTrashSchema, raw);
+    return services.duplicates.trash(request, async (filePath) => {
+      try {
+        await shell.trashItem(filePath);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        const code = (error as NodeJS.ErrnoException | null)?.code;
+        const hint = code === 'EROFS'
+          ? '磁盘为只读，无法移动文件'
+          : code === 'EACCES' || code === 'EPERM'
+            ? '无操作权限，请检查文件和所在目录的权限'
+            : '移入回收站失败，请检查磁盘写入权限及回收站支持情况';
+        throw new Error(`${hint}：${reason}`);
+      }
+    });
+  });
   ipcMain.handle(IPC.importScanStart, async (_event, raw: unknown) =>
     services.importer.startScan(parseOrThrow(importScanStartSchema, raw)),
   );

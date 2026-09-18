@@ -1,0 +1,78 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, expect, test, vi } from 'vitest';
+import { DuplicateService } from '../src/main/services/duplicate-service';
+import { FileOperationLock } from '../src/main/services/file-operation-lock';
+
+const temporaryDirectories: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(temporaryDirectories.splice(0).map((directory) => fs.rm(directory, { recursive: true, force: true })));
+});
+
+async function fixture(count = 3) {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'duplicate-trash-'));
+  temporaryDirectories.push(directory);
+  const root = path.join(directory, 'photos');
+  const trash = path.join(directory, 'trash');
+  await fs.mkdir(root);
+  await fs.mkdir(trash);
+  const files = await Promise.all(Array.from({ length: count }, async (_, index) => {
+    const file = path.join(root, `photo-${index + 1}.jpg`);
+    await fs.writeFile(file, Buffer.alloc(128 * 1024, 42));
+    return file;
+  }));
+  const service = new DuplicateService(new FileOperationLock());
+  const scanId = '11111111-1111-4111-8111-111111111111';
+  const result = await service.scan({ scanId, root, extensions: ['JPG'], includeHidden: false });
+  const move = vi.fn(async (file: string) => fs.rename(file, path.join(trash, path.basename(file))));
+  return { root, trash, files, service, scanId, result, move };
+}
+
+test('trashes selected duplicates and keeps one verified copy', async () => {
+  const { files, service, scanId, result, move, trash } = await fixture();
+  expect(result.groups).toHaveLength(1);
+
+  const outcome = await service.trash({ scanId, paths: files.slice(1) }, move);
+
+  expect(outcome.trashedPaths).toEqual(files.slice(1));
+  expect(outcome.failures).toEqual([]);
+  expect(outcome.result.groups).toEqual([]);
+  expect(await fs.readFile(files[0])).toEqual(Buffer.alloc(128 * 1024, 42));
+  expect(await fs.readdir(trash)).toEqual(['photo-2.jpg', 'photo-3.jpg']);
+});
+
+test('rejects deleting every copy before moving any file', async () => {
+  const { files, service, scanId, move } = await fixture();
+  await expect(service.trash({ scanId, paths: files }, move)).rejects.toThrow('至少保留一份');
+  expect(move).not.toHaveBeenCalled();
+});
+
+test('rejects paths outside the completed scan', async () => {
+  const { root, files, service, scanId, move } = await fixture();
+  await expect(service.trash({ scanId, paths: [files[1], path.join(root, 'other.jpg')] }, move))
+    .rejects.toThrow('不在当前重复扫描结果中');
+  expect(move).not.toHaveBeenCalled();
+});
+
+test('does not move a file when its retained copy changed after scanning', async () => {
+  const { files, service, scanId, move } = await fixture(2);
+  await fs.writeFile(files[0], Buffer.alloc(128 * 1024, 99));
+
+  const outcome = await service.trash({ scanId, paths: [files[1]] }, move);
+
+  expect(outcome.trashedPaths).toEqual([]);
+  expect(outcome.failures).toEqual([{ path: files[1], reason: '没有可验证的保留副本，请重新扫描' }]);
+  expect(move).not.toHaveBeenCalled();
+});
+
+test('preserves failed files in the result for a retry', async () => {
+  const { files, service, scanId, result } = await fixture(2);
+  const move = vi.fn(async () => { throw new Error('trash unavailable'); });
+
+  const outcome = await service.trash({ scanId, paths: [files[1]] }, move);
+
+  expect(outcome.failures).toEqual([{ path: files[1], reason: 'trash unavailable' }]);
+  expect(outcome.result.groups).toEqual(result.groups);
+});

@@ -10,6 +10,8 @@ export const IPC = {
   extensionsDetect: 'extensions:detect',
   classificationScanSourceFolders: 'classification:scan-source-folders',
   duplicatesScan: 'duplicates:scan',
+  duplicatesScanCancel: 'duplicates:scan-cancel',
+  duplicatesTrash: 'duplicates:trash',
   importScanStart: 'import:scan-start',
   importScanCancel: 'import:scan-cancel',
   importScanEvent: 'import:scan-event',
