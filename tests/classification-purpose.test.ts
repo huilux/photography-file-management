@@ -81,6 +81,13 @@ test('opt-in timelapse numbering stays continuous across camera counter rollover
     'PANA450/PANA9999.RW2.XMP', 'PANA450/PANA9999_01.RW2.XMP', 'PANA451/PANA0001.JPG', 'PANA451/PANA0001.RW2',
     'PANA451/PANA0001.XMP', 'PANA451/PANA0002.JPG',
   ].map(file));
+  const originalJpeg = path.join(root, 'PANA450/PANA9000.JPG');
+  const photoBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x0a, ...Buffer.from('Exif\0\0'), 0xff, 0xd9]);
+  await fs.writeFile(originalJpeg, photoBytes);
+  await fs.chmod(originalJpeg, 0o640);
+  const shotTime = new Date('2023-04-05T06:07:08.000Z');
+  await fs.utimes(originalJpeg, shotTime, shotTime);
+  const originalStats = await fs.stat(originalJpeg);
   const plan = await service.createPlan(classificationPlanRequestSchema.parse(request({
     rules: [], sourceFolders: folders('PANA451', 'PANA450'),
     timeLapseGroups: [{ ...group, layout: 'flat', splitFormats: true, sequenceNaming: true }],
@@ -98,9 +105,24 @@ test('opt-in timelapse numbering stays continuous across camera counter rollover
   expect(target('PANA450/PANA9999_01.RW2.XMP')).toBe('TimeLapse/积雨云/RAW/frame_000001_01.RW2.XMP');
   expect(target('PANA451/PANA0001.XMP')).toBe('TimeLapse/积雨云/RAW/frame_000002.XMP');
   expect((await service.executePlan(plan.id)).status).toBe('completed');
+  const numberedJpeg = plan.moves.find((move) => move.source === originalJpeg)!.target;
+  const numberedStats = await fs.stat(numberedJpeg);
+  expect({ ino: numberedStats.ino, dev: numberedStats.dev, size: numberedStats.size, atimeMs: numberedStats.atimeMs, mtimeMs: numberedStats.mtimeMs,
+    mode: numberedStats.mode, uid: numberedStats.uid, gid: numberedStats.gid }).toEqual({
+    ino: originalStats.ino, dev: originalStats.dev, size: originalStats.size, atimeMs: originalStats.atimeMs, mtimeMs: originalStats.mtimeMs,
+    mode: originalStats.mode, uid: originalStats.uid, gid: originalStats.gid,
+  });
+  expect(await fs.readFile(numberedJpeg)).toEqual(photoBytes);
   const restarted = new ClassificationService(path.join(base, 'state'));
   expect((await restarted.undoLast()).status).toBe('completed');
-  for (const source of originals) expect(await fs.readFile(source, 'utf8')).toBe(path.relative(root, source));
+  for (const source of originals) {
+    if (source === originalJpeg) expect(await fs.readFile(source)).toEqual(photoBytes);
+    else expect(await fs.readFile(source, 'utf8')).toBe(path.relative(root, source));
+  }
+  const restoredStats = await fs.stat(originalJpeg);
+  expect(restoredStats.ino).toBe(originalStats.ino);
+  expect(restoredStats.mtimeMs).toBe(originalStats.mtimeMs);
+  expect(restoredStats.mode).toBe(originalStats.mode);
 });
 
 test('timelapse sequence source order can be chosen and unsafe order blocks execution', async () => {
