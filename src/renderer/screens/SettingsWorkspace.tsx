@@ -62,7 +62,9 @@ export function SettingsWorkspace({
       const saved = await window.photography.updatePreferences({
         sidecarExtensions: extensions,
       });
-      setPreferences(saved);
+      setPreferences((current) => current
+        ? { ...current, sidecarExtensions: saved.sidecarExtensions }
+        : saved);
       setExtensions(saved.sidecarExtensions);
       setMessage('附属文件后缀已保存；尚未执行的归类计划已失效。');
     } catch (caught) {

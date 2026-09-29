@@ -1,0 +1,24 @@
+# 任务与测试对应
+
+- [x] 素材浏览加入路径、后退、前进、刷新与起点边界。验收：`tests/browser-navigation.test.tsx`。
+- [x] 深层目录一键返回浏览起点并保留历史，空状态准确引导进入子文件夹。验收：`tests/browser-navigation.test.tsx` 中“深层目录”和“浏览空状态”测试。
+- [x] Alt 方向键复用会话历史，输入框和预览中不导航。验收：`tests/browser-navigation.test.tsx` 中“Alt 方向键浏览历史”测试。
+- [x] 浏览位置能通过 IPC 偏好校验持久保存，目录打开后若保存失败给出准确提示。验收：`tests/browser-preferences-validation.test.ts`、`tests/browser-navigation.test.tsx`。
+- [x] 浏览排序保存失败或回包乱序时保持当前浏览和最后选择。验收：`tests/browser-navigation.test.tsx` 中“排序偏好保存失败”和“较慢的旧排序”测试。
+- [x] 处理乱序目录读取、刷新后选中项和读取警告。验收：`tests/browser-navigation.test.tsx`。
+- [x] 元数据失败后结束加载状态并在切换文件时恢复。验收：`tests/browser-navigation.test.tsx` 中“元数据读取失败”测试。
+- [x] 对账输入变化时使旧扫描结果失效。验收：`tests/reconcile-workspace.test.tsx` 中“对账读取期间更换目录”测试。
+- [x] 对账目录不可用时给出可操作提示、清除旧后缀并禁用扫描。验收：`tests/directory-extensions.test.tsx`、`tests/reconcile-unavailable-path.test.tsx`。
+- [x] 归类来源扫描与计划生成保持最新输入。验收：`tests/classification-workspace.test.tsx` 中“连续选择素材目录”和“生成归类计划期间”测试。
+- [x] 更换归类来源失败时废弃旧移动计划，根目录无效时扫描报错。验收：`tests/classification-workspace.test.tsx` 中“更换归类来源失败”测试、`tests/services.test.ts` 中“归类来源根目录缺失”测试。
+- [x] 快速切换工作区及主题时保留最后的用户选择。验收：`tests/app-navigation.test.tsx`。
+- [x] 工作区和主题偏好保存失败时保留当前选择并显示保存错误。验收：`tests/app-navigation.test.tsx` 中“工作区和主题保存失败”测试。
+- [x] 清除重复检查失效的后缀统计并展示跳过项。验收：`tests/duplicates-workspace.test.tsx` 中“更换扫描目录”和“后缀统计跳过”测试。
+- [x] 重复检查完成后仍报告扫描范围保存失败，并拒绝旧扫描保存回包。验收：`tests/duplicates-workspace.test.tsx` 中“扫描完成后偏好保存失败”测试。
+- [x] 归类来源树在单个大目录中分批读取，避免一次发起全部文件请求。验收：`tests/services.test.ts` 中“归类来源树扫描限制”测试。
+- [x] 浏览大目录分批读取，并在文件被替换为符号链接后不展示为素材；递归扫描的整体并发也有上限。验收：`tests/services.test.ts` 中“浏览大目录时限制”和“递归扫描的多层目录”测试。
+- [x] 对账使用的直接文件扫描也分批读取。验收：`tests/services.test.ts` 中“目录对账的直接文件扫描分批”测试。
+- [x] 工作区各自保存偏好时只合并所属字段，旧回包不覆盖其他工作区的较新状态。验收：`tests/import-workspace.test.tsx`、`tests/reconcile-workspace.test.tsx`、`tests/duplicates-workspace.test.tsx`、`tests/settings-preferences.test.tsx`。
+- [x] 保持原有浏览布局与大目录性能。验收：`tests/browser-layout.test.tsx`、`tests/browser-performance.test.tsx`。
+- [x] 补齐素材卡片的 Enter 预览快捷操作。验收：`tests/browser-layout.test.tsx` 中“聚焦素材卡片”测试。
+- [x] 运行类型检查与完整测试。验收：`npm run typecheck`、`npm test`。

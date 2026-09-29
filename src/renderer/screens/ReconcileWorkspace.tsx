@@ -586,16 +586,31 @@ export function ReconcileWorkspace({
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const reconcileGeneration = useRef(0);
 
-  async function choose(side: 'A' | 'B') {
-    const current = side === 'A' ? directoryA : directoryB;
-    const choice = await window.photography.chooseDirectory(`选择目录 ${side}`, current || undefined);
-    if (!choice) return;
-    if (side === 'A') setDirectoryA(choice.path);
-    else setDirectoryB(choice.path);
+  function invalidateReconcile() {
+    reconcileGeneration.current += 1;
     setResult(null);
     setCheckedPaths(new Set());
+    setPreviewRow(null);
+    setPendingDeletion(null);
     setDeletionNotice(null);
+    setLoading(false);
+    setError('');
+  }
+
+  async function choose(side: 'A' | 'B') {
+    if (deleting) return;
+    const current = side === 'A' ? directoryA : directoryB;
+    try {
+      const choice = await window.photography.chooseDirectory(`选择目录 ${side}`, current || undefined);
+      if (!choice) return;
+      if (side === 'A') setDirectoryA(choice.path);
+      else setDirectoryB(choice.path);
+      invalidateReconcile();
+    } catch (caught) {
+      setError(`选择目录 ${side} 失败：${errorMessage(caught)}`);
+    }
   }
 
   const requestRowDeletion = useCallback((row: ReconcileRow, side: 'A' | 'B') => {
@@ -698,46 +713,52 @@ export function ReconcileWorkspace({
   }
 
   async function runReconcile() {
+    if (deleting || loading) return;
     const nextA = parseExtensionInput(extensionsA);
     const nextB = parseExtensionInput(extensionsB);
     if (!directoryA || !directoryB || nextA.length === 0 || nextB.length === 0) {
       setError('请选择两个目录，并为两侧各填写至少一个参与后缀');
       return;
     }
+    const generation = ++reconcileGeneration.current;
     setLoading(true);
+    setResult(null);
     setCheckedPaths(new Set());
+    setPreviewRow(null);
     setError('');
     setDeletionNotice(null);
     try {
-      const [scan, saved] = await Promise.allSettled([
-        window.photography.reconcile({
-          directoryA,
-          directoryB,
-          extensionsA: nextA,
-          extensionsB: nextB,
-          sidecarExtensions: preferences.sidecarExtensions,
-        }),
-        window.photography.updatePreferences({
-          reconcile: {
-            directoryA,
-            directoryB,
-            extensionsA: nextA,
-            extensionsB: nextB,
-          },
-        }),
-      ]);
-      if (scan.status === 'rejected') throw scan.reason;
-      const nextResult = scan.value;
-      if (saved.status === 'fulfilled') setPreferences(saved.value);
-      else setError(`对账完成，但目录设置保存失败：${errorMessage(saved.reason)}`);
+      const nextResult = await window.photography.reconcile({
+        directoryA,
+        directoryB,
+        extensionsA: nextA,
+        extensionsB: nextB,
+        sidecarExtensions: preferences.sidecarExtensions,
+      });
+      if (generation !== reconcileGeneration.current) return;
       setResult(nextResult);
       setSetupExpanded(false);
       const firstDifference = nextResult.rows.find((row) => row.status !== 'matched');
       setSelectedKey(firstDifference?.key ?? nextResult.rows[0]?.key ?? '');
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
       setLoading(false);
+      try {
+        const saved = await window.photography.updatePreferences({
+          reconcile: { directoryA, directoryB, extensionsA: nextA, extensionsB: nextB },
+        });
+        if (generation === reconcileGeneration.current) {
+          setPreferences((current) => current
+            ? { ...current, reconcile: { ...current.reconcile, directoryA, directoryB, extensionsA: nextA, extensionsB: nextB } }
+            : saved);
+        }
+      } catch (caught) {
+        if (generation === reconcileGeneration.current) {
+          setError(`对账完成，但目录设置保存失败：${errorMessage(caught)}`);
+        }
+      }
+    } catch (caught) {
+      if (generation === reconcileGeneration.current) setError(errorMessage(caught));
+    } finally {
+      if (generation === reconcileGeneration.current) setLoading(false);
     }
   }
 
@@ -783,6 +804,12 @@ export function ReconcileWorkspace({
     };
   }), [visibleRows, result, checkedPaths]);
 
+  const hasRequiredInputs = Boolean(
+    directoryA && directoryB &&
+    parseExtensionInput(extensionsA).length > 0 &&
+    parseExtensionInput(extensionsB).length > 0,
+  );
+
   return (
     <>
       <div className="reconcile-setup-summary">
@@ -791,21 +818,21 @@ export function ReconcileWorkspace({
           <div className="reconcile-setup-summary__path"><strong>B</strong><code>{directoryB || '未选择目录'}</code></div>
         </div>
         <Button tone="quiet" aria-expanded={setupExpanded} onClick={() => setSetupExpanded((value) => !value)}>{setupExpanded ? '收起目录设置' : '展开目录设置'}</Button>
-        <Button tone="primary" disabled={loading || deleting || extensionBusy.A || extensionBusy.B} onClick={() => void runReconcile()}>
+        <Button tone="primary" disabled={!hasRequiredInputs || loading || deleting || extensionBusy.A || extensionBusy.B} onClick={() => void runReconcile()}>
           {loading ? <Spinner label="正在读取目录" /> : <><RefreshCw size={17} />开始对账</>}
         </Button>
       </div>
       <div className="reconcile-setup" hidden={!setupExpanded}>
         <div className="reconcile-side reconcile-side--a">
-          <PathPicker label="目录 A" path={directoryA} onChoose={() => void choose('A')} />
+          <PathPicker label="目录 A" path={directoryA} disabled={deleting} onChoose={() => void choose('A')} />
           <DirectoryExtensions directory={directoryA} side="A" value={extensionsA} sidecarExtensions={preferences.sidecarExtensions}
-            onChange={(value) => { setExtensionsA(value); setResult(null); setCheckedPaths(new Set()); }}
+            onChange={(value) => { setExtensionsA(value); invalidateReconcile(); }}
             onBusy={(busy) => setExtensionBusy((current) => ({ ...current, A: busy }))} />
         </div>
         <div className="reconcile-side reconcile-side--b">
-          <PathPicker label="目录 B" path={directoryB} onChoose={() => void choose('B')} />
+          <PathPicker label="目录 B" path={directoryB} disabled={deleting} onChoose={() => void choose('B')} />
           <DirectoryExtensions directory={directoryB} side="B" value={extensionsB} sidecarExtensions={preferences.sidecarExtensions}
-            onChange={(value) => { setExtensionsB(value); setResult(null); setCheckedPaths(new Set()); }}
+            onChange={(value) => { setExtensionsB(value); invalidateReconcile(); }}
             onBusy={(busy) => setExtensionBusy((current) => ({ ...current, B: busy }))} />
         </div>
       </div>

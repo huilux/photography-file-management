@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { ExtensionCount } from '../../shared/contracts';
 import { parseExtensionInput, errorMessage } from '../lib/format';
 
+function directoryReadMessage(reason: string): string {
+  if (/\b(?:ENOENT|ENOTDIR)\b/u.test(reason)) return '目录不存在或存储设备未连接，请重新选择目录。';
+  if (/\b(?:EACCES|EPERM)\b/u.test(reason)) return '没有权限读取目录，请检查权限或重新选择目录。';
+  if (reason.includes('符号链接或非目录')) return '所选路径不是可用的真实目录，请重新选择目录。';
+  return `无法读取目录，请检查目录或重新选择。${reason}`;
+}
+
 export function DirectoryExtensions({ directory, side, value, sidecarExtensions, onChange, onBusy }: {
   directory: string; side: 'A' | 'B'; value: string; sidecarExtensions: string[];
   onChange: (value: string) => void; onBusy: (busy: boolean) => void;
@@ -32,9 +39,11 @@ export function DirectoryExtensions({ directory, side, value, sidecarExtensions,
       const retained = available.filter(({ extension }) => previous.has(extension));
       const next = (retained.length > 0 || sameDirectory ? retained : available).map(({ extension }) => extension).join(', ');
       if (next !== latest.current.value) latest.current.onChange(next);
-      if (result.warnings.length) setWarning(result.warnings.map((item) => `${item.path}：${item.reason}`).join('；'));
+      const rootWarning = result.warnings.find((item) => item.path === directory);
+      if (rootWarning) setWarning(directoryReadMessage(rootWarning.reason));
+      else if (result.warnings.length) setWarning(result.warnings.map((item) => `${item.path}：${item.reason}`).join('；'));
     }).catch((error) => {
-      if (active) { setWarning(errorMessage(error)); latest.current.onChange(''); }
+      if (active) { setWarning(directoryReadMessage(errorMessage(error))); latest.current.onChange(''); }
     }).finally(() => {
       if (active) { setBusy(false); latest.current.onBusy(false); }
     });

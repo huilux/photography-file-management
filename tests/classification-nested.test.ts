@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ClassificationService } from '../src/main/services/classification';
+import { FileOperationLock } from '../src/main/services/file-operation-lock';
 import { DEFAULT_PREFERENCES, PreferencesStore } from '../src/main/services/preferences';
 import { preferencesPatchSchema } from '../src/main/validation';
 import { DEFAULT_CLASSIFICATION_RULES, suggestClassificationRules } from '../src/shared/classification-rules';
@@ -37,6 +38,48 @@ test('creates shared target ancestors once, moves sidecars, and undoes nested de
   expect((await service.undoLast()).status).toBe('completed');
   for (const value of [jpg, sidecar, raw]) expect((await fs.stat(value)).isFile()).toBe(true);
   await expect(fs.stat(path.join(root, 'Photo'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('文件操作进行中不能放弃撤销记录，空闲后可以明确放弃', async () => {
+  const lock = new FileOperationLock();
+  service = new ClassificationService(path.join(base, 'state'), lock);
+  await file('photo.JPG');
+  const plan = await service.createPlan({ root, rules, sidecarExtensions: [] });
+  expect((await service.executePlan(plan.id)).status).toBe('completed');
+  const release = lock.acquire('import')!;
+  try {
+    await expect(service.discardUndo()).rejects.toThrow('文件操作正在执行');
+    expect((await service.getUndoSummary()).available).toBe(true);
+  } finally {
+    release();
+  }
+  await service.discardUndo();
+  expect((await service.getUndoSummary()).available).toBe(false);
+});
+
+test('撤销准备期间不能删掉其撤销记录', async () => {
+  await file('photo.JPG');
+  const plan = await service.createPlan({ root, rules, sidecarExtensions: [] });
+  expect((await service.executePlan(plan.id)).status).toBe('completed');
+  const target = path.join(root, 'Photo/JPG/photo.JPG');
+  const originalLstat = fs.lstat.bind(fs);
+  let reachedTarget!: () => void;
+  const targetStarted = new Promise<void>((resolve) => { reachedTarget = resolve; });
+  let releaseTarget!: () => void;
+  const targetGate = new Promise<void>((resolve) => { releaseTarget = resolve; });
+  vi.spyOn(fs, 'lstat').mockImplementation(async (...args) => {
+    if (args[0] === target) {
+      reachedTarget();
+      await targetGate;
+    }
+    return originalLstat(...args);
+  });
+  const undo = service.undoLast();
+  await targetStarted;
+  await expect(service.discardUndo()).rejects.toThrow('撤销操作正在准备');
+  expect((await service.getUndoSummary()).available).toBe(true);
+  releaseTarget();
+  expect((await undo).status).toBe('completed');
 });
 
 test('removes only selected empty source directories and undo restores the complete hierarchy', async () => {

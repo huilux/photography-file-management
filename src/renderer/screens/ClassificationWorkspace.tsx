@@ -300,13 +300,18 @@ export function ClassificationWorkspace({
   const [detecting, setDetecting] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [executing, setExecuting] = useState(false);
+  const [stoppingClassification, setStoppingClassification] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [undoConfirming, setUndoConfirming] = useState(false);
+  const [discardingUndo, setDiscardingUndo] = useState(false);
   const [error, setError] = useState('');
   const workbenchRef = useRef<HTMLDivElement | null>(null);
   const supportsViewPreferencesRef = useRef(true);
   useClassificationViewport(workbenchRef, step === 1 && !!root && !detecting);
   const loadedInitialRootRef = useRef<string | undefined>(undefined);
+  const rootScanGeneration = useRef(0);
+  const planGeneration = useRef(0);
+  const undoSummaryGeneration = useRef(0);
 
   function rememberClassificationOption(patch: Pick<NonNullable<AppPreferences['classification']>, 'fileSortField' | 'fileSortDirection' | 'timeLapseLayout'>) {
     const savedLocally = rememberClassificationViewOption(patch);
@@ -327,13 +332,20 @@ export function ClassificationWorkspace({
   }
 
   const loadRoot = useCallback(async (directory: string) => {
+    const generation = ++rootScanGeneration.current;
+    planGeneration.current += 1;
     setDetecting(true);
+    setPlan(null);
+    setExecution(null);
+    setProgress(null);
+    setStep(1);
     setError('');
     try {
       const scan = await window.photography.scanSourceFolders({
         root: directory,
         includeHidden: false,
       });
+      if (generation !== rootScanGeneration.current) return;
       setRoot(directory);
       setActiveFolder(directory);
       setAssignments([]);
@@ -350,16 +362,37 @@ export function ClassificationWorkspace({
       setPlan(null);
       setStep(1);
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (generation === rootScanGeneration.current) setError(`无法读取所选素材目录：${errorMessage(caught)}`);
     } finally {
-      setDetecting(false);
+      if (generation === rootScanGeneration.current) setDetecting(false);
     }
   }, []);
 
   useEffect(() => {
-    void window.photography.getUndoSummary().then(setUndo);
-    return window.photography.onClassificationProgress(setProgress);
+    let active = true;
+    const generation = ++undoSummaryGeneration.current;
+    void window.photography.getUndoSummary().then((summary) => {
+      if (active && generation === undoSummaryGeneration.current) setUndo(summary);
+    }).catch((caught) => {
+      if (active && generation === undoSummaryGeneration.current) setError(`读取撤销记录失败：${errorMessage(caught)}`);
+    });
+    const unsubscribe = window.photography.onClassificationProgress(setProgress);
+    return () => { active = false; unsubscribe(); };
   }, []);
+
+  async function discardUndoRecord() {
+    undoSummaryGeneration.current += 1;
+    setDiscardingUndo(true);
+    setError('');
+    try {
+      await window.photography.discardUndo();
+      setUndo({ available: false });
+    } catch (caught) {
+      setError(`放弃撤销记录失败：${errorMessage(caught)}`);
+    } finally {
+      setDiscardingUndo(false);
+    }
+  }
 
   useEffect(() => {
     if (!initialRoot || loadedInitialRootRef.current === initialRoot) return;
@@ -369,9 +402,12 @@ export function ClassificationWorkspace({
   }, [initialRoot, loadRoot, onInitialRootConsumed]);
 
   async function chooseRoot() {
-    const choice = await window.photography.chooseDirectory('选择素材目录', root || undefined);
-    if (!choice) return;
-    await loadRoot(choice.path);
+    try {
+      const choice = await window.photography.chooseDirectory('选择素材目录', root || undefined);
+      if (choice) await loadRoot(choice.path);
+    } catch (caught) {
+      setError(`选择素材目录失败：${errorMessage(caught)}`);
+    }
   }
 
   function addRule() {
@@ -389,7 +425,10 @@ export function ClassificationWorkspace({
   }
 
   async function buildPlan(nextResolutions = resolutions) {
+    const generation = ++planGeneration.current;
     setPlanning(true);
+    setPlan(null);
+    setStep(2);
     setError('');
     try {
       const next = await window.photography.createClassificationPlan({
@@ -401,12 +440,13 @@ export function ClassificationWorkspace({
         keepEmptySourceFolders,
         assignments, timeLapseGroups, purposeConfig, includeRootFiles, exclusions,
       });
+      if (generation !== planGeneration.current) return;
       setPlan(next);
       setStep(3);
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (generation === planGeneration.current) setError(errorMessage(caught));
     } finally {
-      setPlanning(false);
+      if (generation === planGeneration.current) setPlanning(false);
     }
   }
 
@@ -420,7 +460,9 @@ export function ClassificationWorkspace({
     if (!plan) return;
     setConfirming(false);
     setExecuting(true);
+    setStoppingClassification(false);
     setExecution(null);
+    setProgress(null);
     setError('');
     try {
       const result = await window.photography.executeClassification(plan.id);
@@ -430,11 +472,25 @@ export function ClassificationWorkspace({
       } else {
         setError([result.message, ...result.issues.map((item) => item.message)].join('；'));
       }
-      setUndo(await window.photography.getUndoSummary());
+      const generation = ++undoSummaryGeneration.current;
+      const summary = await window.photography.getUndoSummary();
+      if (generation === undoSummaryGeneration.current) setUndo(summary);
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
       setExecuting(false);
+      setStoppingClassification(false);
+    }
+  }
+
+  async function stopAndRollback() {
+    setStoppingClassification(true);
+    setError('');
+    try {
+      await window.photography.stopClassification();
+    } catch (caught) {
+      setStoppingClassification(false);
+      setError(`停止归类失败：${errorMessage(caught)}`);
     }
   }
 
@@ -442,10 +498,13 @@ export function ClassificationWorkspace({
     setUndoConfirming(false);
     setExecuting(true);
     setExecution(null);
+    setProgress(null);
     try {
       const result = await window.photography.undoLastClassification();
       setExecution(result);
-      setUndo(await window.photography.getUndoSummary());
+      const generation = ++undoSummaryGeneration.current;
+      const summary = await window.photography.getUndoSummary();
+      if (generation === undoSummaryGeneration.current) setUndo(summary);
       setStep(4);
     } catch (caught) {
       setError(errorMessage(caught));
@@ -573,7 +632,7 @@ export function ClassificationWorkspace({
     <>
       <WorkflowStepper steps={classificationSteps} currentStep={step} label="导入归类步骤" />
 
-      {undo.available && step !== 4 ? (
+      {undo.available && step !== 4 && !executing ? (
         <div className="undo-banner">
           <div>
             <Undo2 size={18} />
@@ -586,9 +645,10 @@ export function ClassificationWorkspace({
             <Button tone="quiet" onClick={() => setUndoConfirming(true)}>查看并撤销</Button>
             <Button
               tone="quiet"
-              onClick={() => void window.photography.discardUndo().then(() => setUndo({ available: false }))}
+              disabled={discardingUndo}
+              onClick={() => void discardUndoRecord()}
             >
-              放弃撤销记录
+              {discardingUndo ? '正在放弃撤销记录' : '放弃撤销记录'}
             </Button>
           </div>
         </div>
@@ -694,7 +754,9 @@ export function ClassificationWorkspace({
         </div>
       ) : null}
 
-      {step === 2 ? (
+      {step === 2 && planning ? (
+        <div className="classification-stage classification-detecting"><Spinner label="生成移动计划，正在核对来源与目标" /></div>
+      ) : step === 2 ? (
         <div className="classification-stage classification-rules-stage">
           <div className="stage-heading">
             <div>
@@ -856,8 +918,8 @@ export function ClassificationWorkspace({
               </div>
               <progress value={progress?.completed ?? 0} max={progress?.total || plan.moves.length || 1} />
               <code>{progress?.source}</code>
-              <Button tone="danger" onClick={() => void window.photography.stopClassification()}>
-                停止并回滚
+              <Button tone="danger" disabled={stoppingClassification} onClick={() => void stopAndRollback()}>
+                {stoppingClassification ? '正在停止并回滚' : '停止并回滚'}
               </Button>
             </div>
           ) : (

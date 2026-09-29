@@ -10,7 +10,7 @@ import type {
   ScanWarning,
   SourceFolderNode,
 } from '../../shared/contracts';
-import { descriptorFromStats, naturalCollator } from './filesystem';
+import { descriptorFromStats, FILE_STAT_BATCH_SIZE, naturalCollator } from './filesystem';
 
 export interface RecursiveScanOptions {
   recursive: boolean;
@@ -46,9 +46,10 @@ export async function scanRealFiles(
       return;
     }
 
-    for (let start = 0; start < entries.length; start += 32) {
+    const childDirectories: string[] = [];
+    for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
       options.signal?.throwIfAborted();
-      await Promise.all(entries.slice(start, start + 32).map(async (entry) => {
+      await Promise.all(entries.slice(start, start + FILE_STAT_BATCH_SIZE).map(async (entry) => {
         options.signal?.throwIfAborted();
         const entryPath = path.join(directory, entry.name);
         if (!options.includeHidden && entry.name.startsWith('.')) {
@@ -60,7 +61,7 @@ export async function scanRealFiles(
         }
         if (entry.isDirectory()) {
           if (options.recursive) {
-            await visit(entryPath);
+            childDirectories.push(entryPath);
           }
           return;
         }
@@ -82,6 +83,9 @@ export async function scanRealFiles(
           });
         }
       }));
+    }
+    for (const childDirectory of childDirectories) {
+      await visit(childDirectory);
     }
   }
 
@@ -138,7 +142,7 @@ export async function scanSourceFolders(
       .sort((a, b) => naturalCollator.compare(a.extension, b.extension));
   }
 
-  async function visit(directory: string): Promise<SourceFolderVisit> {
+  async function visit(directory: string, isRoot = false): Promise<SourceFolderVisit> {
     const counts = new Map<string, number>();
     const children: SourceFolderNode[] = [];
     let fileCount = 0;
@@ -146,11 +150,13 @@ export async function scanSourceFolders(
     try {
       const directoryStats = await fs.lstat(directory);
       if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) {
+        if (isRoot) throw new Error('素材目录不是可用的真实目录');
         warnings.push({ path: directory, reason: '已跳过符号链接或非目录项目' });
         return { counts, fileCount, children };
       }
       entries = await fs.readdir(directory, { withFileTypes: true });
     } catch (error) {
+      if (isRoot) throw error;
       warnings.push({
         path: directory,
         reason: error instanceof Error ? error.message : String(error),
@@ -158,8 +164,9 @@ export async function scanSourceFolders(
       return { counts, fileCount, children };
     }
 
-    await Promise.all(
-      entries.map(async (entry) => {
+    const childDirectories: Array<{ path: string; name: string }> = [];
+    for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
+      await Promise.all(entries.slice(start, start + FILE_STAT_BATCH_SIZE).map(async (entry) => {
         const entryPath = path.join(directory, entry.name);
         if (!includeHidden && entry.name.startsWith('.')) {
           return;
@@ -169,14 +176,7 @@ export async function scanSourceFolders(
           return;
         }
         if (entry.isDirectory()) {
-          const nested = await visit(entryPath);
-          children.push({
-            path: entryPath,
-            name: entry.name,
-            fileCount: nested.fileCount,
-            extensions: toCounts(nested.counts),
-            children: nested.children,
-          });
+          childDirectories.push({ path: entryPath, name: entry.name });
           return;
         }
         if (!entry.isFile()) {
@@ -195,12 +195,23 @@ export async function scanSourceFolders(
             reason: error instanceof Error ? error.message : String(error),
           });
         }
-      }),
-    );
+      }));
+    }
+    for (const childDirectory of childDirectories) {
+      const nested = await visit(childDirectory.path);
+      children.push({
+        path: childDirectory.path,
+        name: childDirectory.name,
+        fileCount: nested.fileCount,
+        extensions: toCounts(nested.counts),
+        children: nested.children,
+      });
+    }
+    children.sort((a, b) => naturalCollator.compare(a.name, b.name));
     return { counts, fileCount, children };
   }
 
-  const rootVisit = await visit(root);
+  const rootVisit = await visit(root, true);
   const topLevelFolders = [...rootVisit.children].sort((a, b) =>
     naturalCollator.compare(a.name, b.name),
   );

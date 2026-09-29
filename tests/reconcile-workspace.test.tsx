@@ -34,6 +34,7 @@ beforeEach(async () => {
   deleteFiles.mockReset().mockResolvedValue({ deletedPaths: ['/a/ONLY.JPG'], failures: [] });
   window.photography = {
     reconcile: vi.fn().mockResolvedValue(result),
+    chooseDirectory: vi.fn().mockResolvedValue(null),
     updatePreferences: vi.fn().mockResolvedValue(preferences),
     reconcileDelete: deleteFiles,
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
@@ -91,6 +92,37 @@ test('点击文件卡片的缩略图和文件名切换勾选，复选框不会�
   expect(selection.checked).toBe(true);
   await click(card.querySelector<HTMLButtonElement>('button')!);
   expect(selection.checked).toBe(false);
+});
+
+test('对账读取期间更换目录不会重新显示旧计划或提供旧文件清理入口', async () => {
+  let finishOldScan!: (value: ReconcileResult) => void;
+  vi.mocked(window.photography.reconcile).mockImplementationOnce(() =>
+    new Promise((resolve) => { finishOldScan = resolve; }));
+  vi.mocked(window.photography.chooseDirectory).mockResolvedValue({ path: '/new' });
+  const savedBefore = vi.mocked(window.photography.updatePreferences).mock.calls.length;
+
+  await click(button('开始对账'));
+  await click(button('展开目录设置'));
+  await click(document.querySelector<HTMLButtonElement>('.reconcile-side--a .path-picker button')!);
+  expect(document.body.textContent).toContain('/new');
+  expect(document.querySelector('.reconcile-results')).toBeNull();
+
+  await act(async () => finishOldScan(result));
+  expect(document.querySelector('.reconcile-results')).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(vi.mocked(window.photography.updatePreferences).mock.calls.length).toBe(savedBefore);
+});
+
+test('对账目录保存回包不覆盖较新的工作区偏好', async () => {
+  let current: AppPreferences = { ...preferences, lastWorkspace: 'browser' };
+  await act(async () => root.render(
+    <ReconcileWorkspace preferences={preferences} setPreferences={(next) => {
+      current = (typeof next === 'function' ? next(current) : next) ?? current;
+    }} />,
+  ));
+  await click(button('开始对账'));
+  expect(current.lastWorkspace).toBe('browser');
+  expect(current.reconcile.directoryA).toBe('/a');
 });
 
 test('大量文件下打开确认框不重绘文件卡片，勾选只更新受影响的行', async () => {

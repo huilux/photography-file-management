@@ -25,7 +25,9 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   preferences = structuredClone(DEFAULT_PREFERENCES);
   window.photography = {
+    chooseDirectory: vi.fn().mockResolvedValue(null),
     getUndoSummary: vi.fn().mockResolvedValue({ available: false }),
+    discardUndo: vi.fn().mockResolvedValue(undefined),
     onClassificationProgress: vi.fn().mockReturnValue(() => {}),
     scanSourceFolders: vi.fn().mockResolvedValue({
       topLevelFolders: [folder('DCIM', 'JPG', [leaf('DCIM/RAW', 'RW2'), leaf('DCIM/Video', 'MP4')])],
@@ -41,6 +43,62 @@ beforeEach(() => {
   root = createRoot(document.body.appendChild(document.createElement('div')));
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
+
+test('撤销记录读取失败会显示错误，放弃失败时仍保留撤销入口', async () => {
+  vi.mocked(window.photography.getUndoSummary).mockRejectedValueOnce(new Error('记录暂时不可读'));
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} />));
+  expect(document.body.textContent).toContain('读取撤销记录失败：记录暂时不可读');
+
+  vi.mocked(window.photography.getUndoSummary).mockResolvedValue({
+    available: true, root: '/photos', completedAt: '2026-09-18', moveCount: 2,
+  });
+  await act(async () => root.unmount());
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} />));
+  vi.mocked(window.photography.discardUndo).mockRejectedValueOnce(new Error('无法写入记录'));
+  await click(button('放弃撤销记录'));
+  expect(document.body.textContent).toContain('放弃撤销记录失败：无法写入记录');
+  expect(button('放弃撤销记录')).toBeTruthy();
+});
+
+test('停止归类请求失败会显示原因并允许重试', async () => {
+  vi.mocked(window.photography.getUndoSummary).mockResolvedValueOnce({
+    available: true, root: '/photos', completedAt: '2026-09-18', moveCount: 2,
+  });
+  window.photography.executeClassification = vi.fn(() => new Promise(() => undefined));
+  window.photography.stopClassification = vi.fn().mockRejectedValueOnce(new Error('进程暂时不可用'));
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
+  await click(document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!);
+  await click(button('配置归类规则'));
+  await click(button('生成可编辑的建议'));
+  await click(button('检查移动计划'));
+  await click(button('确认并开始归类'));
+  await click(button('移动 0 个文件'));
+  expect(document.body.textContent).not.toContain('放弃撤销记录');
+  await click(button('停止并回滚'));
+  expect(document.body.textContent).toContain('停止归类失败：进程暂时不可用');
+  expect(button('停止并回滚').disabled).toBe(false);
+});
+
+test('启动时迟到的旧撤销摘要不能覆盖新归类的撤销入口', async () => {
+  let finishInitial!: (value: Awaited<ReturnType<PhotographyApi['getUndoSummary']>>) => void;
+  vi.mocked(window.photography.getUndoSummary)
+    .mockImplementationOnce(() => new Promise((resolve) => { finishInitial = resolve; }))
+    .mockResolvedValueOnce({ available: true, root: '/photos', completedAt: '2026-09-18', moveCount: 2 });
+  window.photography.executeClassification = vi.fn().mockResolvedValue({
+    status: 'completed', moved: 2, issues: [], message: '归类完成',
+  });
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
+  await click(document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!);
+  await click(button('配置归类规则'));
+  await click(button('生成可编辑的建议'));
+  await click(button('检查移动计划'));
+  await click(button('确认并开始归类'));
+  await click(button('移动 0 个文件'));
+  expect(document.body.textContent).toContain('撤销本次归类');
+  await act(async () => finishInitial({ available: false }));
+  expect(document.body.textContent).toContain('撤销本次归类');
+});
 
 test('parent selection cascades, partial selection remains visible, and planning includes the exact chosen scope', async () => {
   await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
@@ -70,6 +128,56 @@ test('parent selection cascades, partial selection remains visible, and planning
     rules: expect.arrayContaining([expect.objectContaining({ folderName: 'MP4', extensions: ['MP4'] })]),
   }));
   expect(document.body.textContent).toContain('归类成功后清理，撤销时恢复');
+});
+
+test('连续选择素材目录时较慢的旧来源扫描不能覆盖新目录', async () => {
+  let finishFirst!: (value: Awaited<ReturnType<PhotographyApi['scanSourceFolders']>>) => void;
+  vi.mocked(window.photography.chooseDirectory)
+    .mockResolvedValueOnce({ path: '/first' })
+    .mockResolvedValueOnce({ path: '/second' });
+  vi.mocked(window.photography.scanSourceFolders).mockImplementation(async ({ root: directory }) => {
+    if (directory === '/first') return new Promise((resolve) => { finishFirst = resolve; });
+    return { root: '/second', topLevelFolders: [], rootExtensions: [{ extension: 'JPG', count: 2 }], warnings: [] };
+  });
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} />));
+  await click(button('选择素材目录'));
+  await click(document.querySelector<HTMLButtonElement>('.classification-source .path-picker button')!);
+  expect(document.querySelector('.classification-source .path-picker')?.textContent).toContain('/second');
+  await act(async () => finishFirst({ root: '/first', topLevelFolders: [], rootExtensions: [{ extension: 'RAW', count: 1 }], warnings: [] }));
+  expect(document.querySelector('.classification-source .path-picker')?.textContent).toContain('/second');
+  expect(document.body.textContent).not.toContain('/first');
+});
+
+test('更换归类来源失败时旧移动计划立即失效', async () => {
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
+  await click(document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!);
+  await click(button('配置归类规则'));
+  await click(button('生成可编辑的建议'));
+  await click(button('检查移动计划'));
+  expect(button('确认并开始归类')).toBeTruthy();
+
+  vi.mocked(window.photography.scanSourceFolders).mockRejectedValueOnce(new Error('目录已经移走'));
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/missing" />));
+  expect(document.body.textContent).toContain('无法读取所选素材目录：目录已经移走');
+  expect(document.querySelector('[aria-current="step"]')?.textContent).toContain('选择目录');
+  expect(document.body.textContent).not.toContain('确认并开始归类');
+});
+
+test('生成归类计划期间锁定规则编辑，完成后才显示对应计划', async () => {
+  let finishPlan!: (value: Awaited<ReturnType<PhotographyApi['createClassificationPlan']>>) => void;
+  vi.mocked(window.photography.createClassificationPlan).mockImplementationOnce((request) =>
+    new Promise((resolve) => { finishPlan = (value) => resolve(value); }));
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
+  await click(button('配置归类规则'));
+  await click(button('检查移动计划'));
+  expect(document.body.textContent).toContain('生成移动计划');
+  expect(document.querySelector('.rule-list')).toBeNull();
+  expect(button('返回选择目录')).toBeFalsy();
+  await act(async () => finishPlan({
+    id: 'plan', root: '/photos', createdAt: '', foldersToCreate: [], moves: [], staying: [], issues: [],
+    sourceFolders: [], rules: [], summary: { mediaMoves: 0, sidecarMoves: 0, staying: 0, foldersToCreate: 0, warnings: 0, blocking: 0 },
+  } as Awaited<ReturnType<PhotographyApi['createClassificationPlan']>>));
+  expect(document.querySelector('.plan-stage')).not.toBeNull();
 });
 
 test('configured nested defaults are used when generating editable suggestions', async () => {

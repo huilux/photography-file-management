@@ -73,6 +73,120 @@ test('stopping a scan cancels its task and discards even a late result', async (
   expect(button('开始扫描').disabled).toBe(false);
 });
 
+test('重复扫描保存回包只更新扫描范围，不覆盖较新的工作区偏好', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal('crypto', { randomUUID: () => '11111111-1111-4111-8111-111111111111' });
+  window.photography = {
+    detectExtensions: vi.fn(async () => ({ extensions: [{ extension: 'JPG', count: 1 }], warnings: [] })),
+    scanDuplicates: vi.fn(async () => ({ root: '/media/photos', scannedAt: '2026-09-18', groups: [], warnings: [], scannedFiles: 1 })),
+    onDuplicateScanProgress: vi.fn(() => () => undefined),
+    updatePreferences: vi.fn(async () => preferences),
+  } as unknown as PhotographyApi;
+  let current: AppPreferences = { ...preferences, lastWorkspace: 'browser' };
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root?.render(<DuplicatesWorkspace preferences={preferences} setPreferences={(next) => {
+    current = (typeof next === 'function' ? next(current) : next) ?? current;
+  }} />));
+  await act(async () => button('开始扫描').click());
+  expect(current.lastWorkspace).toBe('browser');
+  expect(current.duplicates.root).toBe('/media/photos');
+});
+
+test('扫描完成后偏好保存失败仍提示用户，保留扫描结果', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal('crypto', { randomUUID: () => '11111111-1111-4111-8111-111111111111' });
+  let failSave!: (reason: Error) => void;
+  window.photography = {
+    detectExtensions: vi.fn(async () => ({ extensions: [{ extension: 'JPG', count: 1 }], warnings: [] })),
+    scanDuplicates: vi.fn(async () => ({ root: '/media/photos', scannedAt: '2026-09-18', groups: [], warnings: [], scannedFiles: 1 })),
+    onDuplicateScanProgress: vi.fn(() => () => undefined),
+    updatePreferences: vi.fn(() => new Promise((_resolve, reject) => { failSave = reject; })),
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root?.render(<DuplicatesWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => button('开始扫描').click());
+  expect(document.body.textContent).toContain('本次扫描了 1 个参与文件');
+  await act(async () => failSave(new Error('设置文件不可写')));
+  expect(document.body.textContent).toContain('扫描范围未能保存');
+  expect(document.body.textContent).toContain('本次扫描了 1 个参与文件');
+});
+
+test('更换扫描目录后若后缀统计失败，不沿用旧目录的格式选项', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  window.photography = {
+    chooseDirectory: vi.fn().mockResolvedValue({ path: '/unreadable' }),
+    detectExtensions: vi.fn().mockImplementation(async ({ root: directory }) => {
+      if (directory === '/unreadable') throw new Error('目录不可读');
+      return { extensions: [{ extension: 'JPG', count: 2 }], warnings: [] };
+    }),
+    onDuplicateScanProgress: vi.fn(() => () => undefined),
+    updatePreferences: vi.fn(async () => preferences),
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root?.render(<DuplicatesWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  expect(document.querySelector('.extension-checks')?.textContent).toContain('JPG');
+  await act(async () => document.querySelector<HTMLButtonElement>('.duplicates-setup .path-picker button')!.click());
+  expect(document.body.textContent).toContain('目录不可读');
+  expect(document.querySelector('.extension-checks')).toBeNull();
+  expect(button('开始扫描').disabled).toBe(true);
+});
+
+test('后缀统计跳过的路径会在开始扫描前提示', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  window.photography = {
+    detectExtensions: vi.fn().mockResolvedValue({
+      extensions: [{ extension: 'JPG', count: 2 }],
+      warnings: [{ path: '/media/photos/link', reason: '已跳过符号链接' }],
+    }),
+    onDuplicateScanProgress: vi.fn(() => () => undefined),
+    updatePreferences: vi.fn(async () => preferences),
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root?.render(<DuplicatesWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  expect(document.body.textContent).toContain('后缀统计跳过 1 项');
+  expect(document.body.textContent).toContain('/media/photos/link');
+});
+
+test('重复文件列表的文件操作提供复制反馈并报告外部操作失败', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal('IntersectionObserver', class {
+    observe() {}
+    disconnect() {}
+    unobserve() {}
+  });
+  vi.stubGlobal('crypto', { randomUUID: () => '11111111-1111-4111-8111-111111111111' });
+  const file = (name: string): DuplicateFile => ({
+    path: `/media/photos/${name}`, name, stem: name.slice(0, -4), extension: 'JPG',
+    size: 100, mtimeMs: 1, kind: 'image',
+    identity: { size: 100, mtimeMs: 1, ino: 1, dev: 1 },
+    sidecars: [], possibleSidecars: [], sidecarCheckIncomplete: false,
+  });
+  const files = [file('first.jpg'), file('second.jpg')];
+  const scanResult: DuplicateScanResult = {
+    root: '/media/photos', scannedAt: '2026-09-18', scannedFiles: 2, warnings: [],
+    groups: [{ id: 'one', size: 100, wastedBytes: 100, files }],
+  };
+  window.photography = {
+    detectExtensions: vi.fn(async () => ({ extensions: [{ extension: 'JPG', count: 2 }], warnings: [] })),
+    scanDuplicates: vi.fn(async () => scanResult),
+    onDuplicateScanProgress: vi.fn(() => () => undefined),
+    updatePreferences: vi.fn(async () => preferences),
+    copyPath: vi.fn(async () => undefined),
+    showInFolder: vi.fn(async () => { throw new Error('文件已经移走'); }),
+    openPath: vi.fn(async () => '没有默认打开程序'),
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root?.render(<DuplicatesWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => button('开始扫描').click());
+
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="复制 first.jpg 路径"]')!.click());
+  expect(document.querySelector('button[aria-label="已复制 first.jpg 路径"]')).not.toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="在文件管理器中显示 first.jpg"]')!.click());
+  expect(document.body.textContent).toContain('无法定位文件：文件已经移走');
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="用默认应用打开 first.jpg"]')!.click());
+  expect(document.body.textContent).toContain('无法打开文件：没有默认打开程序');
+});
+
 test('requires a retained copy and confirmation before moving selected duplicates', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal('IntersectionObserver', class {

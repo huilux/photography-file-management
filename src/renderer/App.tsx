@@ -27,7 +27,7 @@ import { SettingsWorkspace } from './screens/SettingsWorkspace';
 import { ImportWorkspace } from './screens/ImportWorkspace';
 import { ImportRecoveryWorkspace } from './screens/ImportRecoveryWorkspace';
 import { errorMessage } from './lib/format';
-import { Spinner } from './components/Ui';
+import { Notice, Spinner } from './components/Ui';
 
 const navigation: Array<{
   id: WorkspaceId;
@@ -93,7 +93,10 @@ export function App() {
   const [recovery, setRecovery] = useState<RecoverySummary | null>(null);
   const [importRecovery, setImportRecovery] = useState<ImportRecoverySummary | null>(null);
   const [startupError, setStartupError] = useState('');
+  const [preferenceError, setPreferenceError] = useState('');
   const [importExecuting, setImportExecuting] = useState(false);
+  const workspaceChangeGeneration = useRef(0);
+  const themeChangeGeneration = useRef(0);
   const [classificationHandoff, setClassificationHandoff] = useState<{
     token: string;
     root: string;
@@ -129,15 +132,20 @@ export function App() {
 
   const switchWorkspace = useCallback(async (workspace: WorkspaceId) => {
     if (!preferences || importExecuting || workspace === preferences.lastWorkspace) return;
-    const optimistic = { ...preferences, lastWorkspace: workspace };
-    setPreferences(optimistic);
+    const generation = ++workspaceChangeGeneration.current;
+    setPreferenceError('');
+    setPreferences((current) => current ? { ...current, lastWorkspace: workspace } : current);
     try {
       const saved = await window.photography.updatePreferences({
         lastWorkspace: workspace,
       });
-      setPreferences(saved);
-    } catch {
-      setPreferences(preferences);
+      if (generation === workspaceChangeGeneration.current) {
+        setPreferences((current) => current ? { ...current, lastWorkspace: saved.lastWorkspace } : saved);
+      }
+    } catch (caught) {
+      if (generation === workspaceChangeGeneration.current) {
+        setPreferenceError(`工作区选择未能保存：${errorMessage(caught)}`);
+      }
     }
   }, [importExecuting, preferences]);
 
@@ -148,16 +156,23 @@ export function App() {
   const toggleTheme = useCallback(async () => {
     if (!preferences || importExecuting) return;
     const theme: AppTheme = preferences.theme === 'dark' ? 'light' : 'dark';
-    const optimistic = { ...preferences, theme };
-    setPreferences(optimistic);
+    const generation = ++themeChangeGeneration.current;
+    setPreferenceError('');
+    setPreferences((current) => current ? { ...current, theme } : current);
     try {
-      setPreferences(await window.photography.updatePreferences({ theme }));
-    } catch {
-      setPreferences(preferences);
+      const saved = await window.photography.updatePreferences({ theme });
+      if (generation === themeChangeGeneration.current) {
+        setPreferences((current) => current ? { ...current, theme: saved.theme } : saved);
+      }
+    } catch (caught) {
+      if (generation === themeChangeGeneration.current) {
+        setPreferenceError(`主题设置未能保存：${errorMessage(caught)}`);
+      }
     }
   }, [importExecuting, preferences]);
 
-  const openClassification = useCallback((destinationRoot: string) => {    setClassificationHandoff({ token: crypto.randomUUID(), root: destinationRoot });
+  const openClassification = useCallback((destinationRoot: string) => {
+    setClassificationHandoff({ token: crypto.randomUUID(), root: destinationRoot });
     void switchWorkspace('classify');
   }, [switchWorkspace]);
 
@@ -176,6 +191,13 @@ export function App() {
         summary.destinationRoot ?? preferences.importer.destinationParent,
     };
     const optimistic = { ...preferences, lastWorkspace: 'import' as const, importer };
+    const applyImportPreferences = (current: AppPreferences | null, fallback: AppPreferences): AppPreferences => current
+      ? {
+          ...current,
+          lastWorkspace: 'import',
+          importer: { ...current.importer, sourceRoot: importer.sourceRoot, destinationParent: importer.destinationParent },
+        }
+      : fallback;
     try {
       const saved = await window.photography.updatePreferences({
         lastWorkspace: 'import',
@@ -184,9 +206,9 @@ export function App() {
           destinationParent: importer.destinationParent,
         },
       });
-      setPreferences(saved);
+      setPreferences((current) => applyImportPreferences(current, saved));
     } catch {
-      setPreferences(optimistic);
+      setPreferences((current) => applyImportPreferences(current, optimistic));
     }
     setImportRecovery({ required: false });
   }, [preferences]);
@@ -286,6 +308,7 @@ export function App() {
           <button
             className="theme-toggle"
             onClick={() => void toggleTheme()}
+            disabled={importExecuting}
             title="切换浅色 / 深色主题"
             aria-label="切换主题"
           >
@@ -370,6 +393,7 @@ export function App() {
         </header>
 
         <section className={`workspace workspace--${activeWorkspace}`}>
+          {preferenceError ? <div className="app-preference-error" role="alert"><Notice tone="warning">{preferenceError}</Notice></div> : null}
           {activeWorkspace === 'reconcile' ? (
             <ReconcileWorkspace
               preferences={preferences}

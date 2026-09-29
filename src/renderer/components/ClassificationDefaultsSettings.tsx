@@ -41,7 +41,18 @@ export function ClassificationDefaultsSettings({ preferences, setPreferences }: 
     setError('');
     try {
       const saved = await window.photography.updatePreferences({ classification: { defaultRules: rules, keepEmptySourceFolders: keepEmpty, purposeConfig, excludedExtensions } });
-      setPreferences(saved);
+      setPreferences((current) => current
+        ? {
+            ...current,
+            classification: {
+              ...current.classification,
+              defaultRules: saved.classification?.defaultRules ?? rules,
+              keepEmptySourceFolders: saved.classification?.keepEmptySourceFolders ?? keepEmpty,
+              purposeConfig: saved.classification?.purposeConfig ?? purposeConfig,
+              excludedExtensions: saved.classification?.excludedExtensions ?? excludedExtensions,
+            },
+          }
+        : saved);
       setRows(editable(saved.classification?.defaultRules ?? rules));
       setExcludedInput((saved.classification?.excludedExtensions ?? excludedExtensions).join(', '));
       setMessage('归类设置已保存，将用于后续归类。');

@@ -192,6 +192,7 @@ export class ClassificationService {
   readonly undoPath: string;
   private readonly preparedPlans = new Map<string, ClassificationPlan>();
   private running = false;
+  private undoPreparing = false;
   private stopRequested = false;
   private progressListener: ((progress: ClassificationProgress) => void) | null = null;
 
@@ -1014,42 +1015,59 @@ export class ClassificationService {
   }
 
   async undoLast(): Promise<ClassificationExecutionResult> {
-    const undo = await readJson(this.undoPath, undoSchema);
-    if (!undo) {
+    if (this.undoPreparing || this.operationLock.currentOwner) {
       return {
-        status: 'blocked',
-        moved: 0,
-        issues: [],
-        message: '没有可撤销的归类',
+        status: 'blocked', moved: 0, issues: [], message: '已有文件操作正在执行',
       };
     }
-    const reversedMoves: ClassificationMove[] = [];
-    for (const original of [...undo.moves].reverse()) {
-      let identity = original.identity;
-      try {
-        identity = identityFromStats(await fs.lstat(original.target));
-      } catch {
-        // Validation will provide the precise blocking result.
+    this.undoPreparing = true;
+    try {
+      const undo = await readJson(this.undoPath, undoSchema);
+      if (!undo) {
+        return {
+          status: 'blocked',
+          moved: 0,
+          issues: [],
+          message: '没有可撤销的归类',
+        };
       }
-      reversedMoves.push({
-        ...original,
-        id: randomUUID(),
-        source: original.target,
-        target: original.source,
-        targetFolder: path.dirname(original.source),
-        identity,
-      });
+      const reversedMoves: ClassificationMove[] = [];
+      for (const original of [...undo.moves].reverse()) {
+        let identity = original.identity;
+        try {
+          identity = identityFromStats(await fs.lstat(original.target));
+        } catch {
+          // Validation will provide the precise blocking result.
+        }
+        reversedMoves.push({
+          ...original,
+          id: randomUUID(),
+          source: original.target,
+          target: original.source,
+          targetFolder: path.dirname(original.source),
+          identity,
+        });
+      }
+      const foldersToRestore: string[] = [];
+      for (const folder of undo.removedSourceFolders) {
+        if (!(await pathExists(folder.path))) foldersToRestore.push(folder.path);
+      }
+      foldersToRestore.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
+      return await this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, foldersToRestore, [], false, undo.removedSourceFolders, undo.createdFolders);
+    } finally {
+      this.undoPreparing = false;
     }
-    const foldersToRestore: string[] = [];
-    for (const folder of undo.removedSourceFolders) {
-      if (!(await pathExists(folder.path))) foldersToRestore.push(folder.path);
-    }
-    foldersToRestore.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
-    return this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, foldersToRestore, [], false, undo.removedSourceFolders, undo.createdFolders);
   }
 
   async discardUndo(): Promise<void> {
-    await fs.rm(this.undoPath, { force: true });
+    if (this.undoPreparing) throw new Error('撤销操作正在准备，无法放弃撤销记录');
+    const releaseOperationLock = this.operationLock.acquire('classification');
+    if (!releaseOperationLock) throw new Error('文件操作正在执行，无法放弃撤销记录');
+    try {
+      await fs.rm(this.undoPath, { force: true });
+    } finally {
+      releaseOperationLock();
+    }
   }
 
   async getRecoverySummary(): Promise<RecoverySummary> {

@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Check,
   Copy,
   Files,
   Maximize2,
@@ -25,6 +26,7 @@ import type {
   DuplicateScanResult,
   FileDescriptor,
   ExtensionCount,
+  ScanWarning,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
 import { MediaPreview } from '../components/MediaPreview';
@@ -88,6 +90,7 @@ export function DuplicatesWorkspace({
 }) {
   const [root, setRoot] = useState(preferences.duplicates.root ?? '');
   const [available, setAvailable] = useState<ExtensionCount[]>([]);
+  const [detectionWarnings, setDetectionWarnings] = useState<ScanWarning[]>([]);
   const [selectedExtensions, setSelectedExtensions] = useState(
     preferences.duplicates.extensions,
   );
@@ -109,10 +112,43 @@ export function DuplicatesWorkspace({
   const [stopping, setStopping] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [copiedPath, setCopiedPath] = useState('');
   const [preview, setPreview] = useState<{ files: FileDescriptor[]; path: string } | null>(null);
   const activeScanId = useRef<string | null>(null);
   const stopRequested = useRef(false);
   const detectGeneration = useRef(0);
+  const preferenceSaveGeneration = useRef(0);
+
+  async function copyFilePath(pathValue: string) {
+    setCopiedPath('');
+    setActionError('');
+    try {
+      await window.photography.copyPath(pathValue);
+      setCopiedPath(pathValue);
+    } catch (cause) {
+      setActionError(`复制路径失败：${errorMessage(cause)}`);
+    }
+  }
+
+  async function showFileInFolder(pathValue: string) {
+    setActionError('');
+    try {
+      await window.photography.showInFolder(pathValue);
+    } catch (cause) {
+      setActionError(`无法定位文件：${errorMessage(cause)}`);
+    }
+  }
+
+  async function openFile(pathValue: string) {
+    setActionError('');
+    try {
+      const openError = await window.photography.openPath(pathValue);
+      if (openError) setActionError(`无法打开文件：${openError}`);
+    } catch (cause) {
+      setActionError(`无法打开文件：${errorMessage(cause)}`);
+    }
+  }
 
   function clearResult() {
     setResult(null);
@@ -123,9 +159,15 @@ export function DuplicatesWorkspace({
     setTrashFailures([]);
   }
 
-  async function detect(directory: string, hidden = includeHidden) {
+  async function detect(directory: string, hidden = includeHidden, preserveSelection = false) {
     const generation = ++detectGeneration.current;
+    const preferredExtensions = preserveSelection
+      ? selectedExtensions
+      : preferences.duplicates.extensions;
     setDetecting(true);
+    setAvailable([]);
+    setSelectedExtensions([]);
+    setDetectionWarnings([]);
     setError('');
     try {
       const detection = await window.photography.detectExtensions({
@@ -135,8 +177,9 @@ export function DuplicatesWorkspace({
       });
       if (generation !== detectGeneration.current) return;
       setAvailable(detection.extensions.filter((item) => item.extension !== '（无后缀）'));
+      setDetectionWarnings(detection.warnings);
       const availableSet = new Set(detection.extensions.map((item) => item.extension));
-      const remembered = preferences.duplicates.extensions.filter((extension) =>
+      const remembered = preferredExtensions.filter((extension) =>
         availableSet.has(extension),
       );
       setSelectedExtensions(
@@ -154,11 +197,17 @@ export function DuplicatesWorkspace({
   }
 
   async function chooseRoot() {
-    const choice = await window.photography.chooseDirectory('选择重复文件扫描根目录', root || undefined);
-    if (!choice) return;
-    setRoot(choice.path);
-    clearResult();
-    await detect(choice.path);
+    try {
+      const choice = await window.photography.chooseDirectory('选择重复文件扫描根目录', root || undefined);
+      if (!choice) return;
+      preferenceSaveGeneration.current += 1;
+      setRoot(choice.path);
+      clearResult();
+      setStatus('');
+      await detect(choice.path);
+    } catch (caught) {
+      setError(`选择扫描目录失败：${errorMessage(caught)}`);
+    }
   }
 
   function toggleExtension(extension: string) {
@@ -171,9 +220,11 @@ export function DuplicatesWorkspace({
   }
 
   async function toggleHidden(next: boolean) {
+    preferenceSaveGeneration.current += 1;
     setIncludeHidden(next);
     clearResult();
-    if (root) await detect(root, next);
+    setStatus('');
+    if (root) await detect(root, next, true);
   }
 
   async function scan() {
@@ -183,6 +234,7 @@ export function DuplicatesWorkspace({
       return;
     }
     const scanId = crypto.randomUUID();
+    const saveGeneration = ++preferenceSaveGeneration.current;
     activeScanId.current = scanId;
     stopRequested.current = false;
     setScanning(true);
@@ -191,10 +243,18 @@ export function DuplicatesWorkspace({
     setError('');
     clearResult();
     setScanProgress({ scanId, stage: 'listing', completed: 0, total: null });
+    const duplicatesPatch = { root, extensions: selectedExtensions, includeHidden };
     void window.photography.updatePreferences({
-      duplicates: { root, extensions: selectedExtensions, includeHidden },
-    }).then(setPreferences).catch((caught) => {
-      if (activeScanId.current === scanId) setError(errorMessage(caught));
+      duplicates: duplicatesPatch,
+    }).then((saved) => {
+      if (saveGeneration !== preferenceSaveGeneration.current) return;
+      setPreferences((current) => current
+        ? { ...current, duplicates: { ...current.duplicates, ...duplicatesPatch } }
+        : saved);
+    }).catch((caught) => {
+      if (saveGeneration === preferenceSaveGeneration.current) {
+        setError((current) => current || `扫描范围未能保存：${errorMessage(caught)}`);
+      }
     });
     try {
       const nextResult = await window.photography.scanDuplicates({
@@ -406,7 +466,7 @@ export function DuplicatesWorkspace({
                 ))}
               </div>
             ) : (
-              <span className="muted-copy">选择目录后显示检测到的后缀</span>
+              <span className="muted-copy">{root ? '当前范围没有可选择的后缀，请检查目录或隐藏项目设置' : '选择目录后显示检测到的后缀'}</span>
             )}
           </div>
           <div className="duplicates-scope">
@@ -421,6 +481,18 @@ export function DuplicatesWorkspace({
       </div>
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
+      {actionError ? <Notice tone="danger">{actionError}</Notice> : null}
+      {detectionWarnings.length > 0 ? (
+        <Notice tone="warning" title={`后缀统计跳过 ${detectionWarnings.length} 项`}>
+          <details>
+            <summary>查看跳过的路径</summary>
+            {detectionWarnings.slice(0, 20).map((warning) => (
+              <div key={`${warning.path}:${warning.reason}`}><code>{warning.path}</code>：{warning.reason}</div>
+            ))}
+            {detectionWarnings.length > 20 ? <p>另有 {detectionWarnings.length - 20} 项未展开。</p> : null}
+          </details>
+        </Notice>
+      ) : null}
       {status ? <Notice>{status}</Notice> : null}
       {trashFailures.length > 0 ? (
         <Notice tone="warning" title={`${trashFailures.length} 个文件未移动`}>
@@ -567,9 +639,9 @@ export function DuplicatesWorkspace({
                             <div className="duplicate-paths__actions">
                               <small>{file.extension || 'FILE'}</small>
                               <IconButton label={`预览 ${file.name}`} onClick={() => setPreview({ files: group.files, path: file.path })}><Maximize2 size={15} /></IconButton>
-                              <IconButton label={`复制 ${file.name} 路径`} onClick={() => void window.photography.copyPath(file.path)}><Copy size={15} /></IconButton>
-                              <IconButton label={`在文件管理器中显示 ${file.name}`} onClick={() => void window.photography.showInFolder(file.path)}><FolderSearch size={15} /></IconButton>
-                              <IconButton label={`用默认应用打开 ${file.name}`} onClick={() => void window.photography.openPath(file.path)}><SquareArrowOutUpRight size={15} /></IconButton>
+                              <IconButton label={copiedPath === file.path ? `已复制 ${file.name} 路径` : `复制 ${file.name} 路径`} onClick={() => void copyFilePath(file.path)}>{copiedPath === file.path ? <Check size={15} /> : <Copy size={15} />}</IconButton>
+                              <IconButton label={`在文件管理器中显示 ${file.name}`} onClick={() => void showFileInFolder(file.path)}><FolderSearch size={15} /></IconButton>
+                              <IconButton label={`用默认应用打开 ${file.name}`} onClick={() => void openFile(file.path)}><SquareArrowOutUpRight size={15} /></IconButton>
                             </div>
                           </div>
                         ))}

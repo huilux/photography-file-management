@@ -1,0 +1,79 @@
+/** @vitest-environment jsdom */
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { DEFAULT_PREFERENCES } from '../src/main/services/preferences';
+import type { AppPreferences, PhotographyApi } from '../src/shared/contracts';
+
+vi.mock('../src/renderer/screens/BrowserWorkspace', () => ({ BrowserWorkspace: () => <div>浏览内容</div> }));
+vi.mock('../src/renderer/screens/ClassificationWorkspace', () => ({ ClassificationWorkspace: () => <div>归类内容</div> }));
+vi.mock('../src/renderer/screens/DuplicatesWorkspace', () => ({ DuplicatesWorkspace: () => <div>重复内容</div> }));
+vi.mock('../src/renderer/screens/ReconcileWorkspace', () => ({ ReconcileWorkspace: () => <div>对账内容</div> }));
+vi.mock('../src/renderer/screens/SettingsWorkspace', () => ({ SettingsWorkspace: () => <div>设置内容</div> }));
+vi.mock('../src/renderer/screens/ImportWorkspace', () => ({ ImportWorkspace: () => <div>导入内容</div> }));
+vi.mock('../src/renderer/screens/RecoveryWorkspace', () => ({ RecoveryWorkspace: () => <div>恢复内容</div> }));
+vi.mock('../src/renderer/screens/ImportRecoveryWorkspace', () => ({ ImportRecoveryWorkspace: () => <div>导入恢复内容</div> }));
+
+import { App } from '../src/renderer/App';
+
+let root: Root;
+let saved: AppPreferences;
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  saved = structuredClone(DEFAULT_PREFERENCES);
+  window.photography = {
+    getPreferences: vi.fn().mockImplementation(async () => saved),
+    getRecoverySummary: vi.fn().mockResolvedValue({ required: false }),
+    getImportRecoverySummary: vi.fn().mockResolvedValue({ required: false }),
+    updatePreferences: vi.fn().mockImplementation(async (patch) => ({ ...saved, ...patch })),
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.replaceChildren();
+});
+
+test('快速切换工作区时旧的偏好保存响应不能把用户带回上一页', async () => {
+  let finishBrowser!: (value: AppPreferences) => void;
+  let finishDuplicates!: (value: AppPreferences) => void;
+  vi.mocked(window.photography.updatePreferences).mockImplementation(({ lastWorkspace }) =>
+    new Promise((resolve) => {
+      if (lastWorkspace === 'browser') finishBrowser = resolve;
+      if (lastWorkspace === 'duplicates') finishDuplicates = resolve;
+    }));
+  await act(async () => root.render(<App />));
+  const navigation = [...document.querySelectorAll<HTMLButtonElement>('.sidebar__nav button')];
+  await act(async () => navigation[1].click());
+  await act(async () => navigation[4].click());
+  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('重复检查');
+  await act(async () => finishBrowser({ ...saved, lastWorkspace: 'browser' }));
+  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('重复检查');
+  await act(async () => finishDuplicates({ ...saved, lastWorkspace: 'duplicates' }));
+  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('重复检查');
+});
+
+test('导航保存响应只更新所在工作区，不覆盖同时更新的其他偏好', async () => {
+  let finishNavigation!: (value: AppPreferences) => void;
+  vi.mocked(window.photography.updatePreferences).mockImplementation(({ lastWorkspace, theme }) => {
+    if (lastWorkspace) return new Promise((resolve) => { finishNavigation = resolve; });
+    return Promise.resolve({ ...saved, theme: theme ?? saved.theme });
+  });
+  await act(async () => root.render(<App />));
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.sidebar__nav button')[1].click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.theme-toggle')!.click());
+  expect(document.documentElement.dataset.theme).toBe('light');
+  await act(async () => finishNavigation({ ...saved, lastWorkspace: 'browser', theme: 'dark' }));
+  expect(document.documentElement.dataset.theme).toBe('light');
+});
+
+test('工作区和主题保存失败时保留当前选择并显示错误', async () => {
+  vi.mocked(window.photography.updatePreferences).mockRejectedValue(new Error('设置文件不可写'));
+  await act(async () => root.render(<App />));
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.sidebar__nav button')[1].click());
+  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('素材浏览');
+  expect(document.body.textContent).toContain('工作区选择未能保存');
+  await act(async () => document.querySelector<HTMLButtonElement>('.theme-toggle')!.click());
+  expect(document.documentElement.dataset.theme).toBe('light');
+  expect(document.body.textContent).toContain('主题设置未能保存');
+});
