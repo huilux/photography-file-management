@@ -75,6 +75,62 @@ test('flat timelapse allows unique names but blocks camera counter collisions wi
   expect(unique.moves.map((move) => path.relative(root, move.target))).toEqual(['TimeLapse/积雨云/a.JPG', 'TimeLapse/积雨云/b.JPG']);
 });
 
+test('opt-in timelapse numbering stays continuous across camera counter rollover and undo restores originals', async () => {
+  const originals = await Promise.all([
+    'PANA450/PANA9000.JPG', 'PANA450/PANA9999.JPG', 'PANA450/PANA9999.RW2',
+    'PANA450/PANA9999.RW2.XMP', 'PANA450/PANA9999_01.RW2.XMP', 'PANA451/PANA0001.JPG', 'PANA451/PANA0001.RW2',
+    'PANA451/PANA0001.XMP', 'PANA451/PANA0002.JPG',
+  ].map(file));
+  const plan = await service.createPlan(classificationPlanRequestSchema.parse(request({
+    rules: [], sourceFolders: folders('PANA451', 'PANA450'),
+    timeLapseGroups: [{ ...group, layout: 'flat', splitFormats: true, sequenceNaming: true }],
+    assignments: [assign('PANA450', 'timelapse'), assign('PANA451', 'timelapse')],
+  })));
+  expect(plan.summary.blocking).toBe(0);
+  const target = (source: string) => path.relative(root, plan.moves.find((move) => move.source === path.join(root, source))!.target);
+  expect(target('PANA450/PANA9000.JPG')).toBe('TimeLapse/积雨云/JPG/frame_000001.JPG');
+  expect(target('PANA450/PANA9999.JPG')).toBe('TimeLapse/积雨云/JPG/frame_000002.JPG');
+  expect(target('PANA451/PANA0001.JPG')).toBe('TimeLapse/积雨云/JPG/frame_000003.JPG');
+  expect(target('PANA451/PANA0002.JPG')).toBe('TimeLapse/积雨云/JPG/frame_000004.JPG');
+  expect(target('PANA450/PANA9999.RW2')).toBe('TimeLapse/积雨云/RAW/frame_000001.RW2');
+  expect(target('PANA451/PANA0001.RW2')).toBe('TimeLapse/积雨云/RAW/frame_000002.RW2');
+  expect(target('PANA450/PANA9999.RW2.XMP')).toBe('TimeLapse/积雨云/RAW/frame_000001.RW2.XMP');
+  expect(target('PANA450/PANA9999_01.RW2.XMP')).toBe('TimeLapse/积雨云/RAW/frame_000001_01.RW2.XMP');
+  expect(target('PANA451/PANA0001.XMP')).toBe('TimeLapse/积雨云/RAW/frame_000002.XMP');
+  expect((await service.executePlan(plan.id)).status).toBe('completed');
+  const restarted = new ClassificationService(path.join(base, 'state'));
+  expect((await restarted.undoLast()).status).toBe('completed');
+  for (const source of originals) expect(await fs.readFile(source, 'utf8')).toBe(path.relative(root, source));
+});
+
+test('timelapse sequence source order can be chosen and unsafe order blocks execution', async () => {
+  await Promise.all(['PANA450/PANA9999.JPG', 'PANA451/PANA0001.JPG'].map(file));
+  const input = { rules: [], sourceFolders: folders('PANA450', 'PANA451'),
+    assignments: [assign('PANA450', 'timelapse'), assign('PANA451', 'timelapse')] };
+  const ordered = await service.createPlan(request({ ...input, timeLapseGroups: [{ ...group, layout: 'flat', sequenceNaming: true, sourceOrder: folders('PANA451', 'PANA450') }] }));
+  expect(path.basename(ordered.moves.find((move) => move.source.endsWith('PANA0001.JPG'))!.target)).toBe('frame_000001.JPG');
+  const unsafe = await service.createPlan(request({ ...input, timeLapseGroups: [{ ...group, layout: 'flat', sequenceNaming: true, sourceOrder: [base] }] }));
+  expect(unsafe.summary.blocking).toBeGreaterThan(0);
+  expect((await service.executePlan(unsafe.id)).status).toBe('blocked');
+});
+
+test('a full PANA450 9000–9999 folder continues at PANA451 0001', async () => {
+  await fs.mkdir(path.join(root, 'PANA450'));
+  await fs.mkdir(path.join(root, 'PANA451'));
+  for (let first = 9000; first < 10000; first += 100) {
+    await Promise.all(Array.from({ length: 100 }, (_, offset) =>
+      fs.writeFile(path.join(root, 'PANA450', `PANA${first + offset}.JPG`), 'frame')));
+  }
+  await fs.writeFile(path.join(root, 'PANA451/PANA0001.JPG'), 'frame');
+  const plan = await service.createPlan(request({ rules: [], sourceFolders: folders('PANA451', 'PANA450'),
+    timeLapseGroups: [{ ...group, layout: 'flat', sequenceNaming: true }],
+    assignments: [assign('PANA450', 'timelapse'), assign('PANA451', 'timelapse')] }));
+  expect(plan.summary.blocking).toBe(0);
+  expect(plan.moves.filter((move) => move.kind === 'media')).toHaveLength(1001);
+  expect(path.basename(plan.moves.find((move) => move.source.endsWith('PANA9999.JPG'))!.target)).toBe('frame_001000.JPG');
+  expect(path.basename(plan.moves.find((move) => move.source.endsWith('PANA0001.JPG'))!.target)).toBe('frame_001001.JPG');
+});
+
 test('existing timelapse groups are not merged and proxy collisions block execution', async () => {
   await file('100CAM/a.JPG'); await fs.mkdir(path.join(root, 'TimeLapse/积雨云'), { recursive: true });
   const plan = await service.createPlan(request({ sourceFolders: folders('100CAM'), timeLapseGroups: [group], assignments: [assign('100CAM', 'timelapse')] }));

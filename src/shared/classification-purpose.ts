@@ -71,6 +71,7 @@ export function validateTimeLapseGroups(groups: readonly TimeLapseGroup[]): stri
   const ids = new Set<string>(); const names = new Set<string>();
   for (const group of groups) {
     if (validateClassificationFolder(group.name) || group.name.includes('/')) return '延时组名称应是一个有效的文件夹名称';
+    if (group.sequenceNaming && group.layout !== 'flat') return '连续编号需要合并同层，以便形成可用于视频的文件序列';
     if (ids.has(group.id) || names.has(group.name.toLocaleUpperCase('en-US'))) return '延时组名称不能重复，请加入已有组或使用不同名称';
     ids.add(group.id); names.add(group.name.toLocaleUpperCase('en-US'));
   }

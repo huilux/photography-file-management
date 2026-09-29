@@ -623,10 +623,16 @@ export function ClassificationWorkspace({
     const groups = new Map<string, ClassificationPlan['moves']>();
     for (const move of plan?.moves ?? []) {
       const key = `${move.purposeLabel ?? '普通素材'} · ${move.targetFolder}`;
-      groups.set(key, [...(groups.get(key) ?? []), move]);
+      const existing = groups.get(key);
+      if (existing) existing.push(move); else groups.set(key, [move]);
+    }
+    for (const moves of groups.values()) {
+      if (moves.some((move) => move.timeLapseGroupId && timeLapseGroups.some((group) => group.id === move.timeLapseGroupId && group.sequenceNaming))) {
+        moves.sort((a, b) => extensionCollator.compare(a.target, b.target));
+      }
     }
     return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [plan]);
+  }, [plan, timeLapseGroups]);
 
   return (
     <>
@@ -818,6 +824,8 @@ export function ClassificationWorkspace({
             {plan.staying.length ? <Button tone="quiet" onClick={() => { const section = document.getElementById('classification-plan-staying') as HTMLDetailsElement | null; if (section) { section.open = true; section.scrollIntoView({ block: 'start' }); } }}>保持原位 · {plan.staying.length}</Button> : null}
           </nav>
           <p className="classification-plan-policy">目录第一层：{plan.includeRootFiles === false ? '未勾选，不参与' : '参与归类'}；后缀排除：{plan.exclusions?.length ? plan.exclusions.map((item) => `${item.path.slice(root.length + 1) || '整个素材目录'} → ${item.extensions.join('、')}`).join('；') : '无'}</p>
+          {plan.moves.some((move) => move.timeLapseGroupId && timeLapseGroups.some((group) => group.id === move.timeLapseGroupId && group.sequenceNaming))
+            ? <Notice>延时连续编号已开启。请逐项核对相机目录的先后顺序和原名 → 新名；归类会移动并重命名本地文件，完成后可撤销。</Notice> : null}
           <p className="classification-plan-policy">空来源文件夹：{plan.keepEmptySourceFolders === false ? '归类成功后清理，撤销时恢复' : '保留'}</p>
           <div className="plan-summary">
             <div><span>创建文件夹</span><strong>{plan.summary.foldersToCreate}</strong></div>

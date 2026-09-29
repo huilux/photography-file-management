@@ -35,6 +35,8 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   });
   const [name, setName] = useState('');
   const [splitFormats, setSplitFormats] = useState(true);
+  const [sequenceNaming, setSequenceNaming] = useState(false);
+  const [sourceOrder, setSourceOrder] = useState<string[]>([]);
   const [layout, setLayout] = useState<TimeLapseGroup['layout']>(initialTimeLapseLayout);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -164,13 +166,32 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   }
   function saveGroup() {
     if (!editingGroup && !canApply) return;
-    const group: TimeLapseGroup = { id: editingGroup ?? crypto.randomUUID(), name: name.trim(), layout, splitFormats };
+    const group: TimeLapseGroup = { id: editingGroup ?? crypto.randomUUID(), name: name.trim(), layout, splitFormats, sequenceNaming,
+      sourceOrder: sequenceNaming ? sourceOrder : undefined };
     const next = editingGroup ? groups.map((item) => item.id === editingGroup ? group : item) : [...groups, group];
     const invalid = validateTimeLapseGroups(next);
     if (invalid) { setError(invalid); return; }
     onGroups(next);
     if (!editingGroup) apply('timelapse', group.id);
-    setChoice(`group:${group.id}`); setEditingGroup(null); setName(''); setLayout(initialTimeLapseLayout); setSplitFormats(true); setError('');
+    setChoice(`group:${group.id}`); setEditingGroup(null); setName(''); setLayout(initialTimeLapseLayout); setSplitFormats(true); setSequenceNaming(false); setSourceOrder([]); setError('');
+  }
+  function editGroup(group: TimeLapseGroup) {
+    const candidates = [...new Set(assignments.filter((item) => item.timeLapseGroupId === group.id)
+      .map((item) => item.scope === 'file' ? item.path.slice(0, item.path.lastIndexOf('/')) : item.path))];
+    const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+    setSourceOrder([
+      ...(group.sourceOrder ?? []).filter((item) => candidates.includes(item)),
+      ...candidates.filter((item) => !(group.sourceOrder ?? []).includes(item)).sort((a, b) => collator.compare(a, b)),
+    ]);
+    setEditingGroup(group.id); setName(group.name); setLayout(group.layout);
+    setSplitFormats(group.splitFormats ?? false); setSequenceNaming(group.sequenceNaming ?? false);
+  }
+  function moveSource(index: number, amount: number) {
+    const next = [...sourceOrder];
+    const destination = index + amount;
+    if (destination < 0 || destination >= next.length) return;
+    [next[index], next[destination]] = [next[destination], next[index]];
+    setSourceOrder(next);
   }
   function toggleFile(filePath: string, shift: boolean) {
     if (loading || !loaded || !eligiblePaths.has(filePath)) return;
@@ -224,7 +245,9 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
       <option value="folder">{directory === root ? '仅目录第一层文件' : '当前文件夹及子目录'}</option><option value="selected">左侧已勾选的 {selectedFolders.size} 个子目录</option><option value="files">挑选部分文件（仅当前目录）</option>
     </select></label>
     <p className="purpose-scope-help">左侧勾选决定哪些目录参与归类；这里选择哪些项目要改用途。{scope === 'files' ? '先在文件列表中勾选，再选择素材用途并应用。未选文件保留原用途。' : scope === 'selected' ? '将修改左侧全部已勾选子目录，不包含目录第一层。' : directory === root ? '只修改目录第一层的文件，不影响子目录。' : '将修改当前文件夹及其后代，已有的单独文件或子目录用途继续优先。'}</p>
-    <div className={`purpose-apply-row${scope === 'files' ? ' purpose-apply-row--files' : ''}`}><label className="field"><span>素材用途</span><select aria-label="素材用途" value={choice} onChange={(event) => { setChoice(event.target.value); setEditingGroup(null); setMessage(''); }}>
+    <div className={`purpose-apply-row${scope === 'files' ? ' purpose-apply-row--files' : ''}`}><label className="field"><span>素材用途</span><select aria-label="素材用途" value={choice} onChange={(event) => { const value = event.target.value; setChoice(value); setEditingGroup(null); setMessage('');
+      if (value === 'new') { setName(''); setLayout(initialTimeLapseLayout); setSplitFormats(true); setSequenceNaming(false); setSourceOrder([]); }
+    }}>
       <option value="ordinary">普通素材</option><option value="proxy">代理视频</option><option value="skip">暂不处理</option><option value="auto">恢复继承 / 自动识别</option>
       <optgroup label="延时拍摄">{groups.map((group) => <option key={group.id} value={`group:${group.id}`}>加入：{group.name}</option>)}<option value="new">新建一次延时</option></optgroup>
     </select></label>
@@ -233,10 +256,17 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
     {choice === 'new' || editingGroup ? <div ref={groupFormRef} className="timelapse-group-form">
       <label className="field"><span>延时拍摄名称</span><input aria-label="延时拍摄名称" value={name} placeholder="例如：积雨云" onChange={(event) => setName(event.target.value)} /></label>
       <label className="field"><span>组内结构</span><select aria-label="延时组内结构" value={layout} onChange={(event) => { const value = event.target.value as TimeLapseGroup['layout']; setLayout(value); onTimeLapseLayoutChange?.(value); }}>
-        <option value="preserve">保留来源目录结构</option><option value="flat">合并到组目录</option>
+        <option value="preserve" disabled={sequenceNaming}>保留来源目录结构</option><option value="flat">合并到组目录</option>
       </select></label>
-      <small>{layout === 'flat' ? '重名文件会阻止执行，不会覆盖或自动改名。' : '保留相对于素材目录的路径，同一次拍摄跨多个目录也能归为一组。'}</small>
+      <small>{layout === 'flat' ? sequenceNaming ? '连续编号会在计划中显示新文件名；如目标已存在，整份计划会阻止执行。' : '重名文件会阻止执行，不会覆盖或自动改名。' : '保留相对于素材目录的路径，同一次拍摄跨多个目录也能归为一组。'}</small>
       <label className="classification-cleanup-option"><input type="checkbox" checked={splitFormats} onChange={(event) => setSplitFormats(event.target.checked)} /><span><strong>按 JPG / RAW 分目录</strong><small>分别放入本延时组的 JPG、RAW 子目录，附属文件跟随主体；其他格式保留原有归组方式。</small></span></label>
+      <label className="classification-cleanup-option"><input type="checkbox" aria-label="连续编号用于视频" checked={sequenceNaming} onChange={(event) => { const enabled = event.target.checked; setSequenceNaming(enabled); if (enabled) setLayout('flat'); }} /><span><strong>连续编号用于视频</strong><small>按来源目录顺序及各目录内文件名自然顺序，将 JPG 和每种 RAW 分别编号为 frame_000001 起。归类计划会显示原名和新名，执行时移动并重命名本地文件；可撤销。相机卡上的原文件不会改名。</small></span></label>
+      {sequenceNaming && editingGroup && sourceOrder.length > 0 ? <div className="timelapse-source-order"><strong>来源目录顺序</strong><small>相机编号从 9999 回到 0001 时，确认上一目录排在新目录之前。</small>
+        {sourceOrder.map((folder, index) => <div key={folder}><code>{folder.slice(root.length + 1) || '素材目录根层'}</code>
+          <Button tone="quiet" disabled={index === 0} onClick={() => moveSource(index, -1)}>上移</Button>
+          <Button tone="quiet" disabled={index === sourceOrder.length - 1} onClick={() => moveSource(index, 1)}>下移</Button></div>)}
+      </div> : null}
+      {sequenceNaming && !editingGroup ? <small>创建后将其他相机目录加入本组，再点“编辑”检查来源顺序。</small> : null}
       <small>{splitFormats ? `${config.timeLapseTarget}/${name.trim() || '拍摄组'}/JPG${layout === 'preserve' ? '/来源目录' : ''} 与 RAW${layout === 'preserve' ? '/来源目录' : ''}` : '两种格式保留在同一组内，不按格式拆分。'} 选择部分文件时，请一并选中需要的两种格式。</small>
       <Button tone="primary" disabled={!editingGroup && !canApply} onClick={saveGroup}>{editingGroup ? '保存组设置' : '创建并加入延时组'}</Button>
     </div> : null}
@@ -244,13 +274,13 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
     {message ? <Notice tone="success">{message}</Notice> : null}
     {effectiveExclusions.size ? <Notice>全局排除：{[...effectiveExclusions].join('、')}。这些文件保持原位，排除后缀可在设置中修改。</Notice> : null}
     {groups.length > 0 ? <div className="timelapse-group-list"><h4>本次延时组</h4>{groups.map((group) => <div key={group.id}>
-      <div><strong>{group.name}</strong><small>{config.timeLapseTarget}/{group.name} · {group.layout === 'flat' ? '合并同层' : '保留结构'}{group.splitFormats ? ' · JPG / RAW 分目录' : ''}</small>
+      <div><strong>{group.name}</strong><small>{config.timeLapseTarget}/{group.name} · {group.layout === 'flat' ? '合并同层' : '保留结构'}{group.splitFormats ? ' · JPG / RAW 分目录' : ''}{group.sequenceNaming ? ' · 连续编号' : ''}</small>
         <details><summary>查看组来源 · {assignments.filter((item) => item.timeLapseGroupId === group.id && item.scope !== 'file').length} 个目录，{assignments.filter((item) => item.timeLapseGroupId === group.id && item.scope === 'file').length} 个单独文件</summary>
           <small>仅勾选范围内的素材会归入本组；子目录或文件可以另设用途。</small>
           {assignments.filter((item) => item.timeLapseGroupId === group.id).slice(0, 20).map((item) => <code key={`${item.scope}:${item.path}`}>{item.scope === 'folder' ? '目录及子目录' : item.scope === 'directory' ? '仅本层' : '文件'} · {item.path.slice(root.length + 1) || '素材目录根层'}</code>)}
           {assignments.filter((item) => item.timeLapseGroupId === group.id).length > 20 ? <small>其余来源请在计划中查看。</small> : null}
         </details></div>
-      <Button tone="quiet" onClick={() => { setEditingGroup(group.id); setName(group.name); setLayout(group.layout); setSplitFormats(group.splitFormats ?? false); }}>编辑</Button>
+      <Button tone="quiet" onClick={() => editGroup(group)}>编辑</Button>
       <Button tone="quiet" onClick={() => { onGroups(groups.filter((item) => item.id !== group.id)); onAssignments(assignments.filter((item) => item.timeLapseGroupId !== group.id)); setChoice('ordinary'); setEditingGroup(null); setMessage('已移除分组，相关素材恢复继承或自动用途。'); }}>移除</Button>
     </div>)}</div> : null}
     {previewIndex >= 0 ? <FilePreviewDialog file={ordered[previewIndex]} index={previewIndex} total={ordered.length} onClose={() => setPreview(null)} onMove={(amount) => setPreview(ordered[Math.max(0, Math.min(ordered.length - 1, previewIndex + amount))].path)} /> : null}

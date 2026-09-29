@@ -87,6 +87,32 @@ test('mixed-folder file selection supports shift range, group assignment and rem
   await click(button('移除')); expect(latest).toEqual([]); expect(document.body.textContent).toContain('相关素材恢复继承或自动用途');
 });
 
+test('continuous numbering forces a flat group and lets the user reorder camera folders', async () => {
+  let latest: TimeLapseGroup[] = [];
+  function Harness() {
+    const [groups, setGroups] = useState<TimeLapseGroup[]>([{ id: 'shoot', name: '延时', layout: 'flat', splitFormats: true, sequenceNaming: true }]);
+    latest = groups;
+    return <ClassificationPurposeEditor root="/media" directory="/media/PANA450" selectedFolders={new Set(['/media/PANA450', '/media/PANA451'])}
+      sidecarExtensions={['XMP']} assignments={[
+        { path: '/media/PANA450', scope: 'folder', purpose: 'timelapse', timeLapseGroupId: 'shoot' },
+        { path: '/media/PANA451', scope: 'folder', purpose: 'timelapse', timeLapseGroupId: 'shoot' },
+      ]} groups={groups} config={DEFAULT_PURPOSE_CONFIG} onAssignments={vi.fn()} onGroups={setGroups} />;
+  }
+  await act(async () => root.render(<Harness />));
+  await click(button('编辑'));
+  expect(select('延时组内结构').value).toBe('flat');
+  expect(select('延时组内结构').querySelector<HTMLOptionElement>('option[value="preserve"]')?.disabled).toBe(true);
+  const rows = [...document.querySelectorAll<HTMLElement>('.timelapse-source-order > div')];
+  expect(rows.map((row) => row.querySelector('code')?.textContent)).toEqual(['PANA450', 'PANA451']);
+  await click([...rows[1].querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === '上移')!);
+  await click(button('保存组设置'));
+  expect(latest[0]).toMatchObject({ layout: 'flat', sequenceNaming: true, sourceOrder: ['/media/PANA451', '/media/PANA450'] });
+  await change(select('素材用途'), 'new');
+  expect(document.querySelector<HTMLInputElement>('[aria-label="连续编号用于视频"]')?.checked).toBe(false);
+  await click(document.querySelector<HTMLInputElement>('[aria-label="连续编号用于视频"]')!);
+  expect(select('延时组内结构').value).toBe('flat');
+});
+
 test('folder names open their files without changing source selection', async () => {
   await act(async () => root.render(<ClassificationWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} initialRoot="/media" />));
   expect(window.photography.listDirectory).toHaveBeenCalledWith('/media', DEFAULT_PREFERENCES.sidecarExtensions);

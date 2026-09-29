@@ -16,6 +16,7 @@ import type {
   FileDescriptor,
   RecoverySummary,
   ScanWarning,
+  TimeLapseGroup,
   UndoSummary,
 } from '../../shared/contracts';
 import {
@@ -75,6 +76,7 @@ const moveSchema: z.ZodType<ClassificationMove> = z.object({
   targetFolder: z.string(),
   kind: z.enum(['media', 'sidecar']),
   groupId: z.string(),
+  timeLapseGroupId: z.string().optional(),
   follows: z.string().optional(),
   purpose: z.enum(['ordinary', 'proxy', 'timelapse', 'skip']).optional(),
   purposeLabel: z.string().optional(),
@@ -239,6 +241,15 @@ export class ClassificationService {
     const assignments = request.assignments ?? [];
     const configError = validatePurposeConfig(config) || validateTimeLapseGroups(groups);
     if (configError) issues.push(issue('blocking', 'invalid-rule', configError));
+    for (const group of groups) {
+      const seen = new Set<string>();
+      for (const folder of group.sourceOrder ?? []) {
+        if (!isWithin(request.root, folder) || seen.has(folder)) {
+          issues.push(issue('blocking', 'invalid-rule', '延时组来源顺序包含重复或素材目录外的路径', folder));
+        }
+        seen.add(folder);
+      }
+    }
     const assignmentKeys = new Set<string>();
     for (const assignment of assignments) {
       const key = `${assignment.scope}:${assignment.path}`;
@@ -369,7 +380,7 @@ export class ClassificationService {
         foldersToCreate.push(...inspected.missing);
         specialFolders.set(targetFolder, inspected.issues.length === 0);
       }
-      return specialFolders.get(targetFolder) ? { path: targetFolder, purpose: resolved.purpose, purposeLabel, purposeReason: resolved.reason } : null;
+      return specialFolders.get(targetFolder) ? { path: targetFolder, purpose: resolved.purpose, purposeLabel, purposeReason: resolved.reason, timeLapseGroupId: resolved.timeLapseGroupId } : null;
     };
 
     for (const directory of [...(request.includeRootFiles === false ? [] : [request.root]), ...sourceFolders]) {
@@ -387,6 +398,8 @@ export class ClassificationService {
         issues,
       );
     }
+
+    await this.numberTimeLapseMoves(request.root, groups, moves, issues);
 
     const movesByTarget = new Map<string, ClassificationMove[]>();
     for (const move of moves) {
@@ -489,6 +502,78 @@ export class ClassificationService {
     return valid;
   }
 
+  private async numberTimeLapseMoves(
+    root: string,
+    groups: readonly TimeLapseGroup[],
+    moves: ClassificationMove[],
+    issues: ClassificationIssue[],
+  ): Promise<void> {
+    const numberedGroups = groups.filter((item) => item.sequenceNaming);
+    if (numberedGroups.length === 0) return;
+    const numberedIds = new Set(numberedGroups.map((item) => item.id));
+    const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+    const paired = new Map<string, ClassificationMove[]>();
+    for (const move of moves) paired.set(move.groupId, [...(paired.get(move.groupId) ?? []), move]);
+    for (const group of numberedGroups) {
+      const media = moves.filter((move) => move.kind === 'media' && move.timeLapseGroupId === group.id
+        && (['JPG', 'JPEG', 'JPE'].includes(path.extname(move.source).slice(1).toLocaleUpperCase('en-US'))
+          || RAW_EXTENSIONS.has(path.extname(move.source).slice(1).toLocaleUpperCase('en-US'))));
+      const byExtension = new Map<string, ClassificationMove[]>();
+      for (const move of media) {
+        const extension = path.extname(move.source).toLocaleUpperCase('en-US');
+        const existing = byExtension.get(extension);
+        if (existing) existing.push(move); else byExtension.set(extension, [move]);
+      }
+      for (const extensionMoves of byExtension.values()) {
+        const ordered = extensionMoves.sort((left, right) => {
+          const rank = (value: ClassificationMove) => {
+            const directory = path.dirname(value.source);
+            let index = Number.MAX_SAFE_INTEGER;
+            let depth = -1;
+            for (const [candidate, folder] of (group.sourceOrder ?? []).entries()) {
+              if (folder.length > depth && isWithin(folder, directory)) { index = candidate; depth = folder.length; }
+            }
+            return index;
+          };
+          return rank(left) - rank(right)
+            || collator.compare(path.relative(root, path.dirname(left.source)), path.relative(root, path.dirname(right.source)))
+            || collator.compare(path.basename(left.source), path.basename(right.source))
+            || left.source.localeCompare(right.source);
+        });
+        const width = Math.max(6, String(ordered.length).length);
+        for (const [index, move] of ordered.entries()) {
+          const oldName = path.basename(move.source);
+          const oldStem = path.parse(oldName).name;
+          const newStem = `frame_${String(index + 1).padStart(width, '0')}`;
+          const newName = `${newStem}${path.extname(move.source).toLocaleUpperCase('en-US')}`;
+          move.target = path.join(move.targetFolder, newName);
+          for (const sidecar of paired.get(move.groupId) ?? []) {
+            if (sidecar.kind !== 'sidecar') continue;
+            const oldSidecarName = path.basename(sidecar.source);
+            const lower = oldSidecarName.toLocaleLowerCase('en-US');
+            let newSidecarName: string | null = null;
+            if (lower.startsWith(`${oldName.toLocaleLowerCase('en-US')}.`) || lower.startsWith(`${oldName.toLocaleLowerCase('en-US')}_`)) {
+              newSidecarName = newName + oldSidecarName.slice(oldName.length);
+            } else if (lower.startsWith(`${oldStem.toLocaleLowerCase('en-US')}.`) || lower.startsWith(`${oldStem.toLocaleLowerCase('en-US')}_`)) {
+              newSidecarName = newStem + oldSidecarName.slice(oldStem.length);
+            }
+            if (newSidecarName === null) {
+              issues.push(issue('blocking', 'invalid-rule', `无法安全地给附属文件连续编号：${sidecar.source}`, sidecar.source));
+              continue;
+            }
+            sidecar.target = path.join(sidecar.targetFolder, newSidecarName);
+          }
+        }
+      }
+    }
+    for (const move of moves) {
+      if (move.timeLapseGroupId && numberedIds.has(move.timeLapseGroupId)
+        && await pathExists(move.target)) {
+        issues.push(issue('blocking', 'target-conflict', `连续编号目标已存在：${move.target}`, move.target));
+      }
+    }
+  }
+
   private async collectSourcePlan(
     directory: string,
     params: {
@@ -496,7 +581,7 @@ export class ClassificationService {
       sidecarSet: Set<string>;
       excludedExtensions: Set<string>;
       sidecarResolutions?: Record<string, string | null>;
-      destination: (file: FileDescriptor) => Promise<{ path: string; purpose: ClassificationMove['purpose']; purposeLabel: string; purposeReason: string } | null>;
+      destination: (file: FileDescriptor) => Promise<{ path: string; purpose: ClassificationMove['purpose']; purposeLabel: string; purposeReason: string; timeLapseGroupId?: string } | null>;
     },
     moves: ClassificationMove[],
     staying: string[],
@@ -635,6 +720,7 @@ export class ClassificationService {
           target,
           targetFolder: folder.path,
           purpose: folder.purpose,
+          timeLapseGroupId: folder.timeLapseGroupId,
           purposeLabel: folder.purposeLabel,
           purposeReason: folder.purposeReason,
           kind: groupFile.kind,

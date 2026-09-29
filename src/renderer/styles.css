@@ -6641,6 +6641,9 @@ button.diff-file:hover {
 .purpose-apply-row { display: flex; gap: 10px; align-items: end; }
 .purpose-apply-row > .field { flex: 1; min-width: 0; }
 .timelapse-group-form { display: grid; gap: 10px; padding: 14px; border-left: 3px solid var(--amber); background: var(--surface-soft); }
+.timelapse-source-order { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: 7px; }
+.timelapse-source-order > div { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.timelapse-source-order code { flex: 1; min-width: 0; }
 .timelapse-group-list { display: grid; gap: 8px; }
 .timelapse-group-list > div { display: flex; gap: 6px; align-items: center; padding-block: 8px; border-top: 1px solid var(--line); }
 .timelapse-group-list > div > div { display: grid; gap: 4px; flex: 1; min-width: 0; overflow-wrap: anywhere; }

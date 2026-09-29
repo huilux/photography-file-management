@@ -191,6 +191,7 @@ export const classificationPlanRequestSchema = z
     }).strict()).max(100000).optional(),
     timeLapseGroups: z.array(z.object({
       id: z.string().min(1).max(120), name: z.string().min(1).max(255), layout: z.enum(['preserve', 'flat']), splitFormats: z.boolean().optional(),
+      sequenceNaming: z.boolean().optional(), sourceOrder: z.array(absolutePathSchema).max(1024).optional(),
     }).strict()).max(1024).optional(),
   })
   .strict();
@@ -239,6 +240,7 @@ const classificationMoveSchema = z.object({
   targetFolder: z.string(),
   kind: z.enum(['media', 'sidecar']),
   groupId: z.string(),
+  timeLapseGroupId: z.string().optional(),
   follows: absolutePathSchema.optional(),
   identity: identitySchema,
 });

@@ -398,6 +398,8 @@ export interface TimeLapseGroup {
   name: string;
   layout: 'preserve' | 'flat';
   splitFormats?: boolean;
+  sequenceNaming?: boolean;
+  sourceOrder?: string[];
 }
 
 export interface ProxyFolderRule {
@@ -441,6 +443,7 @@ export interface ClassificationMove {
   groupId: string;
   follows?: string;
   purpose?: ClassificationPurpose;
+  timeLapseGroupId?: string;
   purposeLabel?: string;
   purposeReason?: string;
   identity: FileIdentity;
