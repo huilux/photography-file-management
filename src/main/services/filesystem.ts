@@ -14,6 +14,8 @@ export const naturalCollator = new Intl.Collator(undefined, {
   sensitivity: 'base',
 });
 
+export const FILE_STAT_BATCH_SIZE = 32;
+
 export function identityFromStats(stats: Stats): FileIdentity {
   return {
     size: stats.size,
@@ -67,8 +69,8 @@ export async function readDirectFiles(
   const files: FileDescriptor[] = [];
   const warnings: ScanWarning[] = [];
 
-  await Promise.all(
-    entries.map(async (entry) => {
+  for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
+    await Promise.all(entries.slice(start, start + FILE_STAT_BATCH_SIZE).map(async (entry) => {
       if (!entry.isFile()) {
         return;
       }
@@ -84,8 +86,8 @@ export async function readDirectFiles(
           reason: error instanceof Error ? error.message : String(error),
         });
       }
-    }),
-  );
+    }));
+  }
 
   files.sort((a, b) => naturalCollator.compare(a.name, b.name));
   warnings.sort((a, b) => naturalCollator.compare(a.path, b.path));
@@ -134,4 +136,3 @@ export async function canWriteDirectory(directory: string): Promise<boolean> {
     return false;
   }
 }
-

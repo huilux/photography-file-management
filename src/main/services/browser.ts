@@ -5,6 +5,7 @@ import { comparisonKey, normalizeExtensionList } from '../../shared/media-format
 import {
   assertRealDirectory,
   descriptorFromStats,
+  FILE_STAT_BATCH_SIZE,
   naturalCollator,
 } from './filesystem';
 
@@ -35,8 +36,8 @@ export async function listDirectory(
   const sidecars = new Map<string, string[]>();
   const sidecarSet = new Set(normalizeExtensionList(sidecarExtensions));
 
-  await Promise.all(
-    entries.map(async (entry) => {
+  for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
+    await Promise.all(entries.slice(start, start + FILE_STAT_BATCH_SIZE).map(async (entry) => {
       const entryPath = path.join(directory, entry.name);
       if (entry.isSymbolicLink()) {
         return;
@@ -62,6 +63,7 @@ export async function listDirectory(
 
       try {
         const stats = await fs.lstat(entryPath);
+        if (stats.isSymbolicLink() || !stats.isFile()) return;
         files.push({
           ...descriptorFromStats(entryPath, stats, sidecarExtensions),
           sidecars: [],
@@ -72,8 +74,8 @@ export async function listDirectory(
           reason: error instanceof Error ? error.message : String(error),
         });
       }
-    }),
-  );
+    }));
+  }
 
   for (const file of files) {
     const exact = sidecars.get(comparisonKey(file.name)) ?? [];
@@ -83,6 +85,7 @@ export async function listDirectory(
 
   directories.sort((a, b) => naturalCollator.compare(a.name, b.name));
   files.sort((a, b) => naturalCollator.compare(a.name, b.name));
+  warnings.sort((a, b) => naturalCollator.compare(a.path, b.path));
 
   const resolved = path.resolve(directory);
   const parentCandidate = path.dirname(resolved);
@@ -94,4 +97,3 @@ export async function listDirectory(
     warnings,
   };
 }
-

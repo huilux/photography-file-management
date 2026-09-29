@@ -5,18 +5,23 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Check,
   Copy,
   File,
   Folder,
   FolderOpen,
   FolderSearch,
+  Home,
   Images,
   Maximize2,
   Paperclip,
+  RefreshCw,
   Search,
   SquareArrowOutUpRight,
+  X,
 } from 'lucide-react';
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -46,6 +51,11 @@ import {
 } from '../lib/format';
 
 type KindFilter = 'all' | 'image' | 'raw' | 'video' | 'other';
+
+function isWithinBrowserRoot(directory: string, root: string): boolean {
+  if (!root) return true;
+  return directory === root || directory.startsWith(root === '/' ? '/' : `${root}/`);
+}
 
 function captureTimestamp(metadata: MediaMetadata): number | null {
   const capture = metadata.summary.find((field) => field.label === '拍摄时间');
@@ -98,6 +108,7 @@ export function BrowserWorkspace({
   const [listing, setListing] = useState<DirectoryListing | null>(null);
   const [selectedPath, setSelectedPath] = useState('');
   const [metadata, setMetadata] = useState<MediaMetadata | null>(null);
+  const [metadataError, setMetadataError] = useState('');
   const [metadataMode, setMetadataMode] = useState<'summary' | 'all'>('summary');
   const [sortField, setSortField] = useState<BrowserSortField>(
     preferences.browser.sortField,
@@ -109,6 +120,20 @@ export function BrowserWorkspace({
   const [captureLoading, setCaptureLoading] = useState(false);
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [search, setSearch] = useState('');
+  const [metadataQuery, setMetadataQuery] = useState('');
+  const [metadataFilter, setMetadataFilter] = useState<{
+    listing: DirectoryListing;
+    query: string;
+    paths: Set<string>;
+    errors: number;
+  } | null>(null);
+  const [metadataFilterLoading, setMetadataFilterLoading] = useState(false);
+  const [metadataFilterProgress, setMetadataFilterProgress] = useState<{
+    listing: DirectoryListing;
+    query: string;
+    completed: number;
+    total: number;
+  } | null>(null);
   const [thumbSize, setThumbSize] = useState(184);
   const [previewPath, setPreviewPath] = useState('');
   const [pathsExpanded, setPathsExpanded] = useState(false);
@@ -116,10 +141,87 @@ export function BrowserWorkspace({
   const [layoutWidth, setLayoutWidth] = useState(1000);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [copiedPath, setCopiedPath] = useState('');
+  const [history, setHistory] = useState<{ entries: string[]; index: number }>({ entries: [], index: 0 });
   const gridRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const metadataInputRef = useRef<HTMLInputElement>(null);
   const layoutRef = useRef<HTMLDivElement>(null);
   const draggingTreeRef = useRef(false);
   const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, number | null> }>({ listing: null, values: {} });
+  const metadataRequests = useRef<{
+    listing: DirectoryListing | null;
+    pending: Map<string, Promise<MediaMetadata>>;
+    recent: Map<string, MediaMetadata>;
+  }>({
+    listing: null, pending: new Map(), recent: new Map(),
+  });
+  const navigationGeneration = useRef(0);
+  const sortGeneration = useRef(0);
+  const selectedByDirectory = useRef(new Map<string, string>());
+
+  async function copySelectedPath(pathValue: string) {
+    setCopiedPath('');
+    setActionError('');
+    try {
+      await window.photography.copyPath(pathValue);
+      setCopiedPath(pathValue);
+    } catch (cause) {
+      setActionError(`复制路径失败：${errorMessage(cause)}`);
+    }
+  }
+
+  async function showSelectedInFolder(pathValue: string) {
+    setActionError('');
+    try {
+      await window.photography.showInFolder(pathValue);
+    } catch (cause) {
+      setActionError(`无法定位文件：${errorMessage(cause)}`);
+    }
+  }
+
+  async function openSelectedPath(pathValue: string) {
+    setActionError('');
+    try {
+      const openError = await window.photography.openPath(pathValue);
+      if (openError) setActionError(`无法打开文件：${openError}`);
+    } catch (cause) {
+      setActionError(`无法打开文件：${errorMessage(cause)}`);
+    }
+  }
+
+  const getCachedMetadata = useCallback((filePath: string, currentListing: DirectoryListing) => {
+    if (metadataRequests.current.listing !== currentListing) {
+      metadataRequests.current = { listing: currentListing, pending: new Map(), recent: new Map() };
+    }
+    const cache = metadataRequests.current;
+    const recent = cache.recent.get(filePath);
+    if (recent) {
+      cache.recent.delete(filePath);
+      cache.recent.set(filePath, recent);
+      return Promise.resolve(recent);
+    }
+    let request = cache.pending.get(filePath);
+    if (!request) {
+      request = window.photography.getMetadata(filePath).then((details) => {
+        if (metadataRequests.current === cache) {
+          cache.pending.delete(filePath);
+          cache.recent.set(filePath, details);
+          if (cache.recent.size > 128) {
+            const oldest = cache.recent.keys().next().value;
+            if (oldest) cache.recent.delete(oldest);
+          }
+        }
+        return details;
+      }, (error: unknown) => {
+        if (metadataRequests.current === cache) cache.pending.delete(filePath);
+        throw error;
+      });
+      cache.pending.set(filePath, request);
+    }
+    return request;
+  }, []);
 
   const maxTreeWidth = () => Math.max(150, layoutWidth - (window.innerWidth <= 920 ? 317 : window.innerWidth <= 1260 ? 577 : 611));
   const setClampedTreeWidth = (width: number) => setTreeWidth(Math.round(Math.min(maxTreeWidth(), Math.max(150, width))));
@@ -142,7 +244,13 @@ export function BrowserWorkspace({
     return () => observer.disconnect();
   }, [root]);
 
-  async function loadDirectory(directory: string, saveRoot = false, remember = true) {
+  async function loadDirectory(directory: string, options: {
+    saveRoot?: boolean;
+    remember?: boolean;
+    historyIndex?: number;
+    refresh?: boolean;
+  } = {}) {
+    const generation = ++navigationGeneration.current;
     setLoading(true);
     setError('');
     try {
@@ -150,29 +258,81 @@ export function BrowserWorkspace({
         directory,
         preferences.sidecarExtensions,
       );
+      if (generation !== navigationGeneration.current) return false;
       setListing(next);
-      setSelectedPath(next.files[0]?.path ?? '');
+      setSelectedPath((current) => {
+        const preferred = options.refresh ? current : selectedByDirectory.current.get(next.directory);
+        return next.files.find((file) => file.path === preferred)?.path ?? next.files[0]?.path ?? '';
+      });
       setCaptureTimes({});
-      if (saveRoot) setRoot(directory);
-      if (remember) {
-        const saved = await window.photography.updatePreferences({
-          browser: saveRoot ? { root: directory, currentDirectory: directory } : { currentDirectory: directory },
+      if (options.saveRoot) {
+        setRoot(next.directory);
+        selectedByDirectory.current.clear();
+        setHistory({ entries: [next.directory], index: 0 });
+      } else if (options.refresh) {
+        // A refresh keeps the current location and history position.
+      } else if (options.historyIndex !== undefined) {
+        setHistory((current) => ({ ...current, index: options.historyIndex! }));
+      } else {
+        setHistory((current) => {
+          if (current.entries[current.index] === next.directory) return current;
+          const entries = [...current.entries.slice(0, current.index + 1), next.directory];
+          return { entries, index: entries.length - 1 };
         });
-        setPreferences((current) => current ? { ...current, browser: saved.browser } : saved);
+      }
+      if (options.remember !== false) {
+        const browserPatch = options.saveRoot
+          ? { root: next.directory, currentDirectory: next.directory }
+          : { currentDirectory: next.directory };
+        try {
+          const saved = await window.photography.updatePreferences({ browser: browserPatch });
+          if (generation === navigationGeneration.current) {
+            setPreferences((current) => current
+              ? { ...current, browser: { ...current.browser, ...browserPatch } }
+              : saved);
+          }
+        } catch (caught) {
+          if (generation === navigationGeneration.current) {
+            setError(`目录已打开，但浏览位置未能保存：${errorMessage(caught)}`);
+          }
+        }
       }
       return true;
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (generation === navigationGeneration.current) {
+        setError(`无法读取 ${directory}：${errorMessage(caught)}。当前仍显示上次读取的目录。`);
+      }
       return false;
     } finally {
-      setLoading(false);
+      if (generation === navigationGeneration.current) setLoading(false);
     }
   }
 
   useEffect(() => {
-    const initialDirectory = preferences.browser.currentDirectory || root;
+    const handleHistoryShortcut = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || previewPath) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]')) return;
+      event.preventDefault();
+      const nextIndex = history.index + (event.key === 'ArrowLeft' ? -1 : 1);
+      if (nextIndex >= 0 && nextIndex < history.entries.length) {
+        void loadDirectory(history.entries[nextIndex], { historyIndex: nextIndex });
+      }
+    };
+    window.addEventListener('keydown', handleHistoryShortcut);
+    return () => window.removeEventListener('keydown', handleHistoryShortcut);
+  }, [history, previewPath]);
+
+  useEffect(() => {
+    if (listing && selectedPath) selectedByDirectory.current.set(listing.directory, selectedPath);
+  }, [listing, selectedPath]);
+
+  useEffect(() => {
+    const remembered = preferences.browser.currentDirectory;
+    const initialDirectory = remembered && isWithinBrowserRoot(remembered, root) ? remembered : root;
     if (initialDirectory) void (async () => {
-      const loaded = await loadDirectory(initialDirectory, false, false);
+      const loaded = await loadDirectory(initialDirectory, { remember: false });
       if (!loaded && root && initialDirectory !== root) await loadDirectory(root);
     })();
     // The saved directory is loaded once; navigation owns later changes.
@@ -180,24 +340,25 @@ export function BrowserWorkspace({
   }, []);
 
   useEffect(() => {
-    if (!selectedPath) {
+    if (!selectedPath || !listing) {
       setMetadata(null);
+      setMetadataError('');
       return;
     }
     setMetadata(null);
+    setMetadataError('');
     let active = true;
-    void window.photography
-      .getMetadata(selectedPath)
+    void getCachedMetadata(selectedPath, listing)
       .then((value) => {
         if (active) setMetadata(value);
       })
       .catch((caught) => {
-        if (active) setError(errorMessage(caught));
+        if (active) setMetadataError(errorMessage(caught));
       });
     return () => {
       active = false;
     };
-  }, [selectedPath]);
+  }, [getCachedMetadata, listing, selectedPath]);
 
   useEffect(() => {
     if (sortField !== 'captureTime' || !listing) {
@@ -216,7 +377,7 @@ export function BrowserWorkspace({
         const file = listing.files[cursor++];
         if (file.path in values) continue;
         try {
-          values[file.path] = captureTimestamp(await window.photography.getMetadata(file.path));
+          values[file.path] = captureTimestamp(await getCachedMetadata(file.path, listing));
         } catch {
           values[file.path] = null;
         }
@@ -229,29 +390,99 @@ export function BrowserWorkspace({
       }
     });
     return () => { active = false; };
-  }, [listing, sortField]);
+  }, [getCachedMetadata, listing, sortField]);
+
+  useEffect(() => {
+    const query = metadataQuery.trim().toLocaleLowerCase('zh-CN');
+    if (!listing || !query) {
+      setMetadataFilter(null);
+      setMetadataFilterLoading(false);
+      setMetadataFilterProgress(null);
+      return;
+    }
+    let active = true;
+    let cursor = 0;
+    let errors = 0;
+    let completed = 0;
+    let lastReported = 0;
+    let lastReportAt = 0;
+    const paths = new Set<string>();
+    setMetadataFilterLoading(true);
+    setMetadataFilterProgress({ listing, query, completed: 0, total: listing.files.length });
+    const worker = async () => {
+      while (active && cursor < listing.files.length) {
+        const file = listing.files[cursor++];
+        try {
+          const details = await getCachedMetadata(file.path, listing);
+          if (!active) return;
+          if (details.warning) errors += 1;
+          if (details.summary.some((field) =>
+            `${field.label} ${field.value}`.toLocaleLowerCase('zh-CN').includes(query))) {
+            paths.add(file.path);
+          }
+        } catch {
+          if (active) errors += 1;
+        } finally {
+          if (active) {
+            completed += 1;
+            const now = Date.now();
+            if (completed === listing.files.length || completed - lastReported >= 16 || now - lastReportAt >= 150) {
+              setMetadataFilterProgress({ listing, query, completed, total: listing.files.length });
+              lastReported = completed;
+              lastReportAt = now;
+            }
+          }
+        }
+      }
+    };
+    void Promise.all(Array.from({ length: 4 }, worker)).then(() => {
+      if (!active) return;
+      setMetadataFilter({ listing, query, paths, errors });
+      setMetadataFilterLoading(false);
+    });
+    return () => { active = false; };
+  }, [getCachedMetadata, listing, metadataQuery]);
 
   async function chooseRoot() {
-    const choice = await window.photography.chooseDirectory('选择素材浏览起点', root || undefined);
-    if (choice) await loadDirectory(choice.path, true);
+    try {
+      const choice = await window.photography.chooseDirectory('选择素材浏览起点', root || undefined);
+      if (choice) await loadDirectory(choice.path, { saveRoot: true });
+    } catch (caught) {
+      setError(`选择浏览起点失败：${errorMessage(caught)}`);
+    }
   }
 
   async function changeSort(field: BrowserSortField, direction: SortDirection) {
+    const generation = ++sortGeneration.current;
     setSortField(field);
     setSortDirection(direction);
-    const saved = await window.photography.updatePreferences({
-      browser: { sortField: field, sortDirection: direction },
-    });
-    setPreferences((current) => current ? { ...current, browser: saved.browser } : saved);
+    try {
+      const saved = await window.photography.updatePreferences({
+        browser: { sortField: field, sortDirection: direction },
+      });
+      if (generation === sortGeneration.current) {
+        setPreferences((current) => current
+          ? { ...current, browser: { ...current.browser, sortField: field, sortDirection: direction } }
+          : saved);
+      }
+    } catch (caught) {
+      if (generation === sortGeneration.current) {
+        setError(`排序设置未能保存：${errorMessage(caught)}`);
+      }
+    }
   }
 
   const visibleFiles = useMemo(() => {
     if (!listing) return [];
     const query = search.trim().toLocaleLowerCase('zh-CN');
+    const metadataFilterQuery = metadataQuery.trim().toLocaleLowerCase('zh-CN');
+    const matchingPaths = metadataFilter?.listing === listing && metadataFilter.query === metadataFilterQuery
+      ? metadataFilter.paths : null;
     const filtered = listing.files.filter(
       (file) =>
         (kindFilter === 'all' || file.kind === kindFilter) &&
-        (!query || file.name.toLocaleLowerCase('zh-CN').includes(query)),
+        (!query || file.name.toLocaleLowerCase('zh-CN').includes(query)) &&
+        (!matchingPaths || matchingPaths.has(file.path)),
     );
     const direction = sortDirection === 'asc' ? 1 : -1;
     return [...filtered].sort((left, right) => {
@@ -269,7 +500,15 @@ export function BrowserWorkspace({
       }
       return naturalCollator.compare(left.name, right.name) * direction;
     });
-  }, [captureTimes, kindFilter, listing, search, sortDirection, sortField]);
+  }, [captureTimes, kindFilter, listing, metadataFilter, metadataQuery, search, sortDirection, sortField]);
+
+  const metadataFilterQuery = metadataQuery.trim().toLocaleLowerCase('zh-CN');
+  const metadataFilterPending = Boolean(metadataFilterQuery) && (
+    metadataFilterLoading || metadataFilter?.listing !== listing || metadataFilter.query !== metadataFilterQuery
+  );
+  const filterProgress = metadataFilterProgress?.listing === listing && metadataFilterProgress.query === metadataFilterQuery
+    ? metadataFilterProgress
+    : { completed: 0, total: listing?.files.length ?? 0 };
 
   useEffect(() => {
     if (visibleFiles.some((file) => file.path === selectedPath)) return;
@@ -286,6 +525,7 @@ export function BrowserWorkspace({
         action={<Button tone="primary" onClick={() => void chooseRoot()}><FolderOpen size={17} />选择浏览起点</Button>}
       >
         浏览当前文件夹中的图片、RAW、视频与元数据。所有打开和检查操作都不会修改素材。
+        {error ? <Notice tone="danger">{error}</Notice> : null}
       </EmptyState>
     );
   }
@@ -293,7 +533,22 @@ export function BrowserWorkspace({
   return (
     <>
       <div className="browser-toolbar">
-        <div className="browser-toolbar__controls">
+        <div className="browser-location-bar">
+          <div className="browser-location-bar__actions">
+            <IconButton label="后退" title="后退 (Alt+←)" aria-keyshortcuts="Alt+ArrowLeft" disabled={history.index <= 0} onClick={() => void loadDirectory(history.entries[history.index - 1], { historyIndex: history.index - 1 })}>
+              <ChevronLeft size={17} />
+            </IconButton>
+            <IconButton label="前进" title="前进 (Alt+→)" aria-keyshortcuts="Alt+ArrowRight" disabled={history.index >= history.entries.length - 1} onClick={() => void loadDirectory(history.entries[history.index + 1], { historyIndex: history.index + 1 })}>
+              <ChevronRight size={17} />
+            </IconButton>
+            <IconButton label="刷新当前目录" disabled={!listing} onClick={() => { if (listing) void loadDirectory(listing.directory, { refresh: true, remember: false }); }}>
+              <RefreshCw size={17} />
+            </IconButton>
+            <IconButton label="返回浏览起点" title="返回浏览起点" disabled={!listing || listing.directory === root} onClick={() => void loadDirectory(root)}>
+              <Home size={17} />
+            </IconButton>
+          </div>
+          <span className="browser-location-bar__path" title={listing?.directory ?? root}>{listing?.directory ?? root}</span>
           <button
             type="button"
             className="browser-path-toggle"
@@ -301,12 +556,15 @@ export function BrowserWorkspace({
             onClick={() => setPathsExpanded((current) => !current)}
           >
             {pathsExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-            {pathsExpanded ? '隐藏路径选择' : '显示路径选择'}
+            {pathsExpanded ? '隐藏路径选择' : '更换浏览起点'}
           </button>
-          <label className="search-field">
+        </div>
+        <div className="browser-toolbar__controls">
+          <div className="search-field">
             <Search size={16} />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索当前目录" />
-          </label>
+            <input ref={searchInputRef} aria-label="搜索当前目录" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索当前目录" />
+            {search ? <button type="button" className="search-field__clear" aria-label="清除文件名搜索" onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}><X size={14} /></button> : null}
+          </div>
           <select value={kindFilter} onChange={(event) => setKindFilter(event.target.value as KindFilter)} aria-label="文件类型">
             <option value="all">全部类型</option>
             <option value="image">普通图片</option>
@@ -334,11 +592,34 @@ export function BrowserWorkspace({
             <input type="range" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
           </label>
         </div>
+        <div className="browser-metadata-filter search-field">
+          <Search size={16} />
+          <input ref={metadataInputRef} aria-label="元数据筛选" value={metadataQuery} onChange={(event) => setMetadataQuery(event.target.value)} placeholder="按相机、镜头、ISO 等元数据筛选当前目录" />
+          {metadataQuery ? <button type="button" className="search-field__clear" aria-label="清除元数据筛选" onClick={() => { setMetadataQuery(''); metadataInputRef.current?.focus(); }}><X size={14} /></button> : null}
+          <small>读取完成后一次性更新</small>
+        </div>
         {pathsExpanded ? <PathPicker label="浏览起点" path={root} onChoose={() => void chooseRoot()} compact /> : null}
       </div>
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
+      {actionError ? <Notice tone="danger">{actionError}</Notice> : null}
+      {listing?.warnings.length ? (
+        <Notice tone="warning" title={`${listing.warnings.length} 个项目读取失败`}>
+          <details>
+            <summary>查看未读取的路径</summary>
+            <ul>
+              {listing.warnings.slice(0, 20).map((warning) => (
+                <li key={warning.path}><code>{warning.path}</code>：{warning.reason}</li>
+              ))}
+            </ul>
+            {listing.warnings.length > 20 ? <p>另有 {listing.warnings.length - 20} 项未展开。</p> : null}
+          </details>
+        </Notice>
+      ) : null}
       {captureLoading ? <div className="background-status"><Spinner label="读取当前目录的拍摄时间，完成后统一排序" /></div> : null}
+      {metadataFilterQuery && metadataFilter && !metadataFilterPending && metadataFilter.errors > 0 ? (
+        <Notice tone="warning">{metadataFilter.errors} 个文件的元数据未能完整读取，筛选结果可能不完整。</Notice>
+      ) : null}
 
       <div ref={layoutRef} className="browser-layout" style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}>
         <aside id="browser-folder-rail" className="folder-rail">
@@ -346,7 +627,7 @@ export function BrowserWorkspace({
             <span className="eyebrow">文件夹</span>
             <strong title={listing?.directory}>{listing?.directory.split('/').filter(Boolean).at(-1) || '/'}</strong>
           </div>
-          {listing?.parent ? (
+          {listing?.parent && isWithinBrowserRoot(listing.parent, root) ? (
             <button className="folder-row folder-row--parent" onClick={() => void loadDirectory(listing.parent!)}>
               <ChevronLeft size={16} />
               上一级
@@ -404,13 +685,21 @@ export function BrowserWorkspace({
 
         <section className="media-grid-wrap">
           <div className="media-grid-heading">
-            <span>{visibleFiles.length} 个素材</span>
+            <span>{metadataFilterPending ? `正在按元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : `${visibleFiles.length} 个素材`}</span>
             <small>{listing?.directory}</small>
           </div>
           {loading ? (
             <div className="inline-empty"><Spinner label="正在读取目录" /></div>
+          ) : metadataFilterPending ? (
+            <div className="inline-empty"><Spinner label="正在按元数据筛选当前目录" /></div>
           ) : visibleFiles.length === 0 ? (
-            <div className="inline-empty"><File size={21} />当前筛选下没有素材</div>
+            <div className="inline-empty"><File size={21} />{
+              listing?.files.length === 0
+                ? listing.directories.length > 0
+                  ? '当前目录没有直接素材，请从左侧选择子文件夹'
+                  : '当前目录没有素材'
+                : '当前筛选下没有素材'
+            }</div>
           ) : (
             <VirtualMediaGrid files={visibleFiles} thumbSize={thumbSize} gridRef={gridRef}
               renderFile={(file) => (
@@ -419,6 +708,12 @@ export function BrowserWorkspace({
                   className={`media-card ${selectedPath === file.path ? 'is-selected' : ''}`}
                   onClick={() => setSelectedPath(file.path)}
                   onDoubleClick={() => setPreviewPath(file.path)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return;
+                    event.preventDefault();
+                    setSelectedPath(file.path);
+                    setPreviewPath(file.path);
+                  }}
                 >
                   <div className="media-card__visual">
                     <Thumbnail path={file.path} kind={file.kind} size={Math.min(512, Math.ceil(thumbSize * 2))} alt={file.name} lazy root={gridRef} />
@@ -455,9 +750,9 @@ export function BrowserWorkspace({
                 <small>{formatBytes(selected.size)} · {formatDate(selected.mtimeMs)}</small>
               </div>
               <div className="media-inspector__actions">
-                <IconButton label="复制路径" onClick={() => void window.photography.copyPath(selected.path)}><Copy size={17} /></IconButton>
-                <IconButton label="在文件管理器中显示" onClick={() => void window.photography.showInFolder(selected.path)}><FolderSearch size={17} /></IconButton>
-                <IconButton label="用默认应用打开" onClick={() => void window.photography.openPath(selected.path)}><SquareArrowOutUpRight size={17} /></IconButton>
+                <IconButton label={copiedPath === selected.path ? '已复制路径' : '复制路径'} onClick={() => void copySelectedPath(selected.path)}>{copiedPath === selected.path ? <Check size={17} /> : <Copy size={17} />}</IconButton>
+                <IconButton label="在文件管理器中显示" onClick={() => void showSelectedInFolder(selected.path)}><FolderSearch size={17} /></IconButton>
+                <IconButton label="用默认应用打开" onClick={() => void openSelectedPath(selected.path)}><SquareArrowOutUpRight size={17} /></IconButton>
               </div>
               {selected.sidecars.length > 0 ? (
                 <div className="sidecar-list">
@@ -470,7 +765,9 @@ export function BrowserWorkspace({
                 <button className={metadataMode === 'all' ? 'is-active' : ''} onClick={() => setMetadataMode('all')}>全部元数据</button>
               </div>
               <div className="media-inspector__metadata">
-                <MetadataList metadata={metadata} mode={metadataMode} />
+                {metadataError
+                  ? <Notice tone="warning" title="无法读取元数据">{metadataError}</Notice>
+                  : <MetadataList metadata={metadata} mode={metadataMode} />}
               </div>
             </>
           ) : (

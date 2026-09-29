@@ -653,6 +653,11 @@ code {
   animation: workspace-reveal 180ms ease-out both;
 }
 
+.app-preference-error {
+  flex: none;
+  margin-bottom: 12px;
+}
+
 .startup-state {
   display: grid;
   min-height: 100vh;
@@ -876,6 +881,25 @@ select:focus {
   border: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
+}
+
+.search-field__clear {
+  display: grid;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  color: var(--muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.search-field__clear:hover,
+.search-field__clear:focus-visible {
+  color: var(--text);
+  background: var(--surface-soft);
 }
 
 .switch-control {
@@ -6452,12 +6476,44 @@ button.diff-file:hover {
 .browser-toolbar {
   grid-template-columns: minmax(0, 1fr);
 }
+.browser-location-bar {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.browser-location-bar__actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 2px;
+}
+.browser-location-bar__path {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
 .browser-toolbar__controls {
   display: grid;
   min-width: 0;
-  grid-template-columns: auto minmax(170px, 1fr) auto auto auto minmax(116px, 0.35fr);
+  grid-template-columns: minmax(170px, 1fr) auto auto auto minmax(116px, 0.35fr);
   align-items: center;
   gap: 8px;
+}
+.browser-metadata-filter {
+  min-width: 0;
+}
+.browser-metadata-filter input {
+  min-width: 0;
+  flex: 1;
+}
+.browser-metadata-filter small {
+  color: var(--muted);
+  white-space: nowrap;
+  font-size: 0.68rem;
 }
 .browser-path-toggle {
   display: inline-flex;
@@ -6499,7 +6555,7 @@ button.diff-file:hover {
 }
 @media (max-width: 1260px) {
   .browser-toolbar__controls {
-    grid-template-columns: auto minmax(170px, 1fr) auto auto auto;
+    grid-template-columns: minmax(170px, 1fr) auto auto auto;
   }
   .browser-layout {
     grid-template-columns: clamp(150px, var(--browser-tree-width, 178px), calc(100% - 577px)) 7px minmax(310px, 1fr) 260px;
@@ -6512,7 +6568,9 @@ button.diff-file:hover {
 }
 @media (max-width: 720px) {
   .browser-toolbar__controls { grid-template-columns: minmax(0, 1fr) auto; }
-  .browser-toolbar__controls .browser-path-toggle { grid-column: 1 / -1; justify-self: start; }
+  .browser-location-bar { flex-wrap: wrap; }
+  .browser-location-bar__path { flex-basis: calc(100% - 140px); }
+  .browser-metadata-filter small { display: none; }
   .browser-tree-resizer { display: none; }
 }
 .media-grid__row {

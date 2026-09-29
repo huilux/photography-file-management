@@ -1,0 +1,252 @@
+/** @vitest-environment jsdom */
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { BrowserWorkspace } from '../src/renderer/screens/BrowserWorkspace';
+import type { AppPreferences, BrowserFile, DirectoryListing, PhotographyApi } from '../src/shared/contracts';
+
+const preferences = {
+  browser: { root: '/photos', currentDirectory: '/photos', sortField: 'name', sortDirection: 'asc' },
+  sidecarExtensions: [],
+} as unknown as AppPreferences;
+
+function file(name: string, directory = '/photos'): BrowserFile {
+  return {
+    path: `${directory}/${name}`, name, stem: name.slice(0, name.lastIndexOf('.')),
+    extension: 'JPG', kind: 'image', size: 10, mtimeMs: 1, sidecars: [],
+    identity: { size: 10, mtimeMs: 1, ino: 1, dev: 1 },
+  };
+}
+
+function listing(directory: string, files: BrowserFile[] = [], children: string[] = []): DirectoryListing {
+  return {
+    directory,
+    parent: directory === '/photos' ? '/' : '/photos',
+    files,
+    directories: children.map((name) => ({ name, path: `/photos/${name}` })),
+    warnings: [],
+  };
+}
+
+let root: Root;
+beforeEach(() => {
+  Object.assign(globalThis, {
+    IS_REACT_ACT_ENVIRONMENT: true,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} disconnect() {} },
+  });
+  window.photography = {
+    listDirectory: vi.fn().mockResolvedValue(listing('/photos', [file('a.jpg'), file('b.jpg')], ['one', 'two'])),
+    getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
+    getMetadata: vi.fn().mockImplementation(async (path) => ({ path, summary: [], fields: [], source: 'filesystem' })),
+    updatePreferences: vi.fn().mockImplementation(async (patch) => ({
+      ...preferences, browser: { ...preferences.browser, ...patch.browser },
+    })),
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.replaceChildren();
+});
+
+test('浏览空状态区分子文件夹、空目录和筛选无结果', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce(listing('/photos', [], ['one']));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  expect(document.body.textContent).toContain('当前目录没有直接素材，请从左侧选择子文件夹');
+
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce(listing('/photos'));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="刷新当前目录"]')!.click());
+  expect(document.body.textContent).toContain('当前目录没有素材');
+
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce(listing('/photos', [file('a.jpg')]));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="刷新当前目录"]')!.click());
+  const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索当前目录"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'missing');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(document.body.textContent).toContain('当前筛选下没有素材');
+});
+
+test('浏览起点选择框失败时空页面显示原因', async () => {
+  const emptyPreferences = { ...preferences, browser: { ...preferences.browser, root: undefined, currentDirectory: undefined } } as AppPreferences;
+  window.photography.chooseDirectory = vi.fn().mockRejectedValue(new Error('设备已断开'));
+  await act(async () => root.render(<BrowserWorkspace preferences={emptyPreferences} setPreferences={vi.fn()} />));
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')]
+    .find((item) => item.textContent?.includes('选择浏览起点'))!.click());
+  expect(document.body.textContent).toContain('选择浏览起点失败：设备已断开');
+});
+
+test('深层目录可以一键返回浏览起点并保留历史', async () => {
+  vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) =>
+    directory === '/photos'
+      ? listing('/photos', [], ['one'])
+      : listing('/photos/one', [file('one.jpg', '/photos/one')]));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  const goHome = document.querySelector<HTMLButtonElement>('[aria-label="返回浏览起点"]')!;
+  expect(goHome.disabled).toBe(true);
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
+  expect(goHome.disabled).toBe(false);
+  await act(async () => goHome.click());
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('photos');
+  expect(goHome.disabled).toBe(true);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="后退"]')!.click());
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+});
+
+test('刷新当前目录保留仍存在的选择，显示读取警告，并在文件消失后选择首项', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.media-card')[1].click());
+  expect(document.querySelector('.media-inspector__title strong')?.textContent).toBe('b.jpg');
+
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({
+    ...listing('/photos', [file('a.jpg'), file('b.jpg'), file('c.jpg')], ['one', 'two']),
+    warnings: [{ path: '/photos/unreadable.jpg', reason: 'permission denied' }],
+  });
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="刷新当前目录"]')!.click());
+  expect(document.querySelector('.media-inspector__title strong')?.textContent).toBe('b.jpg');
+  expect(document.body.textContent).toContain('1 个项目读取失败');
+  expect(document.body.textContent).toContain('/photos/unreadable.jpg');
+
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce(listing('/photos', [file('c.jpg')]));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="刷新当前目录"]')!.click());
+  expect(document.querySelector('.media-inspector__title strong')?.textContent).toBe('c.jpg');
+  expect(window.photography.updatePreferences).not.toHaveBeenCalled();
+});
+
+test('较慢的旧目录读取不能覆盖后来选择的目录或保存旧位置', async () => {
+  let resolveOne!: (value: DirectoryListing) => void;
+  vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) => {
+    if (directory === '/photos/one') return new Promise((resolve) => { resolveOne = resolve; });
+    if (directory === '/photos/two') return listing('/photos/two', [file('two.jpg', '/photos/two')]);
+    return listing('/photos', [], ['one', 'two']);
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  const children = document.querySelectorAll<HTMLButtonElement>('.folder-rail__children button');
+  await act(async () => children[0].click());
+  await act(async () => children[1].click());
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('two');
+  await act(async () => resolveOne(listing('/photos/one', [file('one.jpg', '/photos/one')])));
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('two');
+  expect(window.photography.updatePreferences).toHaveBeenCalledTimes(1);
+  expect(window.photography.updatePreferences).toHaveBeenCalledWith({ browser: { currentDirectory: '/photos/two' } });
+});
+
+test('目录已打开但保存位置失败时保留新目录并说明保存失败', async () => {
+  vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) =>
+    directory === '/photos'
+      ? listing('/photos', [], ['one'])
+      : listing('/photos/one', [file('one.jpg', '/photos/one')]));
+  vi.mocked(window.photography.updatePreferences).mockRejectedValueOnce(new Error('设置文件不可写'));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  expect(document.body.textContent).toContain('浏览位置未能保存');
+  expect(document.body.textContent).not.toContain('当前仍显示上次读取的目录');
+});
+
+test('排序偏好保存失败时提示错误，仍可继续浏览', async () => {
+  vi.mocked(window.photography.updatePreferences).mockRejectedValueOnce(new Error('设置文件不可写'));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  const field = document.querySelector<HTMLSelectElement>('[aria-label="排序字段"]')!;
+  await act(async () => {
+    field.value = 'modifiedTime';
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(document.body.textContent).toContain('排序设置未能保存');
+  expect(document.querySelectorAll('.media-card')).toHaveLength(2);
+});
+
+test('较慢的旧排序保存回包不覆盖后选择的排序', async () => {
+  let finishFirst!: (value: AppPreferences) => void;
+  let finishSecond!: (value: AppPreferences) => void;
+  vi.mocked(window.photography.updatePreferences)
+    .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
+    .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = resolve; }));
+  let current: AppPreferences = { ...preferences, browser: { ...preferences.browser } };
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={(next) => {
+    current = (typeof next === 'function' ? next(current) : next) ?? current;
+  }} />));
+  const field = document.querySelector<HTMLSelectElement>('[aria-label="排序字段"]')!;
+  await act(async () => {
+    field.value = 'modifiedTime';
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => {
+    field.value = 'captureTime';
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => finishSecond({ ...preferences, browser: { ...preferences.browser, sortField: 'captureTime' } }));
+  await act(async () => finishFirst({ ...preferences, browser: { ...preferences.browser, sortField: 'modifiedTime' } }));
+  expect(current.browser.sortField).toBe('captureTime');
+});
+
+test('浏览历史可后退和前进，浏览起点不显示越界的上一级', async () => {
+  vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) =>
+    directory === '/photos'
+      ? listing('/photos', [], ['one', 'two'])
+      : listing(directory, [file(`${directory.split('/').at(-1)}.jpg`, directory)]));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  expect(document.querySelector('.folder-row--parent')).toBeNull();
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="后退"]')?.disabled).toBe(true);
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="后退"]')!.click());
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('photos');
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="前进"]')!.click());
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+});
+
+test('Alt 方向键浏览历史，在输入框和预览中不触发目录导航', async () => {
+  vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) =>
+    directory === '/photos'
+      ? listing('/photos', [], ['one'])
+      : listing('/photos/one', [file('one.jpg', '/photos/one')]));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
+  const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索当前目录"]')!;
+  await act(async () => {
+    search.focus();
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }));
+  });
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  search.blur();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true })));
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('photos');
+  const atRoot = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true });
+  await act(async () => window.dispatchEvent(atRoot));
+  expect(atRoot.defaultPrevented).toBe(true);
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('photos');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true })));
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true })));
+  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+});
+
+test('元数据读取失败时结束加载状态，切换文件后可正常恢复', async () => {
+  vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => {
+    if (filePath === '/photos/b.jpg') throw new Error('文件已经移走');
+    return { path: filePath, summary: [], fields: [], source: 'filesystem' };
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.media-card')[1].click());
+  expect(document.querySelector('.media-inspector__metadata')?.textContent).toContain('文件已经移走');
+  expect(document.querySelector('.media-inspector__metadata .spinner-label')).toBeNull();
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.media-card')[0].click());
+  expect(document.querySelector('.media-inspector__metadata')?.textContent).not.toContain('文件已经移走');
+});
+
+test('素材检查器的文件操作给出复制反馈和外部程序错误', async () => {
+  window.photography.copyPath = vi.fn().mockResolvedValue(undefined);
+  window.photography.showInFolder = vi.fn().mockRejectedValue(new Error('文件已经移走'));
+  window.photography.openPath = vi.fn().mockResolvedValue('没有默认打开程序');
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-inspector__actions button[aria-label="复制路径"]')!.click());
+  expect(document.querySelector('.media-inspector__actions button[aria-label="已复制路径"]')).not.toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-inspector__actions button[aria-label="在文件管理器中显示"]')!.click());
+  expect(document.body.textContent).toContain('无法定位文件：文件已经移走');
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-inspector__actions button[aria-label="用默认应用打开"]')!.click());
+  expect(document.body.textContent).toContain('没有默认打开程序');
+});

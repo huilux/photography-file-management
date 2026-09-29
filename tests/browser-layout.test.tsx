@@ -97,6 +97,13 @@ test('素材浏览返回模块后恢复上次进入的文件夹', async () => {
   expect(window.photography.listDirectory).toHaveBeenLastCalledWith('/photos/child', []);
 });
 
+test('聚焦素材卡片后按 Enter 打开全窗口预览', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  const card = document.querySelector<HTMLButtonElement>('.media-card')!;
+  await act(async () => card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  expect(document.querySelector('.file-preview-dialog')).not.toBeNull();
+});
+
 test('上次浏览的文件夹已移走时退回浏览起点', async () => {
   const saved = { ...preferences, browser: { ...preferences.browser, currentDirectory: '/photos/missing' } };
   vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) => {

@@ -80,6 +80,7 @@ export const preferencesPatchSchema = z
     browser: z
       .object({
         root: absolutePathSchema.optional(),
+        currentDirectory: absolutePathSchema.optional(),
         sortField: z.enum(['name', 'captureTime', 'modifiedTime']).optional(),
         sortDirection: z.enum(['asc', 'desc']).optional(),
       })
