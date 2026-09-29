@@ -54,6 +54,7 @@ interface ImportWorkspaceState {
   extensions: ExtensionCount[];
   issues: ImportIssue[];
   error: string;
+  errorTitle?: string;
 }
 
 type ImportWorkspaceAction =
@@ -61,7 +62,8 @@ type ImportWorkspaceAction =
   | { type: 'scan-event'; event: ImportScanEvent }
   | { type: 'phase'; phase: ImportWorkspacePhase }
   | { type: 'reset-scope' }
-  | { type: 'error'; message: string; phase?: ImportWorkspacePhase };
+  | { type: 'error'; message: string; phase?: ImportWorkspacePhase }
+  | { type: 'notice-error'; message: string; title: string };
 
 const initialState: ImportWorkspaceState = {
   phase: 'paths',
@@ -86,9 +88,10 @@ function workspaceReducer(
       scanId: action.scanId,
     };
   }
-  if (action.type === 'phase') return { ...state, phase: action.phase, error: '' };
+  if (action.type === 'phase') return { ...state, phase: action.phase, error: '', errorTitle: undefined };
   if (action.type === 'reset-scope') return { ...initialState };
-  if (action.type === 'error') return { ...state, phase: action.phase ?? 'paths', error: action.message };
+  if (action.type === 'error') return { ...state, phase: action.phase ?? 'paths', error: action.message, errorTitle: undefined };
+  if (action.type === 'notice-error') return { ...state, error: action.message, errorTitle: action.title };
 
   const event = action.event;
   if (event.scanId !== state.scanId) return state;
@@ -181,9 +184,11 @@ export function ImportWorkspace({
   async function persistImporter(patch: Partial<AppPreferences['importer']>) {
     try {
       const saved = await window.photography.updatePreferences({ importer: patch });
-      setPreferences(saved);
+      setPreferences((current) => current
+        ? { ...current, importer: { ...current.importer, ...patch } }
+        : saved);
     } catch (caught) {
-      dispatch({ type: 'error', message: errorMessage(caught) });
+      dispatch({ type: 'notice-error', title: '导入设置未保存', message: errorMessage(caught) });
     }
   }
 
@@ -202,22 +207,24 @@ export function ImportWorkspace({
     try {
       await window.photography.invalidateImportPlan();
     } catch (caught) {
-      dispatch({ type: 'error', message: errorMessage(caught) });
+      dispatch({ type: 'notice-error', title: '旧导入计划未能清除', message: errorMessage(caught) });
     }
     if (oldScanId) {
       try {
         await window.photography.cancelImportScan(oldScanId);
       } catch (caught) {
-        dispatch({ type: 'error', message: errorMessage(caught) });
+        dispatch({ type: 'notice-error', title: '旧扫描未能取消', message: errorMessage(caught) });
       }
     }
   }
 
   function invalidatePlanOnly() {
-    planRequestRef.current += 1;
+    const requestId = ++planRequestRef.current;
     setPlan(null);
     void window.photography.invalidateImportPlan().catch((caught) => {
-      dispatch({ type: 'error', phase: 'selection', message: errorMessage(caught) });
+      if (requestId === planRequestRef.current) {
+        dispatch({ type: 'error', phase: 'selection', message: errorMessage(caught) });
+      }
     });
   }
 
@@ -338,7 +345,7 @@ export function ImportWorkspace({
     try {
       await window.photography.stopImport();
     } catch (caught) {
-      dispatch({ type: 'error', phase: 'executing', message: errorMessage(caught) });
+      dispatch({ type: 'notice-error', title: '停止导入失败', message: errorMessage(caught) });
       setStopping(false);
     }
   }
@@ -391,7 +398,7 @@ export function ImportWorkspace({
       ) : null}
 
       {state.error ? (
-        <Notice tone="danger" title={state.phase === 'paths' ? '无法扫描素材来源' : '无法继续素材导入'}>
+        <Notice tone="danger" title={state.errorTitle ?? (state.phase === 'paths' ? '无法扫描素材来源' : '无法继续素材导入')}>
           {state.error}
         </Notice>
       ) : null}
@@ -462,7 +469,7 @@ export function ImportWorkspace({
           recoverySummary={recoverySummary}
           stopping={stopping}
           onStop={() => void stopImport()}
-          onOpenDestination={(root) => void window.photography.openPath(root)}
+          onOpenDestination={(root) => window.photography.openPath(root)}
           onOpenClassification={onOpenClassification}
           onReplan={() => {
             invalidatePlanOnly();

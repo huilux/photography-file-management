@@ -16,6 +16,11 @@
 - [视觉重构提案](ui-visual-redesign-proposal.md)：尚未实施，不作为当前界面说明。
 - [缩略图设计](archive/thumbnail-sharp/spec.md)与[实施计划](archive/thumbnail-sharp/plan.md)、[素材导入设计](archive/mounted-media-import/spec.md)与[实施计划](archive/mounted-media-import/plan.md)：已完成项目的设计过程归档；具体接口和步骤可能已经过时。
 
+## 已实现的后续功能
+
+- [实时工作区导航与结果有效性](features/live-workspace-navigation/spec.md)：素材浏览的路径、历史与刷新，以及对账和归类的旧结果失效。对应[计划](features/live-workspace-navigation/plan.md)和[任务及测试](features/live-workspace-navigation/tasks.md)。
+- [当前目录元数据筛选](features/browser-metadata-filter/spec.md)：按相机、镜头或 ISO 等可读元数据筛选当前目录。对应[计划](features/browser-metadata-filter/plan.md)和[任务及测试](features/browser-metadata-filter/tasks.md)。
+
 ## 决策索引
 
 - [0001 本地桌面 GUI](adr/0001-local-desktop-gui.md) · [0002 实时文件系统](adr/0002-live-filesystem-without-media-catalog.md) · [0003 Linux 优先](adr/0003-linux-first.md)

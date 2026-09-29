@@ -60,6 +60,22 @@ test('紧凑预览缩放、旋转、切换和文件操作针对当前文件', as
   expect(document.body.textContent).toContain('无法打开');
 });
 
+test('复制路径给出成功反馈，切换文件后恢复按钮状态', async () => {
+  await click('复制路径');
+  expect(document.querySelector('button[aria-label="已复制路径"]')).not.toBeNull();
+  await click('下一项');
+  expect(document.querySelector('button[aria-label="复制路径"]')).not.toBeNull();
+});
+
+test('复制路径或定位文件失败时在预览里显示原因', async () => {
+  vi.mocked(window.photography.copyPath).mockRejectedValueOnce(new Error('剪贴板不可用'));
+  await click('复制路径');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('复制路径失败：剪贴板不可用');
+  window.photography.showInFolder = vi.fn().mockRejectedValueOnce(new Error('文件已经移走'));
+  await click('在文件管理器中显示');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('无法定位文件：文件已经移走');
+});
+
 test('应用选择弹层的快捷键不会切换文件或关闭底层预览', async () => {
   await click('选择打开应用');
   expect(document.activeElement?.getAttribute('aria-label')).toBe('搜索应用');

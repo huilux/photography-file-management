@@ -1,6 +1,8 @@
 import { Eye, EyeOff, RefreshCw, ScanSearch, Square } from 'lucide-react';
+import { useState } from 'react';
 import type { AppPreferences } from '../../../shared/contracts';
-import { Button, PathPicker, Spinner } from '../Ui';
+import { errorMessage } from '../../lib/format';
+import { Button, Notice, PathPicker, Spinner } from '../Ui';
 
 export function ImportPathStep({
   preferences,
@@ -27,20 +29,31 @@ export function ImportPathStep({
   onScan: () => void;
   onCancel: () => void;
 }) {
+  const [choiceError, setChoiceError] = useState('');
   async function chooseSource() {
-    const choice = await window.photography.chooseDirectory(
-      '选择素材来源',
-      sourceRoot || preferences.importer.sourceRoot,
-    );
-    if (choice) onSourceChange(choice.path);
+    setChoiceError('');
+    try {
+      const choice = await window.photography.chooseDirectory(
+        '选择素材来源',
+        sourceRoot || preferences.importer.sourceRoot,
+      );
+      if (choice) onSourceChange(choice.path);
+    } catch (caught) {
+      setChoiceError(`选择素材来源失败：${errorMessage(caught)}`);
+    }
   }
 
   async function chooseDestination() {
-    const choice = await window.photography.chooseDirectory(
-      '选择拍摄批次目录',
-      destinationRoot || preferences.importer.destinationParent,
-    );
-    if (choice) onDestinationChange(choice.path);
+    setChoiceError('');
+    try {
+      const choice = await window.photography.chooseDirectory(
+        '选择拍摄批次目录',
+        destinationRoot || preferences.importer.destinationParent,
+      );
+      if (choice) onDestinationChange(choice.path);
+    } catch (caught) {
+      setChoiceError(`选择拍摄批次目录失败：${errorMessage(caught)}`);
+    }
   }
 
   const scanLabel = scannedBefore ? '重新扫描' : '开始扫描';
@@ -52,6 +65,7 @@ export function ImportPathStep({
         <span className="import-path-step__transfer" aria-hidden="true">→</span>
         <PathPicker label="拍摄批次目录 · 电脑" path={destinationRoot} onChoose={() => void chooseDestination()} />
       </div>
+      {choiceError ? <Notice tone="danger">{choiceError}</Notice> : null}
 
       <div className="import-path-step__controls">
         <label className="switch-control import-hidden-toggle">

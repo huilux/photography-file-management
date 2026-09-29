@@ -370,6 +370,72 @@ afterEach(async () => {
 });
 
 describe('mounted-media import workspace', () => {
+  test('路径偏好保存晚到的失败不把正在扫描的页面退回选择路径', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      updatePreferences: ReturnType<typeof vi.fn>;
+    };
+    let rejectSave!: (reason: Error) => void;
+    api.updatePreferences.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSave = reject; }));
+    await choosePathsAndScan(api);
+    expect(document.querySelector('.import-workspace--scanning')).not.toBeNull();
+    await act(async () => rejectSave(new Error('设置文件不可写')));
+    expect(document.querySelector('.import-workspace--scanning')).not.toBeNull();
+    expect(document.body.textContent).toContain('导入设置未保存');
+    expect(document.body.textContent).toContain('设置文件不可写');
+    await emit(completeEvent());
+    expect(document.querySelector('.import-workspace--selection')).not.toBeNull();
+  });
+
+  test('旧计划失效请求晚到的失败不打断新扫描', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      invalidateImportPlan: ReturnType<typeof vi.fn>;
+    };
+    let rejectInvalidation!: (reason: Error) => void;
+    api.invalidateImportPlan.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectInvalidation = reject; }));
+    await choosePathsAndScan(api);
+    expect(document.querySelector('.import-workspace--scanning')).not.toBeNull();
+    await act(async () => rejectInvalidation(new Error('旧计划已不可读')));
+    expect(document.querySelector('.import-workspace--scanning')).not.toBeNull();
+    expect(document.body.textContent).toContain('旧导入计划未能清除');
+  });
+
+  test('旧选择失效请求晚到的失败不撤销新生成的复制计划', async () => {
+    const api = window.photography as unknown as {
+      chooseDirectory: ReturnType<typeof vi.fn>;
+      invalidateImportPlan: ReturnType<typeof vi.fn>;
+    };
+    await choosePathsAndScan(api);
+    await emit(completeEvent());
+    let rejectInvalidation!: (reason: Error) => void;
+    api.invalidateImportPlan.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectInvalidation = reject; }));
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(button('检查复制计划'));
+    expect(document.querySelector('.import-workspace--plan')).not.toBeNull();
+    await act(async () => rejectInvalidation(new Error('旧选择失效失败')));
+    expect(document.querySelector('.import-workspace--plan')).not.toBeNull();
+    expect(document.body.textContent).not.toContain('旧选择失效失败');
+  });
+
+  test('来源路径保存回包不覆盖其他工作区的较新偏好', async () => {
+    let current = { ...initialPreferences, lastWorkspace: 'browser' as const };
+    await act(async () => root?.render(
+      <ImportWorkspace
+        preferences={initialPreferences}
+        setPreferences={(next) => {
+          current = (typeof next === 'function' ? next(current) : next) as typeof current;
+        }}
+        onOpenClassification={openClassification}
+        onExecutionStateChange={() => undefined}
+        onImportRecoveryChange={() => undefined}
+      />,
+    ));
+    await click(document.querySelectorAll<HTMLButtonElement>('.path-picker button')[0]);
+    expect(current.lastWorkspace).toBe('browser');
+    expect(current.importer.sourceRoot).toBe('/media/CARD');
+  });
+
   test('目录对账工作区明确提示选择删除方式后确认', async () => {
     const api = window.photography as unknown as {
       getPreferences: ReturnType<typeof vi.fn>;
@@ -1157,8 +1223,12 @@ describe('mounted-media import workspace', () => {
     expect(document.body.textContent).toContain('50.0 MB/s');
     expect(api.getThumbnail).toHaveBeenCalledTimes(thumbnailCallsAtExecution);
     expect(document.querySelectorAll('.import-execution .button').length).toBe(1);
+    api.stopImport.mockRejectedValueOnce(new Error('停止请求未发送'));
     await click(button('停止导入'));
     expect(api.stopImport).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.import-workspace--executing')).not.toBeNull();
+    expect(document.body.textContent).toContain('停止导入失败');
+    expect(document.body.textContent).toContain('停止请求未发送');
 
     await act(async () => {
       finishExecution?.({
@@ -1182,8 +1252,10 @@ describe('mounted-media import workspace', () => {
     expect(document.body.textContent).toContain('/photos/recovered-batch/.photography-import-partial');
     expect(document.body.textContent).toContain('/app-data/import-recovery-checkpoint.json');
     expect(document.body.textContent).not.toContain('前往导入归类');
+    api.openPath.mockResolvedValueOnce('目录不可访问');
     await click(button('打开批次目录'));
     expect(api.openPath).toHaveBeenCalledWith('/photos/recovered-batch');
+    expect(document.body.textContent).toContain('无法打开批次目录：目录不可访问');
     expect(document.body.textContent).toContain('请先处理恢复状态');
     expect(document.body.textContent).not.toContain('接受当前结果');
     expect(document.body.textContent).not.toContain('前往导入归类');

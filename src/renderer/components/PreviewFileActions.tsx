@@ -1,4 +1,5 @@
-import { Columns2, Copy, FolderSearch, SquareArrowOutUpRight } from 'lucide-react';
+import { Check, Columns2, Copy, FolderSearch, SquareArrowOutUpRight } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { errorMessage } from '../lib/format';
 import { IconButton } from './Ui';
 
@@ -11,12 +12,23 @@ export function PreviewFileActions({
   onError: (message: string) => void;
   onChooseApplication: () => void;
 }) {
+  const [copiedPath, setCopiedPath] = useState('');
+  useEffect(() => setCopiedPath(''), [path]);
   return <div className="compare-preview__actions">
-    <IconButton label="在文件管理器中显示" onClick={() => void window.photography.showInFolder(path)}>
+    <IconButton label="在文件管理器中显示" onClick={() => {
+      onError('');
+      void window.photography.showInFolder(path).catch((error) => onError(`无法定位文件：${errorMessage(error)}`));
+    }}>
       <FolderSearch size={17} />
     </IconButton>
-    <IconButton label="复制路径" onClick={() => void window.photography.copyPath(path)}>
-      <Copy size={17} />
+    <IconButton label={copiedPath === path ? '已复制路径' : '复制路径'} onClick={() => {
+      onError('');
+      setCopiedPath('');
+      void window.photography.copyPath(path)
+        .then(() => setCopiedPath(path))
+        .catch((error) => onError(`复制路径失败：${errorMessage(error)}`));
+    }}>
+      {copiedPath === path ? <Check size={17} /> : <Copy size={17} />}
     </IconButton>
     <span className="compare-preview__action-divider" aria-hidden="true" />
     <IconButton label="用默认应用打开" onClick={() => {

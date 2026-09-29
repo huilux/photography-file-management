@@ -16,7 +16,7 @@ import type {
   ImportProgress,
   ImportRecoverySummary,
 } from '../../../shared/contracts';
-import { formatBytes } from '../../lib/format';
+import { errorMessage, formatBytes } from '../../lib/format';
 import { Button, Notice, Spinner } from '../Ui';
 
 function formatDuration(seconds: number): string {
@@ -50,18 +50,29 @@ export function ImportExecutionStep({
   recoverySummary: ImportRecoverySummary | null;
   stopping: boolean;
   onStop: () => void;
-  onOpenDestination: (destinationRoot: string) => void;
+  onOpenDestination: (destinationRoot: string) => Promise<string>;
   onOpenClassification: (destinationRoot: string) => void;
   onReplan: () => void;
 }) {
   const [accepted, setAccepted] = useState(false);
   const [handedOff, setHandedOff] = useState(false);
+  const [openError, setOpenError] = useState('');
   const resultRef = useRef<HTMLElement>(null);
   useEffect(() => {
     setAccepted(false);
     setHandedOff(false);
+    setOpenError('');
     if (result) resultRef.current?.focus();
   }, [result]);
+  async function openDestination(directory: string) {
+    setOpenError('');
+    try {
+      const message = await onOpenDestination(directory);
+      if (message) setOpenError(`无法打开批次目录：${message}`);
+    } catch (caught) {
+      setOpenError(`无法打开批次目录：${errorMessage(caught)}`);
+    }
+  }
   const eta = useMemo(() => {
     if (!progress?.bytesPerSecond || progress.bytesPerSecond <= 0) return '计算中';
     return formatDuration((progress.totalBytes - progress.copiedBytes) / progress.bytesPerSecond);
@@ -152,12 +163,13 @@ export function ImportExecutionStep({
           <Button tone="secondary" onClick={() => setAccepted(true)}><CopyCheck size={17} />接受当前结果</Button>
         </div>
       ) : null}
+      {openError ? <Notice tone="danger">{openError}</Notice> : null}
       <footer>
         {result.status === 'blocked' ? (
           <Button tone="secondary" onClick={onReplan}><RefreshCw size={17} />返回挑选并重新检查</Button>
         ) : null}
         {result.destinationRoot ? (
-          <Button tone="quiet" onClick={() => onOpenDestination(result.destinationRoot)}><FolderOpen size={17} />打开批次目录</Button>
+          <Button tone="quiet" onClick={() => void openDestination(result.destinationRoot)}><FolderOpen size={17} />打开批次目录</Button>
         ) : null}
         {canHandoff ? (
           <Button
