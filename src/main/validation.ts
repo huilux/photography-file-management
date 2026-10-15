@@ -137,6 +137,7 @@ export const thumbnailRequestSchema = z
   .object({
     path: absolutePathSchema,
     size: z.number().int().min(96).max(2048).default(480),
+    regenerate: z.boolean().optional(),
   })
   .strict();
 

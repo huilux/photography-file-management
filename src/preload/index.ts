@@ -19,8 +19,8 @@ const api: PhotographyApi = {
   reconcileDelete: (request) => ipcRenderer.invoke(IPC.reconcileDelete, request),
   listDirectory: (directory, sidecarExtensions) =>
     ipcRenderer.invoke(IPC.browserList, { directory, sidecarExtensions }),
-  getThumbnail: (path, size = 480) =>
-    ipcRenderer.invoke(IPC.mediaThumbnail, { path, size }),
+  getThumbnail: (path, size = 480, regenerate = false) =>
+    ipcRenderer.invoke(IPC.mediaThumbnail, { path, size, regenerate }),
   getMetadata: (path) => ipcRenderer.invoke(IPC.mediaMetadata, { path }),
   detectExtensions: (request) => ipcRenderer.invoke(IPC.extensionsDetect, request),
   scanSourceFolders: (request) =>

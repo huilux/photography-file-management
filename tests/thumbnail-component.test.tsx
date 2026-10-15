@@ -118,3 +118,42 @@ test('an unavailable renderer result does not poison later remounts', async () =
   expect(window.photography.getThumbnail).toHaveBeenCalledTimes(2);
   expect(document.querySelector('img')).not.toBeNull();
 });
+
+test('a failed preview exposes a disabled-while-running regeneration action and its cause', async () => {
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: null, width: null, height: null, source: 'unavailable', message: '读取工具暂不可用' });
+  await mount(<Thumbnail path="/retry-preview.jpg" kind="image" retryable />);
+  expect(document.body.textContent).toContain('读取工具暂不可用');
+  let finish!: (result: Awaited<ReturnType<typeof window.photography.getThumbnail>>) => void;
+  vi.mocked(window.photography.getThumbnail).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const retry = document.querySelector<HTMLButtonElement>('button[aria-label="重新生成预览"]');
+  expect(retry).not.toBeNull();
+  await act(async () => retry!.click());
+  expect(window.photography.getThumbnail).toHaveBeenLastCalledWith('/retry-preview.jpg', 480, true);
+  expect(retry?.disabled).toBe(true);
+  await act(async () => finish({ dataUrl: 'data:image/jpeg;base64,NEW', width: 10, height: 10, source: 'cache' }));
+  expect(document.querySelector('button[aria-label="重新生成预览"]')).toBeNull();
+  expect(document.querySelector('img')).not.toBeNull();
+});
+
+test('cached image decode errors provide regeneration and never add nested card buttons', async () => {
+  await mount(<Thumbnail path="/decode-failed.jpg" kind="image" retryable />);
+  await act(async () => document.querySelector('img')!.dispatchEvent(new Event('error')));
+  expect(document.querySelector('button[aria-label="重新生成预览"]')).not.toBeNull();
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: null, width: null, height: null, source: 'unavailable' });
+  await mount(<button aria-label="素材卡片"><Thumbnail path="/nested-failure.jpg" kind="image" /></button>);
+  expect(document.querySelector('button[aria-label="素材卡片"] button')).toBeNull();
+});
+
+test('a late regeneration response cannot replace a newly selected file', async () => {
+  const root = createRoot(document.body.appendChild(document.createElement('div'))); roots.push(root);
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: null, width: null, height: null, source: 'unavailable' });
+  await act(async () => root.render(<Thumbnail path="/old-retry-file.jpg" kind="image" retryable />));
+  let finish!: (result: Awaited<ReturnType<typeof window.photography.getThumbnail>>) => void;
+  vi.mocked(window.photography.getThumbnail).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="重新生成预览"]')!.click());
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: 'data:image/jpeg;base64,NEWFILE', width: 10, height: 10, source: 'cache' });
+  await act(async () => root.render(<Thumbnail path="/new-retry-file.jpg" kind="image" retryable />));
+  await act(async () => finish({ dataUrl: 'data:image/jpeg;base64,OLDFILE', width: 10, height: 10, source: 'cache' }));
+  expect(document.querySelector('img')?.getAttribute('src')).toContain('NEWFILE');
+  expect(window.photography.getThumbnail).toHaveBeenLastCalledWith('/new-retry-file.jpg', 480);
+});

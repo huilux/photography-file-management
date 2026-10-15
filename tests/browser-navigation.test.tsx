@@ -82,6 +82,19 @@ test('刷新同路径素材会按最新文件身份更新预览，保留当前�
   expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe(source.name);
 });
 
+test('检查器重新生成预览只重试当前素材，不打开大图或改变选择', async () => {
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: null, width: null, height: null, source: 'unavailable', message: '读取暂时失败' });
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: 'data:image/jpeg;base64,FRESH', width: 10, height: 10, source: 'cache' });
+  const retry = document.querySelector<HTMLButtonElement>('.media-inspector button[aria-label="重新生成预览"]');
+  expect(retry).not.toBeNull();
+  await act(async () => { retry!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); retry!.click(); });
+  expect(document.querySelector('.file-preview-dialog')).toBeNull();
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('a.jpg');
+  expect(window.photography.getThumbnail).toHaveBeenLastCalledWith('/photos/a.jpg', 760, true);
+  expect(document.querySelector('.media-inspector img')?.getAttribute('src')).toContain('FRESH');
+});
+
 test('浏览起点选择框失败时空页面显示原因', async () => {
   const emptyPreferences = { ...preferences, browser: { ...preferences.browser, root: undefined, currentDirectory: undefined } } as AppPreferences;
   window.photography.chooseDirectory = vi.fn().mockRejectedValue(new Error('设备已断开'));

@@ -142,3 +142,35 @@ test('a file changing during generation cannot publish the obsolete preview', as
   expect(await svc.getThumbnail(file, 256)).toMatchObject({ dataUrl: null, source: 'unavailable', message: expect.stringContaining('变化') });
   expect((await svc.getThumbnail(file, 256)).dataUrl).toContain('base64');
 });
+
+test('explicit regeneration bypasses an unchanged source failure cache', async () => {
+  const dir = await tmp(); const file = await writeImage(dir, 'retry.png');
+  const render = vi.fn(renderThumbnail).mockRejectedValueOnce(new Error('decoder temporarily unavailable'));
+  const svc = service(dir, render);
+  expect((await svc.getThumbnail(file, 256)).dataUrl).toBeNull();
+  expect((await svc.getThumbnail(file, 256)).dataUrl).toBeNull();
+  expect(render).toHaveBeenCalledOnce();
+  expect((await svc.getThumbnail(file, 256, true)).dataUrl).toContain('base64');
+  expect((await svc.getThumbnail(file, 256)).dataUrl).toContain('base64');
+  expect(render).toHaveBeenCalledTimes(2);
+});
+
+test('regeneration waits for an existing read and concurrent retries share one new render', async () => {
+  const dir = await tmp(); const file = await writeImage(dir, 'queued-retry.png');
+  let release!: () => void;
+  const render = vi.fn(renderThumbnail).mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => { release = resolve; });
+    throw new Error('transient failure');
+  });
+  const svc = service(dir, render);
+  const ordinary = svc.getThumbnail(file, 256);
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  const retry = svc.getThumbnail(file, 256, true);
+  const anotherRetry = svc.getThumbnail(file, 256, true);
+  release();
+  const [old, fresh, shared] = await Promise.all([ordinary, retry, anotherRetry]);
+  expect(old.dataUrl).toBeNull();
+  expect(fresh.dataUrl).toContain('base64');
+  expect(shared.dataUrl).toBe(fresh.dataUrl);
+  expect(render).toHaveBeenCalledTimes(2);
+});

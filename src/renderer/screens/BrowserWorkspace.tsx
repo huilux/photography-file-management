@@ -803,7 +803,7 @@ export function BrowserWorkspace({
           {selected ? (
             <>
               <div className="media-inspector__preview" onDoubleClick={() => setPreviewPath(selected.path)}>
-                <Thumbnail path={selected.path} kind={selected.kind} identity={selected.identity} ctimeMs={selected.ctimeMs} size={760} alt={selected.name} />
+                <Thumbnail path={selected.path} kind={selected.kind} identity={selected.identity} ctimeMs={selected.ctimeMs} size={760} alt={selected.name} retryable />
                 <IconButton label="全窗口预览" onClick={() => setPreviewPath(selected.path)}>
                   <Maximize2 size={17} />
                 </IconButton>

@@ -1169,6 +1169,18 @@ select:focus {
   height: 24px;
 }
 
+.thumbnail-placeholder__reason {
+  max-width: min(420px, calc(100% - 24px));
+  max-height: 4.5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  letter-spacing: normal;
+  text-align: center;
+}
+
 .format-stamp {
   display: inline-flex;
   align-items: center;
@@ -6397,6 +6409,16 @@ button.diff-file:hover {
   left: 50%;
   width: 100cqh;
   height: 100cqw;
+}
+
+/* Keep failure actions upright and reachable while preserving the image view. */
+.compare-preview__media:has(> .thumbnail-placeholder) {
+  transform: none !important;
+}
+.compare-preview__panel.is-compact > .compare-preview__canvas .compare-preview__media.is-quarter-turn:has(> .thumbnail-placeholder) {
+  inset: 0;
+  width: auto;
+  height: auto;
 }
 .compare-preview__panel.is-compact > .preview-inspector {
   grid-column: 2;

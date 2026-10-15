@@ -18,7 +18,7 @@ export function bucketFor(size: number): ThumbnailBucket {
 export type CacheLookup =
   | { kind: 'hit'; dataUrl: string; width: number; height: number }
   | { kind: 'upscale-source'; buffer: Buffer; width: number; height: number }
-  | { kind: 'fail' }
+  | { kind: 'fail'; reason?: string }
   | { kind: 'miss' };
 
 export interface ThumbnailSourceIdentity extends FileIdentity {
@@ -108,7 +108,7 @@ export function createThumbnailCache(cacheDirectory: string): ThumbnailCache {
       if (fail) {
         const fresh = Date.now() - new Date(fail.createdAt).getTime() < FAIL_TTL_MS;
         const sameFile = sameThumbnailSource(fail, stats);
-        if (fresh && sameFile) return { kind: 'fail' };
+        if (fresh && sameFile) return { kind: 'fail', reason: typeof fail.reason === 'string' ? fail.reason : undefined };
         await fs.unlink(failPath(key, bucket)).catch(SWALLOW);
       }
 

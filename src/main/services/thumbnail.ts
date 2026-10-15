@@ -22,7 +22,7 @@ export interface ThumbnailDeps {
 }
 
 export interface ThumbnailService {
-  getThumbnail(filePath: string, size: number): Promise<ThumbnailResult>;
+  getThumbnail(filePath: string, size: number, regenerate?: boolean): Promise<ThumbnailResult>;
 }
 
 const UNAVAILABLE: ThumbnailResult = {
@@ -81,16 +81,17 @@ async function embeddedRawPreview(filePath: string): Promise<Buffer | null> {
 export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
   const { cache, queue } = deps;
   const render = deps.render ?? renderThumbnail;
-  const pending = new Map<string, Promise<ThumbnailResult>>();
+  const pending = new Map<string, { promise: Promise<ThumbnailResult>; regenerate: boolean }>();
 
   async function produce(
     filePath: string,
     bucket: ThumbnailBucket,
     stats: ThumbnailSourceIdentity,
+    regenerate: boolean,
   ): Promise<ThumbnailResult> {
-    const lookup = await cache.read(filePath, bucket, stats);
+    const lookup = regenerate ? { kind: 'miss' as const } : await cache.read(filePath, bucket, stats);
 
-    if (lookup.kind === 'fail') return UNAVAILABLE;
+    if (lookup.kind === 'fail') return { ...UNAVAILABLE, message: lookup.reason ?? UNAVAILABLE.message };
 
     if (lookup.kind === 'hit') {
       return {
@@ -110,6 +111,7 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
     //     never return the oversized buffer directly.
     let source: string | Buffer | null = null;
     let semanticSource: ThumbnailResult['source'] = 'cache';
+    let failureReason = UNAVAILABLE.message!;
 
     if (lookup.kind === 'upscale-source') {
       source = lookup.buffer;
@@ -122,19 +124,21 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
       } else if (kind === 'raw') {
         source = await embeddedRawPreview(filePath);
         semanticSource = 'embedded-preview';
+        failureReason = '未能读取 RAW 内嵌预览，请确认文件和读取工具可用。';
       } else if (kind === 'video') {
         try {
           source = await ffmpegPoster(filePath, bucket);
           semanticSource = 'video-poster';
-        } catch {
+        } catch (error) {
           source = null;
+          failureReason = `无法生成视频预览：${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
         }
       }
     }
 
     if (!source) {
-      await cache.writeFail(filePath, bucket, 'no source', stats);
-      return UNAVAILABLE;
+      await cache.writeFail(filePath, bucket, failureReason, stats);
+      return { ...UNAVAILABLE, message: failureReason };
     }
 
     try {
@@ -147,36 +151,35 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
         source: semanticSource,
       };
     } catch (error) {
-      await cache.writeFail(
-        filePath,
-        bucket,
-        error instanceof Error ? error.message : String(error),
-        stats,
-      );
-      return UNAVAILABLE;
+      const message = `无法生成预览：${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
+      await cache.writeFail(filePath, bucket, message, stats);
+      return { ...UNAVAILABLE, message };
     }
   }
 
   return {
-    getThumbnail(filePath, size) {
+    getThumbnail(filePath, size, regenerate = false) {
       const bucket = bucketFor(size);
       const key = `${path.resolve(filePath)}:${bucket}`;
       const existing = pending.get(key);
-      if (existing) return existing;
+      if (existing && (!regenerate || existing.regenerate)) return existing.promise;
       // Separate buckets have separate cache files. Do not make a full preview
       // wait for this file's small thumbnail at the back of the folder queue.
-      const next = queue.run(async () => {
+      const run = () => queue.run(async () => {
         const stats = await assertRealFile(filePath);
-        const result = await produce(filePath, bucket, stats);
+        const result = await produce(filePath, bucket, stats, regenerate);
         const after = await assertRealFile(filePath);
         return sameThumbnailSource(stats, after) ? result : {
           ...UNAVAILABLE, message: '文件在生成预览期间发生变化，请重新读取或重试。',
         };
       }, bucket === 2048 ? 2 : bucket === 1024 ? 1 : 0);
+      // Serialize an explicit rebuild after an ordinary read so cached failures
+      // cannot satisfy the retry and cache files for one bucket never race.
+      const next = existing ? existing.promise.catch(() => undefined).then(run) : run();
       const settled = next.finally(() => {
-        if (pending.get(key) === settled) pending.delete(key);
+        if (pending.get(key)?.promise === settled) pending.delete(key);
       });
-      pending.set(key, settled);
+      pending.set(key, { promise: settled, regenerate });
       return settled;
     },
   };

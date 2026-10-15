@@ -604,7 +604,7 @@ export interface PhotographyApi {
   reconcile(request: ReconcileRequest): Promise<ReconcileResult>;
   reconcileDelete(request: ReconcileDeleteRequest): Promise<ReconcileDeleteResult>;
   listDirectory(directory: string, sidecarExtensions: string[]): Promise<DirectoryListing>;
-  getThumbnail(path: string, size?: number): Promise<ThumbnailResult>;
+  getThumbnail(path: string, size?: number, regenerate?: boolean): Promise<ThumbnailResult>;
   getMetadata(path: string): Promise<MediaMetadata>;
   detectExtensions(request: DetectExtensionsRequest): Promise<DetectExtensionsResult>;
   scanSourceFolders(request: ScanSourceFoldersRequest): Promise<ScanSourceFoldersResult>;
