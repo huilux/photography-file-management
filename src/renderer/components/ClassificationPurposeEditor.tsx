@@ -14,7 +14,7 @@ const captureTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
 
 function captureCacheKey(file: BrowserFile): string {
   const { dev, ino, size, mtimeMs } = file.identity;
-  return `${file.path}\0${dev}:${ino}:${size}:${mtimeMs}`;
+  return `${file.path}\0${dev}:${ino}:${size}:${mtimeMs}:${file.ctimeMs ?? ''}`;
 }
 
 export function ClassificationPurposeEditor({ root, directory, selectedFolders, sidecarExtensions, assignments, groups, config, onAssignments, onGroups, includeRootFiles = true, exclusions = [], initialSortField = 'name', initialSortDirection = 'desc', initialTimeLapseLayout = 'preserve', onSortFieldChange, onSortDirectionChange, onTimeLapseLayoutChange, captureTimeCache }: {
@@ -53,6 +53,11 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   const cache = captureTimeCache ?? localCaptureTimeCache.current;
   const [times, setTimes] = useState<Record<string, number | null>>({});
   const [readingTimes, setReadingTimes] = useState(false);
+  const [captureErrors, setCaptureErrors] = useState<Record<string, string>>({});
+  const [captureAttempt, setCaptureAttempt] = useState(0);
+  const [captureProgress, setCaptureProgress] = useState({ completed: 0, total: 0 });
+  const captureRetryPaths = useRef<Set<string> | null>(null);
+  const captureBusy = useRef(false);
   const [page, setPage] = useState(0);
   const [preview, setPreview] = useState<string | null>(null);
   const [editingGroup, setEditingGroup] = useState<string | null>(null);
@@ -73,7 +78,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   useEffect(() => {
     if (!showFiles) return;
     let active = true;
-    setLoading(true); setLoaded(false); setFileError(''); setTimes({}); setPage(0); anchor.current = undefined; setPreview(null);
+    setLoading(true); setLoaded(false); setFileError(''); setTimes({}); setCaptureErrors({}); captureRetryPaths.current = null; setPage(0); anchor.current = undefined; setPreview(null);
     void window.photography.listDirectory(directory, sidecarExtensions).then((result) => {
       if (!active) return;
       const files = result.files.filter((file) => !file.name.startsWith('.'));
@@ -91,10 +96,13 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   }, [directory, sidecarExtensions, showFiles]);
 
   useEffect(() => {
-    if (sort !== 'capture' || !loaded || !showFiles) { setReadingTimes(false); return; }
+    if (sort !== 'capture' || !loaded || !showFiles) { setReadingTimes(false); captureBusy.current = false; captureRetryPaths.current = null; return; }
     let active = true; let index = 0;
     const values: Record<string, number | null> = { ...times };
+    const errors = { ...captureErrors };
+    const retryPaths = captureRetryPaths.current;
     const pending = listing.filter((file) => {
+      if (retryPaths) return retryPaths.has(file.path);
       if (file.path in values) return false;
       const key = captureCacheKey(file);
       if (cache.has(key)) { values[file.path] = cache.get(key)!; return false; }
@@ -105,26 +113,58 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
       setReadingTimes(false); return;
     }
     setReadingTimes(true);
+    captureBusy.current = true;
+    let completed = 0;
+    let lastProgressAt = performance.now();
+    setCaptureProgress({ completed, total: pending.length });
     const worker = async () => {
       while (active && index < pending.length) {
         const file = pending[index++];
         try {
           const metadata = await window.photography.getMetadata(file.path);
+          if (!active) return;
           const raw = metadata.summary.find((item) => item.label === '拍摄时间')?.value;
           const value = raw ? new Date(raw.replace(/^(\d{4}):(\d{2}):(\d{2})/u, '$1-$2-$3')).getTime() : NaN;
-          values[file.path] = Number.isFinite(value) ? value : null;
+          const captured = Number.isFinite(value) ? value : null;
+          values[file.path] = metadata.warning ? captured ?? values[file.path] ?? null : captured;
           const key = captureCacheKey(file);
           cache.delete(key);
-          cache.set(key, values[file.path]);
-          if (cache.size > 8_000) cache.delete(cache.keys().next().value!);
-        } catch { values[file.path] = null; }
+          if (metadata.warning) errors[file.path] = metadata.warning;
+          else {
+            delete errors[file.path];
+            cache.set(key, values[file.path]);
+            if (cache.size > 8_000) cache.delete(cache.keys().next().value!);
+          }
+        } catch (caught) {
+          if (!active) return;
+          values[file.path] = values[file.path] ?? null;
+          errors[file.path] = errorMessage(caught);
+          cache.delete(captureCacheKey(file));
+        }
+        completed += 1;
+        if (active && (completed === pending.length || performance.now() - lastProgressAt >= 100)) {
+          lastProgressAt = performance.now();
+          setCaptureProgress({ completed, total: pending.length });
+        }
       }
     };
     void Promise.all([worker(), worker(), worker(), worker()]).then(() => {
-      if (active) { setTimes(values); setReadingTimes(false); setPage(0); anchor.current = undefined; }
+      if (active) {
+        captureRetryPaths.current = null; captureBusy.current = false;
+        setTimes(values); setCaptureErrors(errors); setReadingTimes(false);
+        if (!retryPaths) { setPage(0); anchor.current = undefined; }
+      }
     });
-    return () => { active = false; };
-  }, [sort, listing, loaded, showFiles, times, cache]);
+    return () => { active = false; captureBusy.current = false; };
+  }, [sort, listing, loaded, showFiles, times, cache, captureAttempt]);
+
+  const failedCapturePaths = listing.filter((file) => file.path in captureErrors).map((file) => file.path);
+  function retryCaptureTimes() {
+    if (captureBusy.current || failedCapturePaths.length === 0) return;
+    captureBusy.current = true;
+    captureRetryPaths.current = new Set(failedCapturePaths);
+    setReadingTimes(true); setCaptureAttempt((attempt) => attempt + 1);
+  }
 
   const captureReady = listing.every((file) => file.path in times);
   const ordered = useMemo(() => [...listing].sort((a, b) => {
@@ -226,7 +266,14 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
           <Button tone="quiet" disabled={loading || !loaded} onClick={() => { setChosen(new Set(eligiblePaths)); setScope('files'); }}>全选本层文件</Button><Button tone="quiet" onClick={() => { setChosen(new Set()); anchor.current = undefined; }}>清空选择</Button>
         </div><p>已选 {selectedFiles.length} / {listing.length} · 点击缩略图预览，勾选文件可单独修改用途；Shift 连选。附属文件跟随主体。</p>
         {scope === 'files' ? <p>未选文件仍按原用途处理；需要留在原位时，将它们设为“暂不处理”。切换目录会清空尚未应用的选择，已应用的用途会保留。</p> : null}
-        {readingTimes ? <Spinner label={`正在读取拍摄时间；期间按修改时间${sortDirection === 'desc' ? '倒序' : '正序'}显示，仍可选择文件`} /> : null}
+        {readingTimes ? <Spinner label={`${captureRetryPaths.current ? '正在重试拍摄时间' : '正在读取拍摄时间'} ${captureProgress.completed} / ${captureProgress.total}${captureReady ? '；保留当前顺序，完成后统一排序' : `；期间按修改时间${sortDirection === 'desc' ? '倒序' : '正序'}显示，仍可选择文件`}`} /> : null}
+        {sort === 'capture' && failedCapturePaths.length > 0 ? <div role="status" aria-live="polite"><Notice tone="warning">
+          <div className="metadata-read-warning">
+            <span>{failedCapturePaths.length} 个文件的拍摄时间读取失败；可重试后再按时间选择素材。</span>
+            <span>{[...new Set(failedCapturePaths.map((filePath) => captureErrors[filePath]))].slice(0, 3).join('；')}</span>
+            <Button tone="quiet" disabled={readingTimes} onClick={retryCaptureTimes}>重试未读取的拍摄时间</Button>
+          </div>
+        </Notice></div> : null}
         {sort === 'capture' ? <small>无拍摄时间的文件排在末尾，按文件名排序。</small> : null}
         <div className="purpose-file-grid">{ordered.slice(page * 60, page * 60 + 60).map((file) => {
           const role = resolveClassificationPurpose(root, directory, file.path, assignments, config);
@@ -234,7 +281,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
             <button type="button" aria-label={`预览 ${file.name}`} onClick={() => setPreview(file.path)}><Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={160} lazy /><span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span></button>
             <label><input type="checkbox" aria-label={`选择文件 ${file.name}`} checked={selectedFiles.includes(file.path)} disabled={effectiveExclusions.has(file.extension)} onClick={(event) => { toggleFile(file.path, event.shiftKey); }} onChange={() => {}} /><span title={file.path}>{file.name}</span></label>
             <small title={effectiveExclusions.has(file.extension) ? '后缀已排除，保持原位' : role.reason}>{effectiveExclusions.has(file.extension) ? '已排除' : role.purpose === 'timelapse' ? groups.find((item) => item.id === role.timeLapseGroupId)?.name : PURPOSE_LABELS[role.purpose]}</small>
-            {sort === 'capture' ? <small>{!captureReady ? '读取拍摄时间中' : times[file.path] == null ? '无拍摄时间' : captureTimeFormatter.format(times[file.path]!)}</small> : null}
+            {sort === 'capture' ? <small title={captureErrors[file.path]}>{!captureReady ? '读取拍摄时间中' : captureErrors[file.path] ? `拍摄时间读取失败${times[file.path] == null ? '' : ` · ${captureTimeFormatter.format(times[file.path]!)}`}` : times[file.path] == null ? '无拍摄时间' : captureTimeFormatter.format(times[file.path]!)}</small> : null}
           </div>;
         })}</div>
         {ordered.length > 60 ? <div className="purpose-file-tools"><Button tone="quiet" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</Button><span>{page + 1} / {Math.ceil(ordered.length / 60)}</span><Button tone="quiet" disabled={(page + 1) * 60 >= ordered.length} onClick={() => setPage(page + 1)}>下一页</Button></div> : null}</> : <p className="purpose-files__empty">本层没有文件。点击左侧子文件夹名称查看其中的文件。</p>}
