@@ -467,6 +467,27 @@ test('双图共用右侧信息栏，可切换 A/B 并收起', async () => {
   expect(document.querySelectorAll('.compare-preview__canvas')).toHaveLength(2);
 });
 
+test('大图对比只重试当前侧失败的元数据，保留另一侧和缩放视图', async () => {
+  await loadMultipleFiles();
+  await click(button('全部'));
+  let failA = true;
+  vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => {
+    if (filePath.startsWith('/a/') && failA) { failA = false; throw new Error('A 侧读取失败'); }
+    return { path: filePath, source: 'exiv2', fields: [], summary: [{ group: '拍摄', label: '相机', value: filePath.startsWith('/a/') ? '相机 A' : '相机 B' }] };
+  });
+  const card = document.querySelector('strong[title="MATCHED.JPG"]')!.closest('button')!;
+  await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('A 侧读取失败');
+  await click(button('100%'));
+  await click(button('重试读取元数据'));
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('相机 A');
+  expect(document.querySelectorAll('.compare-preview__media--actual')).toHaveLength(2);
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.filter(([filePath]) => filePath === '/b/MATCHED.RW2')).toHaveLength(1);
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.filter(([filePath]) => filePath === '/a/MATCHED.JPG')).toHaveLength(2);
+  await click(button('目录 B'));
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('相机 B');
+});
+
 
 test('对账结果不为视口外卡片提交缩略图任务', async () => {
   vi.mocked(window.photography.getThumbnail).mockClear();

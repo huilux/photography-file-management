@@ -25,6 +25,8 @@ export function PreviewPanel({
   label,
   file,
   metadata,
+  metadataLoading,
+  onRetryMetadata,
   view,
   onViewChange,
   externalInspector = false,
@@ -39,6 +41,8 @@ export function PreviewPanel({
   onClose?: () => void;
   file?: FileDescriptor;
   metadata: MediaMetadata | null;
+  metadataLoading?: boolean;
+  onRetryMetadata?: () => void;
   view: CompareView;
   onViewChange: (updater: (current: CompareView) => CompareView) => void;
 }) {
@@ -152,7 +156,7 @@ export function PreviewPanel({
         {onClose ? <IconButton label="关闭快速预览" onClick={onClose}><X size={19} /></IconButton> : null}
       </div>
       {openError ? <div className="preview-open-error" role="alert"><Notice tone="danger">{openError}</Notice></div> : null}
-      {!externalInspector && showInspector ? <MetadataInspector file={file} metadata={metadata} onClose={() => changeInspectorVisibility(false)} /> : null}
+      {!externalInspector && showInspector ? <MetadataInspector file={file} metadata={metadata} loading={metadataLoading} onRetry={onRetryMetadata} onClose={() => changeInspectorVisibility(false)} /> : null}
       {chooseApplication ? <OpenWithDialog path={file.path} onClose={() => setChooseApplication(false)} /> : null}
     </div>
   );

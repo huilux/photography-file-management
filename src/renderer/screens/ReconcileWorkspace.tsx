@@ -28,7 +28,6 @@ import {
 import type {
   AppPreferences,
   FileDescriptor,
-  MediaMetadata,
   ReconcileDeleteRequest,
   ReconcileResult,
   ReconcileRow,
@@ -36,6 +35,7 @@ import type {
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
 import { MetadataInspector } from '../components/MetadataInspector';
+import { useFileMetadata } from '../lib/use-file-metadata';
 import { PreviewPanel, initialCompareView, type CompareView } from '../components/PreviewPanel';
 import { DirectoryExtensions } from '../components/DirectoryExtensions';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
@@ -375,8 +375,8 @@ function ComparePreview({
 }) {
   const fileA = row.filesA.find((file) => file.path === initialPath) ?? row.filesA[0];
   const fileB = row.filesB.find((file) => file.path === initialPath) ?? row.filesB[0];
-  const [metadataA, setMetadataA] = useState<MediaMetadata | null>(null);
-  const [metadataB, setMetadataB] = useState<MediaMetadata | null>(null);
+  const metadataA = useFileMetadata(fileA?.path);
+  const metadataB = useFileMetadata(fileB?.path);
   const [showInspector, setShowInspector] = useState(true);
   const [inspectorSide, setInspectorSide] = useState<'A' | 'B'>(fileB?.path === initialPath || !fileA ? 'B' : 'A');
   const [synchronized, setSynchronized] = useState(true);
@@ -384,6 +384,7 @@ function ComparePreview({
     A: initialCompareView(),
     B: initialCompareView(),
   });
+  const inspectorMetadata = inspectorSide === 'A' ? metadataA : metadataB;
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -405,23 +406,6 @@ function ComparePreview({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [onClose]);
-
-  useEffect(() => {
-    let active = true;
-    if (fileA) {
-      void window.photography.getMetadata(fileA.path).then((value) => {
-        if (active) setMetadataA(value);
-      }).catch((error) => { if (active) setMetadataA({ path: fileA.path, summary: [], fields: [], source: 'filesystem', warning: errorMessage(error) }); });
-    }
-    if (fileB) {
-      void window.photography.getMetadata(fileB.path).then((value) => {
-        if (active) setMetadataB(value);
-      }).catch((error) => { if (active) setMetadataB({ path: fileB.path, summary: [], fields: [], source: 'filesystem', warning: errorMessage(error) }); });
-    }
-    return () => {
-      active = false;
-    };
-  }, [fileA, fileB]);
 
   function updateView(
     side: 'A' | 'B',
@@ -486,7 +470,7 @@ function ComparePreview({
           externalInspector
           label="A"
           file={fileA}
-          metadata={metadataA}
+          metadata={metadataA.metadata}
           view={views.A}
           onViewChange={(updater) => updateView('A', updater)}
         />
@@ -494,11 +478,14 @@ function ComparePreview({
           externalInspector
           label="B"
           file={fileB}
-          metadata={metadataB}
+          metadata={metadataB.metadata}
           view={views.B}
           onViewChange={(updater) => updateView('B', updater)}
         />
-        {showInspector ? <MetadataInspector file={inspectorSide === 'A' ? fileA : fileB} metadata={inspectorSide === 'A' ? metadataA : metadataB} onClose={() => setShowInspector(false)}>
+        {showInspector ? <MetadataInspector file={inspectorSide === 'A' ? fileA : fileB}
+          metadata={inspectorMetadata.metadata}
+          loading={inspectorMetadata.loading}
+          onRetry={inspectorMetadata.retry} onClose={() => setShowInspector(false)}>
           <div className="preview-inspector__sides" aria-label="查看哪侧元数据">
             {(['A', 'B'] as const).map((side) => <button key={side} aria-pressed={inspectorSide === side} disabled={side === 'A' ? !fileA : !fileB} onClick={() => setInspectorSide(side)}>目录 {side}</button>)}
           </div>

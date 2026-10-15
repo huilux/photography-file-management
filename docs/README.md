@@ -22,6 +22,7 @@
 - [当前目录元数据筛选](features/browser-metadata-filter/spec.md)：按相机、镜头或 ISO 等可读元数据筛选当前目录。对应[计划](features/browser-metadata-filter/plan.md)和[任务及测试](features/browser-metadata-filter/tasks.md)。
 - [延时组连续编号](features/timelapse-sequence-numbering/spec.md)：跨相机 9999→0001 编号回绕时，按明确的目录顺序生成视频用连续文件名。对应[计划](features/timelapse-sequence-numbering/plan.md)和[任务及测试](features/timelapse-sequence-numbering/tasks.md)。
 - [启动设置恢复](features/preferences-recovery/spec.md)：设置损坏时可重读本地状态，或明确备份原设置后恢复默认值；素材操作恢复优先。对应[计划](features/preferences-recovery/plan.md)和[任务及测试](features/preferences-recovery/tasks.md)。
+- [元数据读取重试](features/metadata-read-retry/spec.md)：检查器和预览可直接重试失败读取，目录筛选只重试未完整读取的文件并修正结果。对应[计划](features/metadata-read-retry/plan.md)和[任务及测试](features/metadata-read-retry/tasks.md)。
 
 ## 决策索引
 

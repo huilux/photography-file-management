@@ -1,0 +1,152 @@
+/** @vitest-environment jsdom */
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { SingleFilePreview } from '../src/renderer/components/SingleFilePreview';
+import { BrowserWorkspace } from '../src/renderer/screens/BrowserWorkspace';
+import type { AppPreferences, BrowserFile, MediaMetadata, PhotographyApi } from '../src/shared/contracts';
+
+const preferences = { browser: { root: '/photos', sortField: 'name', sortDirection: 'asc' }, sidecarExtensions: [] } as unknown as AppPreferences;
+const files: BrowserFile[] = ['one.jpg', 'two.jpg', 'three.jpg'].map((name, index) => ({
+  path: `/photos/${name}`, name, stem: name.slice(0, -4), extension: 'JPG', kind: 'image', size: 10, mtimeMs: 1, sidecars: [],
+  identity: { size: 10, mtimeMs: 1, ino: index + 1, dev: 1 },
+}));
+const details = (filePath: string, value = 'Lumix S5'): MediaMetadata => ({ path: filePath, source: 'exiv2', summary: [{ group: '拍摄', label: '相机', value }], fields: [] });
+const warning = (filePath: string): MediaMetadata => ({ path: filePath, source: 'filesystem', summary: [], fields: [], warning: '元数据工具暂不可用' });
+let root: Root;
+beforeEach(() => {
+  Object.assign(globalThis, {
+    IS_REACT_ACT_ENVIRONMENT: true,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    IntersectionObserver: class { observe() {} disconnect() {} },
+  });
+  window.localStorage.setItem('photography.preview.showInspector', 'true');
+  window.photography = {
+    getMetadata: vi.fn().mockImplementation(async (filePath) => details(filePath)),
+    getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, directories: [], warnings: [] }),
+    updatePreferences: vi.fn().mockResolvedValue(preferences),
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+});
+afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); window.localStorage.clear(); });
+async function clickText(text: string) {
+  const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text);
+  expect(button, `缺少按钮 ${text}`).toBeDefined();
+  await act(async () => button!.click());
+}
+async function query(value: string) {
+  const input = document.querySelector<HTMLInputElement>('[aria-label="元数据筛选"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+async function select(name: string) {
+  const card = [...document.querySelectorAll<HTMLButtonElement>('.media-card')].find((item) => item.querySelector('strong')?.textContent === name);
+  expect(card).toBeDefined();
+  await act(async () => card!.click());
+}
+
+test.each(['rejection', 'warning'])('快速预览可重试 %s，读取期间保留视图并禁用重复请求', async (kind) => {
+  if (kind === 'rejection') vi.mocked(window.photography.getMetadata).mockRejectedValueOnce(new Error('文件暂不可读'));
+  else vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(warning(files[0].path));
+  await act(async () => root.render(<SingleFilePreview file={files[0]} compact />));
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="顺时针旋转 90°"]')!.click());
+  let finish!: (value: MediaMetadata) => void;
+  vi.mocked(window.photography.getMetadata).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await clickText('重试读取元数据');
+  const retry = document.querySelector<HTMLButtonElement>('button[aria-label="重试读取元数据"]');
+  expect(retry?.disabled).toBe(true);
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
+  await act(async () => finish(details(files[0].path)));
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('Lumix S5');
+  expect(document.querySelector('button[aria-label="重试读取元数据"]')).toBeNull();
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(2);
+});
+
+test('旧文件的重试完成后不能覆盖新文件的元数据', async () => {
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(warning(files[0].path));
+  await act(async () => root.render(<SingleFilePreview file={files[0]} compact />));
+  let finish!: (value: MediaMetadata) => void;
+  vi.mocked(window.photography.getMetadata).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await clickText('重试读取元数据');
+  await act(async () => root.render(<SingleFilePreview file={files[1]} compact />));
+  await act(async () => finish(details(files[0].path, '旧相机')));
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('two.jpg');
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).not.toContain('旧相机');
+});
+
+test('浏览检查器重试失败文件不刷新目录或清除选择', async () => {
+  vi.mocked(window.photography.getMetadata).mockRejectedValueOnce(new Error('文件暂不可读'));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('文件暂不可读');
+  await clickText('重试读取元数据');
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('Lumix S5');
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('one.jpg');
+  expect(window.photography.listDirectory).toHaveBeenCalledOnce();
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(2);
+});
+
+test('带错误提示的元数据不会被当作成功缓存，重新选择会重新读取', async () => {
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(warning(files[0].path));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await select('two.jpg');
+  await select('one.jpg');
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.filter(([filePath]) => filePath === files[0].path)).toHaveLength(2);
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('Lumix S5');
+  expect(document.querySelector('.media-inspector')?.textContent).not.toContain('元数据工具暂不可用');
+});
+
+test('目录筛选仅重试读取不完整的文件，更新匹配结果和失败数量', async () => {
+  const attempts = new Map<string, number>();
+  vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => {
+    const attempt = (attempts.get(filePath) ?? 0) + 1; attempts.set(filePath, attempt);
+    if (attempt === 1 && filePath === files[1].path) return warning(filePath);
+    if (attempt === 1 && filePath === files[2].path) throw new Error('断开连接');
+    return details(filePath);
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await query('Lumix');
+  expect(document.body.textContent).toContain('2 个文件的元数据未能完整读取');
+  expect(document.querySelectorAll('.media-card')).toHaveLength(1);
+  await clickText('重试未完整读取的元数据');
+  expect(document.querySelectorAll('.media-card')).toHaveLength(3);
+  expect(document.body.textContent).not.toContain('个文件的元数据未能完整读取');
+  expect(attempts.get(files[0].path)).toBe(1);
+  expect(attempts.get(files[1].path)).toBe(2);
+  expect(attempts.get(files[2].path)).toBe(2);
+});
+
+test('重试目录元数据后修正此前缺失的拍摄时间排序', async () => {
+  const attempts = new Map<string, number>();
+  vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => {
+    const attempt = (attempts.get(filePath) ?? 0) + 1; attempts.set(filePath, attempt);
+    if (filePath === files[0].path && attempt <= 2) return warning(filePath);
+    const result = details(filePath);
+    result.summary.push({ group: '拍摄', label: '拍摄时间', value: filePath === files[0].path ? '2026:01:01 00:00:00' : '2026:01:02 00:00:00' });
+    return result;
+  });
+  const sorted = { ...preferences, browser: { ...preferences.browser, sortField: 'captureTime' as const } };
+  await act(async () => root.render(<BrowserWorkspace preferences={sorted} setPreferences={vi.fn()} />));
+  await query('Lumix');
+  expect(document.body.textContent).toContain('1 个文件的元数据未能完整读取');
+  await clickText('重试未完整读取的元数据');
+  expect([...document.querySelectorAll('.media-card strong')].map((item) => item.textContent)[0]).toBe('one.jpg');
+  expect(document.querySelector('.media-card')?.textContent).not.toContain('无拍摄时间');
+});
+
+test('清除查询后旧的失败项重试不能提交筛选结果', async () => {
+  vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => filePath === files[1].path ? warning(filePath) : details(filePath));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await query('Lumix');
+  let finish!: (value: MediaMetadata) => void;
+  vi.mocked(window.photography.getMetadata).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await clickText('重试未完整读取的元数据');
+  expect(document.body.textContent).toContain('0 / 1');
+  await query('');
+  await act(async () => finish(details(files[1].path)));
+  expect(document.querySelectorAll('.media-card')).toHaveLength(3);
+  expect(document.body.textContent).not.toContain('正在按元数据筛选');
+  expect(document.body.textContent).not.toContain('个文件的元数据未能完整读取');
+});

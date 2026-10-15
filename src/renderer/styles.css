@@ -689,6 +689,13 @@ code {
   margin-top: 8px;
 }
 
+.metadata-read-warning {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
 .startup-state svg {
   margin: 0 auto;
   color: var(--amber);

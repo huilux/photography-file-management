@@ -42,6 +42,7 @@ import type {
 import { Thumbnail } from '../components/Thumbnail';
 import { VirtualMediaGrid } from '../components/VirtualMediaGrid';
 import { MediaPreview } from '../components/MediaPreview';
+import { MetadataReadWarning } from '../components/MetadataReadWarning';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
   errorMessage,
@@ -71,9 +72,13 @@ function captureTimestamp(metadata: MediaMetadata): number | null {
 function MetadataList({
   metadata,
   mode,
+  onRetry,
+  loading,
 }: {
   metadata: MediaMetadata | null;
   mode: 'summary' | 'all';
+  onRetry: () => void;
+  loading: boolean;
 }) {
   if (!metadata) {
     return <div className="inspector-loading"><Spinner label="读取元数据" /></div>;
@@ -81,7 +86,7 @@ function MetadataList({
   const fields = mode === 'summary' ? metadata.summary : metadata.fields;
   return (
     <>
-      {metadata.warning ? <Notice tone="warning">{metadata.warning}</Notice> : null}
+      {metadata.warning ? <MetadataReadWarning warning={metadata.warning} onRetry={onRetry} loading={loading} /> : null}
       <dl className="metadata-list">
         {fields.map((field, index) => (
           <div key={`${field.group}:${field.label}:${index}`}>
@@ -109,6 +114,9 @@ export function BrowserWorkspace({
   const [selectedPath, setSelectedPath] = useState('');
   const [metadata, setMetadata] = useState<MediaMetadata | null>(null);
   const [metadataError, setMetadataError] = useState('');
+  const [metadataLoading, setMetadataLoading] = useState(false);
+  const [metadataAttempt, setMetadataAttempt] = useState(0);
+  const metadataSelection = useRef<{ listing: DirectoryListing | null; path: string }>({ listing: null, path: '' });
   const [metadataMode, setMetadataMode] = useState<'summary' | 'all'>('summary');
   const [sortField, setSortField] = useState<BrowserSortField>(
     preferences.browser.sortField,
@@ -126,7 +134,10 @@ export function BrowserWorkspace({
     query: string;
     paths: Set<string>;
     errors: number;
+    failedPaths: Set<string>;
   } | null>(null);
+  const [metadataFilterAttempt, setMetadataFilterAttempt] = useState(0);
+  const filterRetry = useRef<{ listing: DirectoryListing; query: string; failedPaths: Set<string>; matches: Set<string> } | null>(null);
   const [metadataFilterLoading, setMetadataFilterLoading] = useState(false);
   const [metadataFilterProgress, setMetadataFilterProgress] = useState<{
     listing: DirectoryListing;
@@ -149,7 +160,7 @@ export function BrowserWorkspace({
   const metadataInputRef = useRef<HTMLInputElement>(null);
   const layoutRef = useRef<HTMLDivElement>(null);
   const draggingTreeRef = useRef(false);
-  const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, number | null> }>({ listing: null, values: {} });
+  const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, number | null>; complete: boolean }>({ listing: null, values: {}, complete: false });
   const metadataRequests = useRef<{
     listing: DirectoryListing | null;
     pending: Map<string, Promise<MediaMetadata>>;
@@ -207,7 +218,7 @@ export function BrowserWorkspace({
       request = window.photography.getMetadata(filePath).then((details) => {
         if (metadataRequests.current === cache) {
           cache.pending.delete(filePath);
-          cache.recent.set(filePath, details);
+          if (!details.warning) cache.recent.set(filePath, details);
           if (cache.recent.size > 128) {
             const oldest = cache.recent.keys().next().value;
             if (oldest) cache.recent.delete(oldest);
@@ -343,22 +354,52 @@ export function BrowserWorkspace({
     if (!selectedPath || !listing) {
       setMetadata(null);
       setMetadataError('');
+      setMetadataLoading(false);
+      metadataSelection.current = { listing: null, path: '' };
       return;
     }
-    setMetadata(null);
-    setMetadataError('');
+    if (metadataSelection.current.listing !== listing || metadataSelection.current.path !== selectedPath) {
+      setMetadata(null);
+      setMetadataError('');
+    }
+    metadataSelection.current = { listing, path: selectedPath };
+    setMetadataLoading(true);
     let active = true;
     void getCachedMetadata(selectedPath, listing)
       .then((value) => {
-        if (active) setMetadata(value);
+        if (!active) return;
+        setMetadata(value);
+        setMetadataError('');
+        setMetadataLoading(false);
+        if (!value.warning && captureCache.current.listing === listing) {
+          const timestamp = captureTimestamp(value);
+          captureCache.current.values[selectedPath] = timestamp;
+          if (captureCache.current.complete) setCaptureTimes((current) => current[selectedPath] === timestamp ? current : { ...current, [selectedPath]: timestamp });
+        }
+        setMetadataFilter((current) => {
+          if (!current || current.listing !== listing) return current;
+          const matches = value.summary.some((field) => `${field.label} ${field.value}`.toLocaleLowerCase('zh-CN').includes(current.query));
+          const failed = Boolean(value.warning);
+          if (current.paths.has(selectedPath) === matches && current.failedPaths.has(selectedPath) === failed) return current;
+          const paths = new Set(current.paths);
+          const failedPaths = new Set(current.failedPaths);
+          paths.delete(selectedPath);
+          if (matches) paths.add(selectedPath);
+          if (value.warning) failedPaths.add(selectedPath);
+          else failedPaths.delete(selectedPath);
+          return { ...current, paths, failedPaths, errors: failedPaths.size };
+        });
       })
       .catch((caught) => {
-        if (active) setMetadataError(errorMessage(caught));
+        if (active) {
+          setMetadataError(errorMessage(caught));
+          setMetadataLoading(false);
+        }
       });
     return () => {
       active = false;
     };
-  }, [getCachedMetadata, listing, selectedPath]);
+  }, [getCachedMetadata, listing, selectedPath, metadataAttempt]);
 
   useEffect(() => {
     if (sortField !== 'captureTime' || !listing) {
@@ -368,8 +409,9 @@ export function BrowserWorkspace({
     let active = true;
     let cursor = 0;
     if (captureCache.current.listing !== listing) {
-      captureCache.current = { listing, values: {} };
+      captureCache.current = { listing, values: {}, complete: false };
     }
+    captureCache.current.complete = false;
     const values = captureCache.current.values;
     setCaptureLoading(true);
     const worker = async () => {
@@ -385,6 +427,7 @@ export function BrowserWorkspace({
     };
     void Promise.all(Array.from({ length: 4 }, worker)).then(() => {
       if (active) {
+        captureCache.current.complete = true;
         setCaptureTimes({ ...values });
         setCaptureLoading(false);
       }
@@ -402,32 +445,39 @@ export function BrowserWorkspace({
     }
     let active = true;
     let cursor = 0;
-    let errors = 0;
+    const retry = filterRetry.current?.listing === listing && filterRetry.current.query === query ? filterRetry.current : null;
+    filterRetry.current = null;
+    const files = retry ? listing.files.filter((file) => retry.failedPaths.has(file.path)) : listing.files;
+    const failedPaths = new Set<string>();
     let completed = 0;
     let lastReported = 0;
     let lastReportAt = 0;
-    const paths = new Set<string>();
+    const paths = new Set(retry?.matches);
     setMetadataFilterLoading(true);
-    setMetadataFilterProgress({ listing, query, completed: 0, total: listing.files.length });
+    setMetadataFilterProgress({ listing, query, completed: 0, total: files.length });
     const worker = async () => {
-      while (active && cursor < listing.files.length) {
-        const file = listing.files[cursor++];
+      while (active && cursor < files.length) {
+        const file = files[cursor++];
+        paths.delete(file.path);
         try {
           const details = await getCachedMetadata(file.path, listing);
           if (!active) return;
-          if (details.warning) errors += 1;
+          if (details.warning) failedPaths.add(file.path);
+          if (!details.warning && captureCache.current.listing === listing) {
+            captureCache.current.values[file.path] = captureTimestamp(details);
+          }
           if (details.summary.some((field) =>
             `${field.label} ${field.value}`.toLocaleLowerCase('zh-CN').includes(query))) {
             paths.add(file.path);
           }
         } catch {
-          if (active) errors += 1;
+          if (active) failedPaths.add(file.path);
         } finally {
           if (active) {
             completed += 1;
             const now = Date.now();
-            if (completed === listing.files.length || completed - lastReported >= 16 || now - lastReportAt >= 150) {
-              setMetadataFilterProgress({ listing, query, completed, total: listing.files.length });
+            if (completed === files.length || completed - lastReported >= 16 || now - lastReportAt >= 150) {
+              setMetadataFilterProgress({ listing, query, completed, total: files.length });
               lastReported = completed;
               lastReportAt = now;
             }
@@ -437,11 +487,22 @@ export function BrowserWorkspace({
     };
     void Promise.all(Array.from({ length: 4 }, worker)).then(() => {
       if (!active) return;
-      setMetadataFilter({ listing, query, paths, errors });
+      setMetadataFilter({ listing, query, paths, errors: failedPaths.size, failedPaths });
       setMetadataFilterLoading(false);
+      if (retry && captureCache.current.listing === listing && captureCache.current.complete) {
+        setCaptureTimes({ ...captureCache.current.values });
+      }
     });
     return () => { active = false; };
-  }, [getCachedMetadata, listing, metadataQuery]);
+  }, [getCachedMetadata, listing, metadataQuery, metadataFilterAttempt]);
+
+  function retryIncompleteFilter() {
+    const query = metadataQuery.trim().toLocaleLowerCase('zh-CN');
+    if (!listing || metadataFilterLoading || metadataFilter?.listing !== listing || metadataFilter.query !== query) return;
+    filterRetry.current = { listing, query, failedPaths: new Set(metadataFilter.failedPaths), matches: new Set(metadataFilter.paths) };
+    if (metadataFilter.failedPaths.has(selectedPath)) setMetadataAttempt((current) => current + 1);
+    setMetadataFilterAttempt((current) => current + 1);
+  }
 
   async function chooseRoot() {
     try {
@@ -618,7 +679,10 @@ export function BrowserWorkspace({
       ) : null}
       {captureLoading ? <div className="background-status"><Spinner label="读取当前目录的拍摄时间，完成后统一排序" /></div> : null}
       {metadataFilterQuery && metadataFilter && !metadataFilterPending && metadataFilter.errors > 0 ? (
-        <Notice tone="warning">{metadataFilter.errors} 个文件的元数据未能完整读取，筛选结果可能不完整。</Notice>
+        <Notice tone="warning"><div className="metadata-read-warning">
+          <span>{metadataFilter.errors} 个文件的元数据未能完整读取，筛选结果可能不完整。</span>
+          <Button tone="quiet" onClick={retryIncompleteFilter}>重试未完整读取的元数据</Button>
+        </div></Notice>
       ) : null}
 
       <div ref={layoutRef} className="browser-layout" style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}>
@@ -766,8 +830,8 @@ export function BrowserWorkspace({
               </div>
               <div className="media-inspector__metadata">
                 {metadataError
-                  ? <Notice tone="warning" title="无法读取元数据">{metadataError}</Notice>
-                  : <MetadataList metadata={metadata} mode={metadataMode} />}
+                  ? <MetadataReadWarning warning={metadataError} onRetry={() => setMetadataAttempt((current) => current + 1)} loading={metadataLoading} />
+                  : <MetadataList metadata={metadata} mode={metadataMode} onRetry={() => setMetadataAttempt((current) => current + 1)} loading={metadataLoading} />}
               </div>
             </>
           ) : (

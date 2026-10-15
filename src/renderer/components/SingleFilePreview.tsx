@@ -1,7 +1,7 @@
 import { Maximize2, RotateCcw, RotateCw } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
-import { errorMessage } from '../lib/format';
+import type { FileDescriptor } from '../../shared/contracts';
+import { useFileMetadata } from '../lib/use-file-metadata';
 import { PreviewPanel, initialCompareView } from './PreviewPanel';
 import { Button, IconButton } from './Ui';
 
@@ -18,20 +18,11 @@ export function SingleFilePreview({
   onClose?: () => void;
 }) {
   const [view, setView] = useState(initialCompareView);
-  const [metadata, setMetadata] = useState<MediaMetadata | null>(null);
+  const { metadata, loading: metadataLoading, retry: retryMetadata } = useFileMetadata(file.path);
   const rotate = (degrees: 90 | -90) => setView((current) => ({
     ...initialCompareView('fit'),
     rotation: ((current.rotation + degrees + 360) % 360) as typeof current.rotation,
   }));
-  useEffect(() => {
-    let active = true;
-    void window.photography.getMetadata(file.path).then((value) => {
-      if (active) setMetadata(value);
-    }).catch((error) => {
-      if (active) setMetadata({ path: file.path, summary: [], fields: [], source: 'filesystem', warning: errorMessage(error) });
-    });
-    return () => { active = false; };
-  }, [file.path]);
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       if (document.querySelector('.open-with-overlay') || (event.target instanceof HTMLElement && event.target.matches('input, select, textarea'))) return;
@@ -58,6 +49,8 @@ export function SingleFilePreview({
     <PreviewPanel
       file={file}
       metadata={metadata}
+      metadataLoading={metadataLoading}
+      onRetryMetadata={retryMetadata}
       view={view}
       onViewChange={setView}
       compact={compact}
