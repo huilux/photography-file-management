@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Stats } from 'node:fs';
+import { constants } from 'node:fs';
 import { z } from 'zod';
 import { validateClassificationFolder as validateFolderName } from '../../shared/classification-rules';
 import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, resolveClassificationPurpose, validatePurposeConfig, validateTimeLapseGroups } from '../../shared/classification-purpose';
@@ -47,7 +48,8 @@ interface RecoveryRecord {
   completedMoveIds: string[];
   createdFolders: string[];
   removedSourceFolders: RemovedSourceFolder[];
-  phase: 'moving' | 'rolling-back';
+  phase: 'moving' | 'rolling-back' | 'committed';
+  committedAt?: string;
 }
 
 interface UndoRecord {
@@ -95,7 +97,8 @@ const recoverySchema: z.ZodType<RecoveryRecord> = z.object({
   completedMoveIds: z.array(z.string()),
   createdFolders: z.array(z.string()),
   removedSourceFolders: z.array(removedSourceFolderSchema).default([]),
-  phase: z.enum(['moving', 'rolling-back']),
+  phase: z.enum(['moving', 'rolling-back', 'committed']),
+  committedAt: z.string().optional(),
 });
 
 const undoSchema: z.ZodType<UndoRecord> = z.object({
@@ -919,6 +922,11 @@ export class ClassificationService {
     this.stopRequested = false;
 
     try {
+      if (await pathExists(this.recoveryPath)) {
+        return { status: 'blocked', moved: 0,
+          issues: [issue('blocking', 'changed-since-plan', '存在未处理的归类恢复记录，请先检查恢复状态', this.recoveryPath)],
+          message: '请先处理上次归类的恢复记录' };
+      }
       this.emit({
         operation,
         phase: 'validating',
@@ -1025,20 +1033,19 @@ export class ClassificationService {
         };
       }
 
-      if (operation === 'classify') {
-        const undo: UndoRecord = {
-          version: 1,
-          root,
-          completedAt: new Date().toISOString(),
-          moves,
-          createdFolders: record.createdFolders,
-          removedSourceFolders: record.removedSourceFolders,
-        };
-        await writeJsonAtomic(this.undoPath, undo);
-      } else {
-        await fs.rm(this.undoPath, { force: true });
+      try {
+        await this.syncMovedDirectories(record);
+        record.phase = 'committed';
+        record.committedAt = new Date().toISOString();
+        record.updatedAt = record.committedAt;
+        await writeJsonAtomic(this.recoveryPath, record);
+        await this.finishCommittedRecord(record);
+      } catch (error) {
+        this.preparedPlans.clear();
+        return { status: 'failed', moved: moves.length,
+          issues: [issue('blocking', 'changed-since-plan', `安全记录收尾未完成：${error instanceof Error ? error.message : String(error)}`, this.recoveryPath)],
+          message: '素材移动已结束，请先检查恢复记录以完成安全收尾' };
       }
-      await fs.rm(this.recoveryPath, { force: true });
       this.preparedPlans.clear();
       this.emit({
         operation,
@@ -1058,6 +1065,47 @@ export class ClassificationService {
       this.running = false;
       this.stopRequested = false;
       releaseOperationLock();
+    }
+  }
+
+  private async syncMovedDirectories(record: RecoveryRecord): Promise<void> {
+    const directories = new Set([record.root,
+      ...record.moves.flatMap((move) => [path.dirname(move.source), path.dirname(move.target)]),
+      ...record.createdFolders.flatMap((folder) => [folder, path.dirname(folder)]),
+      ...record.removedSourceFolders.map((folder) => path.dirname(folder.path)),
+    ]);
+    for (const directory of directories) {
+      if (!await pathExists(directory)) continue;
+      await assertSourceChain(record.root, directory);
+      await this.syncDirectory(directory);
+    }
+  }
+
+  private async syncDirectory(directory: string): Promise<void> {
+    const handle = await fs.open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { await handle.sync(); } finally { await handle.close(); }
+  }
+
+  private async finishCommittedRecord(record: RecoveryRecord): Promise<void> {
+    if (record.phase !== 'committed' || !record.committedAt) throw new Error('归类完成标记不完整');
+    if (record.operation === 'classify') {
+      const undo: UndoRecord = { version: 1, root: record.root, completedAt: record.committedAt,
+        moves: record.moves, createdFolders: record.createdFolders, removedSourceFolders: record.removedSourceFolders };
+      await writeJsonAtomic(this.undoPath, undo);
+    } else {
+      await fs.rm(this.undoPath, { force: true });
+      await this.syncDirectory(path.dirname(this.undoPath));
+    }
+    await this.clearRecoveryRecord(record);
+  }
+
+  private async clearRecoveryRecord(record: RecoveryRecord): Promise<void> {
+    await fs.rm(this.recoveryPath, { force: true });
+    try {
+      await this.syncDirectory(path.dirname(this.recoveryPath));
+    } catch (error) {
+      await writeJsonAtomic(this.recoveryPath, record).catch(() => undefined);
+      throw error;
     }
   }
 
@@ -1130,7 +1178,8 @@ export class ClassificationService {
           // Only directories created by this operation are considered; non-empty ones stay.
         }
       }
-      await fs.rm(this.recoveryPath, { force: true });
+      await this.syncMovedDirectories(record);
+      await this.clearRecoveryRecord(record);
       result.succeeded = true;
     } catch (error) {
       result.issues.push(issue('blocking', 'changed-since-plan', `恢复未完成：${error instanceof Error ? error.message : String(error)}`, this.recoveryPath));
@@ -1195,6 +1244,7 @@ export class ClassificationService {
     const releaseOperationLock = this.operationLock.acquire('classification');
     if (!releaseOperationLock) throw new Error('文件操作正在执行，无法放弃撤销记录');
     try {
+      if (await pathExists(this.recoveryPath)) throw new Error('请先处理归类恢复记录，再放弃撤销记录');
       await fs.rm(this.undoPath, { force: true });
     } finally {
       releaseOperationLock();
@@ -1213,6 +1263,7 @@ export class ClassificationService {
       completedMoves: recovery.completedMoveIds.length,
       totalMoves: recovery.moves.length,
       updatedAt: recovery.updatedAt,
+      phase: recovery.phase,
     };
   }
 
@@ -1245,6 +1296,16 @@ export class ClassificationService {
           message: '没有需要恢复的操作',
         };
       }
+      if (recovery.phase === 'committed') {
+        try {
+          await this.finishCommittedRecord(recovery);
+          return { status: 'completed', moved: 0, issues: [], message: '已完成的文件移动已完成安全收尾，素材位置保持不变' };
+        } catch (error) {
+          return { status: 'failed', moved: 0,
+            issues: [issue('blocking', 'changed-since-plan', `安全收尾失败：${error instanceof Error ? error.message : String(error)}`, this.recoveryPath)],
+            message: '安全收尾仍未完成，请检查恢复记录后重试' };
+        }
+      }
       const rollback = await this.rollbackRecord(recovery);
       return {
         status: rollback.succeeded ? 'rolled-back' : 'failed',
@@ -1261,9 +1322,11 @@ export class ClassificationService {
   }
 
   async discardRecovery(): Promise<void> {
-    if (this.running) {
+    if (this.running || this.undoPreparing) {
       throw new Error('文件移动操作正在执行，不能清除恢复记录');
     }
-    await fs.rm(this.recoveryPath, { force: true });
+    const releaseOperationLock = this.operationLock.acquire('classification');
+    if (!releaseOperationLock) throw new Error('已有文件操作正在执行，不能清除恢复记录');
+    try { await fs.rm(this.recoveryPath, { force: true }); } finally { releaseOperationLock(); }
   }
 }

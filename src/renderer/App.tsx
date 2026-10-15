@@ -418,6 +418,7 @@ export function App() {
           {activeWorkspace === 'classify' ? (
             <ClassificationWorkspace
               preferences={preferences}
+              onRecoveryChange={setRecovery}
               setPreferences={setPreferences}
               captureTimeCache={classificationCaptureTimeCache.current}
               initialRoot={classificationHandoff?.root}

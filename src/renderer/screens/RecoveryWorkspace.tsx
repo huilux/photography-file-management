@@ -16,6 +16,7 @@ export function RecoveryWorkspace({
   const [issues, setIssues] = useState<ClassificationIssue[]>([]);
   const [messageTone, setMessageTone] = useState<'success' | 'danger'>('success');
   const [error, setError] = useState('');
+  const committed = summary.phase === 'committed';
 
   async function rollback() {
     setBusy('rollback');
@@ -56,9 +57,10 @@ export function RecoveryWorkspace({
           <ArchiveRestore size={30} />
         </div>
         <span className="eyebrow">文件安全恢复</span>
-        <h1>检测到未完成的文件移动</h1>
+        <h1>{committed ? '文件移动已完成，需要安全收尾' : '检测到未完成的文件移动'}</h1>
         <p className="recovery-card__lead">
-          普通工作区暂时锁定。应用会核对每个计划文件的实际位置和身份，再按相反顺序把已经移动的项目放回原位。
+          {committed ? '普通工作区暂时锁定。应用将补齐撤销状态并清除安全记录，素材保持在已完成的位置。'
+            : '普通工作区暂时锁定。应用会核对每个计划文件的实际位置和身份，再按相反顺序把已经移动的项目放回原位。'}
         </p>
 
         <dl className="recovery-facts">
@@ -96,7 +98,7 @@ export function RecoveryWorkspace({
             disabled={busy !== null}
             onClick={() => void rollback()}
           >
-            {busy === 'rollback' ? <Spinner label="正在检查并回滚" /> : <><ShieldCheck size={17} />检查并回滚</>}
+            {busy === 'rollback' ? <Spinner label={committed ? '正在完成安全收尾' : '正在检查并回滚'} /> : <><ShieldCheck size={17} />{committed ? '完成安全收尾' : '检查并回滚'}</>}
           </Button>
           <Button
             tone="danger"
@@ -110,7 +112,8 @@ export function RecoveryWorkspace({
         <div className="recovery-warning">
           <AlertTriangle size={17} />
           <span>
-            “放弃恢复记录”不会移动或删除任何素材，但应用将无法再自动回滚本次操作。
+            {committed ? '“放弃恢复记录”不会移动或删除任何素材，但应用将无法自动补齐本次操作的撤销状态。'
+              : '“放弃恢复记录”不会移动或删除任何素材，但应用将无法再自动回滚本次操作。'}
           </span>
         </div>
       </div>

@@ -80,6 +80,20 @@ test('停止归类请求失败会显示原因并允许重试', async () => {
   expect(button('停止并回滚').disabled).toBe(false);
 });
 
+test('归类失败留下安全记录时立即交给恢复页处理', async () => {
+  const onRecoveryChange = vi.fn();
+  window.photography.executeClassification = vi.fn().mockResolvedValue({ status: 'failed', moved: 2, issues: [], message: '安全记录收尾未完成' });
+  window.photography.getRecoverySummary = vi.fn().mockResolvedValue({ required: true, phase: 'committed', root: '/photos' });
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" onRecoveryChange={onRecoveryChange} />));
+  await click(document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!);
+  await click(button('配置归类规则'));
+  await click(button('生成可编辑的建议'));
+  await click(button('检查移动计划'));
+  await click(button('确认并开始归类'));
+  await click(button('移动 0 个文件'));
+  expect(onRecoveryChange).toHaveBeenCalledWith({ required: true, phase: 'committed', root: '/photos' });
+});
+
 test('启动时迟到的旧撤销摘要不能覆盖新归类的撤销入口', async () => {
   let finishInitial!: (value: Awaited<ReturnType<PhotographyApi['getUndoSummary']>>) => void;
   vi.mocked(window.photography.getUndoSummary)

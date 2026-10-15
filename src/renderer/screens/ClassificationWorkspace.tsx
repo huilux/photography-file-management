@@ -38,6 +38,7 @@ import type {
   SourceFolderNode,
   SortDirection,
   UndoSummary,
+  RecoverySummary,
 } from '../../shared/contracts';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import { errorMessage, formatDate } from '../lib/format';
@@ -263,12 +264,14 @@ export function ClassificationWorkspace({
   captureTimeCache,
   initialRoot,
   onInitialRootConsumed,
+  onRecoveryChange,
 }: {
   preferences: AppPreferences;
   setPreferences?: Dispatch<SetStateAction<AppPreferences | null>>;
   captureTimeCache?: Map<string, number | null>;
   initialRoot?: string;
   onInitialRootConsumed?: () => void;
+  onRecoveryChange?: (summary: RecoverySummary) => void;
 }) {
   const [step, setStep] = useState(1);
   const [root, setRoot] = useState('');
@@ -471,12 +474,20 @@ export function ClassificationWorkspace({
         setStep(4);
       } else {
         setError([result.message, ...result.issues.map((item) => item.message)].join('；'));
+        if (onRecoveryChange) {
+          const recovery = await window.photography.getRecoverySummary();
+          onRecoveryChange(recovery);
+          if (recovery.required) return;
+        }
       }
       const generation = ++undoSummaryGeneration.current;
       const summary = await window.photography.getUndoSummary();
       if (generation === undoSummaryGeneration.current) setUndo(summary);
     } catch (caught) {
       setError(errorMessage(caught));
+      if (onRecoveryChange) {
+        try { onRecoveryChange(await window.photography.getRecoverySummary()); } catch { /* Keep the operation error visible. */ }
+      }
     } finally {
       setExecuting(false);
       setStoppingClassification(false);
@@ -502,12 +513,20 @@ export function ClassificationWorkspace({
     try {
       const result = await window.photography.undoLastClassification();
       setExecution(result);
+      if ((result.status === 'failed' || result.status === 'blocked') && onRecoveryChange) {
+        const recovery = await window.photography.getRecoverySummary();
+        onRecoveryChange(recovery);
+        if (recovery.required) return;
+      }
       const generation = ++undoSummaryGeneration.current;
       const summary = await window.photography.getUndoSummary();
       if (generation === undoSummaryGeneration.current) setUndo(summary);
       setStep(4);
     } catch (caught) {
       setError(errorMessage(caught));
+      if (onRecoveryChange) {
+        try { onRecoveryChange(await window.photography.getRecoverySummary()); } catch { /* Keep the operation error visible. */ }
+      }
     } finally {
       setExecuting(false);
     }

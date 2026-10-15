@@ -35,3 +35,14 @@ test('a verified completed rollback unlocks the ordinary workspaces', async () =
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('检查并回滚'))!.click());
   expect(onRecovered).toHaveBeenCalledOnce();
 });
+
+test('a committed operation offers metadata finalization instead of rolling files back', async () => {
+  const onRecovered = vi.fn();
+  window.photography = { rollbackRecovery: vi.fn().mockResolvedValue({ status: 'completed', moved: 0, issues: [], message: '安全收尾已完成' }) } as unknown as PhotographyApi;
+  await act(async () => root.render(<RecoveryWorkspace summary={{ required: true, root: '/media', phase: 'committed' }} onRecovered={onRecovered} />));
+  expect(document.body.textContent).toContain('素材保持在已完成的位置');
+  const finish = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('完成安全收尾'))!;
+  expect(finish).toBeTruthy();
+  await act(async () => finish.click());
+  expect(onRecovered).toHaveBeenCalledOnce();
+});
