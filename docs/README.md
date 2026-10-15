@@ -21,6 +21,7 @@
 - [实时工作区导航与结果有效性](features/live-workspace-navigation/spec.md)：素材浏览的路径、历史与刷新，以及对账和归类的旧结果失效。对应[计划](features/live-workspace-navigation/plan.md)和[任务及测试](features/live-workspace-navigation/tasks.md)。
 - [当前目录元数据筛选](features/browser-metadata-filter/spec.md)：按相机、镜头或 ISO 等可读元数据筛选当前目录。对应[计划](features/browser-metadata-filter/plan.md)和[任务及测试](features/browser-metadata-filter/tasks.md)。
 - [延时组连续编号](features/timelapse-sequence-numbering/spec.md)：跨相机 9999→0001 编号回绕时，按明确的目录顺序生成视频用连续文件名。对应[计划](features/timelapse-sequence-numbering/plan.md)和[任务及测试](features/timelapse-sequence-numbering/tasks.md)。
+- [启动设置恢复](features/preferences-recovery/spec.md)：设置损坏时可重读本地状态，或明确备份原设置后恢复默认值；素材操作恢复优先。对应[计划](features/preferences-recovery/plan.md)和[任务及测试](features/preferences-recovery/tasks.md)。
 
 ## 决策索引
 

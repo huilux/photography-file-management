@@ -8,6 +8,18 @@ export type WorkspaceId =
 
 export type AppTheme = 'dark' | 'light';
 
+export interface PreferencesRecoverySummary {
+  required: boolean;
+  path?: string;
+  reason?: string;
+  canReset?: boolean;
+}
+
+export interface PreferencesResetResult {
+  preferences: AppPreferences;
+  backupPath: string;
+}
+
 export type MediaKind = 'image' | 'raw' | 'video' | 'sidecar' | 'other';
 
 export type SortDirection = 'asc' | 'desc';
@@ -583,6 +595,8 @@ export interface PreferencesPatch {
 
 export interface PhotographyApi {
   getPreferences(): Promise<AppPreferences>;
+  getPreferencesRecoverySummary(): Promise<PreferencesRecoverySummary>;
+  resetCorruptedPreferences(): Promise<PreferencesResetResult>;
   updatePreferences(patch: PreferencesPatch): Promise<AppPreferences>;
   chooseDirectory(title: string, defaultPath?: string): Promise<DirectoryChoice | null>;
   reconcile(request: ReconcileRequest): Promise<ReconcileResult>;

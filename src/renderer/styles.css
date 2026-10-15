@@ -665,6 +665,28 @@ code {
   gap: 12px;
   color: var(--muted);
   text-align: center;
+  padding: 32px 24px;
+}
+
+.startup-state > p,
+.startup-state__path,
+.startup-state > .notice {
+  max-width: min(720px, calc(100vw - 48px));
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.startup-state__explanation {
+  line-height: 1.7;
+}
+
+.startup-state__actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
 }
 
 .startup-state svg {

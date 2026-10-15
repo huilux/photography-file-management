@@ -1,5 +1,7 @@
 export const IPC = {
   preferencesGet: 'preferences:get',
+  preferencesRecoverySummary: 'preferences:recovery-summary',
+  preferencesResetCorrupted: 'preferences:reset-corrupted',
   preferencesUpdate: 'preferences:update',
   directoryChoose: 'directory:choose',
   reconcileRun: 'reconcile:run',

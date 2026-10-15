@@ -10,6 +10,8 @@ import { IPC } from '../shared/ipc-channels';
 
 const api: PhotographyApi = {
   getPreferences: () => ipcRenderer.invoke(IPC.preferencesGet),
+  getPreferencesRecoverySummary: () => ipcRenderer.invoke(IPC.preferencesRecoverySummary),
+  resetCorruptedPreferences: () => ipcRenderer.invoke(IPC.preferencesResetCorrupted),
   updatePreferences: (patch) => ipcRenderer.invoke(IPC.preferencesUpdate, patch),
   chooseDirectory: (title, defaultPath) =>
     ipcRenderer.invoke(IPC.directoryChoose, { title, defaultPath }),

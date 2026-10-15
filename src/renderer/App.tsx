@@ -15,6 +15,7 @@ import type {
   AppPreferences,
   AppTheme,
   ImportRecoverySummary,
+  PreferencesRecoverySummary,
   RecoverySummary,
   WorkspaceId,
 } from '../shared/contracts';
@@ -27,7 +28,7 @@ import { SettingsWorkspace } from './screens/SettingsWorkspace';
 import { ImportWorkspace } from './screens/ImportWorkspace';
 import { ImportRecoveryWorkspace } from './screens/ImportRecoveryWorkspace';
 import { errorMessage } from './lib/format';
-import { Notice, Spinner } from './components/Ui';
+import { Button, Notice, Spinner } from './components/Ui';
 
 const navigation: Array<{
   id: WorkspaceId;
@@ -93,6 +94,11 @@ export function App() {
   const [recovery, setRecovery] = useState<RecoverySummary | null>(null);
   const [importRecovery, setImportRecovery] = useState<ImportRecoverySummary | null>(null);
   const [startupError, setStartupError] = useState('');
+  const [startupLoading, setStartupLoading] = useState(true);
+  const [preferencesRecovery, setPreferencesRecovery] = useState<PreferencesRecoverySummary | null>(null);
+  const [resettingPreferences, setResettingPreferences] = useState(false);
+  const [preferencesBackup, setPreferencesBackup] = useState('');
+  const startupGeneration = useRef(0);
   const [preferenceError, setPreferenceError] = useState('');
   const [importExecuting, setImportExecuting] = useState(false);
   const [classificationExecuting, setClassificationExecuting] = useState(false);
@@ -104,26 +110,58 @@ export function App() {
     root: string;
   }>();
 
-  useEffect(() => {
-    let active = true;
-    void Promise.all([
-      window.photography.getPreferences(),
-      window.photography.getRecoverySummary(),
-      window.photography.getImportRecoverySummary(),
-    ])
-      .then(([nextPreferences, nextRecovery, nextImportRecovery]) => {
-        if (!active) return;
-        setPreferences(nextPreferences);
-        setRecovery(nextRecovery);
-        setImportRecovery(nextImportRecovery);
-      })
-      .catch((error) => {
-        if (active) setStartupError(errorMessage(error));
-      });
-    return () => {
-      active = false;
-    };
+  const loadStartup = useCallback(async () => {
+    const generation = ++startupGeneration.current;
+    setStartupLoading(true);
+    setStartupError('');
+    try {
+      const [nextPreferences, nextRecovery, nextImportRecovery] = await Promise.allSettled([
+        window.photography.getPreferences(),
+        window.photography.getRecoverySummary(),
+        window.photography.getImportRecoverySummary(),
+      ]);
+      let settingsRecovery: PreferencesRecoverySummary | null = null;
+      const errors: string[] = [];
+      if (nextPreferences.status === 'rejected') {
+        try {
+          settingsRecovery = await window.photography.getPreferencesRecoverySummary();
+          errors.push(settingsRecovery.reason || errorMessage(nextPreferences.reason));
+        } catch (error) {
+          errors.push(`设置状态读取失败：${errorMessage(error)}`);
+        }
+      }
+      if (nextRecovery.status === 'rejected') errors.push(`归类恢复状态读取失败：${errorMessage(nextRecovery.reason)}`);
+      if (nextImportRecovery.status === 'rejected') errors.push(`导入恢复状态读取失败：${errorMessage(nextImportRecovery.reason)}`);
+      if (generation !== startupGeneration.current) return;
+      setPreferences(nextPreferences.status === 'fulfilled' ? nextPreferences.value : null);
+      setRecovery(nextRecovery.status === 'fulfilled' ? nextRecovery.value : null);
+      setImportRecovery(nextImportRecovery.status === 'fulfilled' ? nextImportRecovery.value : null);
+      setPreferencesRecovery(settingsRecovery);
+      setStartupError(errors.join('\n'));
+    } catch (error) {
+      if (generation === startupGeneration.current) setStartupError(errorMessage(error));
+    } finally {
+      if (generation === startupGeneration.current) setStartupLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadStartup();
+    return () => { startupGeneration.current += 1; };
+  }, [loadStartup]);
+
+  const resetPreferences = useCallback(async () => {
+    setResettingPreferences(true);
+    try {
+      const result = await window.photography.resetCorruptedPreferences();
+      setPreferencesBackup(result.backupPath);
+      await loadStartup();
+    } catch (error) {
+      setStartupError(`恢复默认设置失败：${errorMessage(error)}`);
+    } finally {
+      setResettingPreferences(false);
+    }
+  }, [loadStartup]);
 
   const activeWorkspace = preferences?.lastWorkspace ?? 'reconcile';
   const activeNavigation = useMemo(
@@ -133,7 +171,8 @@ export function App() {
   const ActiveWorkspaceIcon = activeNavigation.icon;
 
   const switchWorkspace = useCallback(async (workspace: WorkspaceId) => {
-    if (!preferences || fileOperationExecuting || workspace === preferences.lastWorkspace) return;
+    if (!preferences || startupLoading || startupError || !recovery || recovery.required
+      || !importRecovery || importRecovery.required || fileOperationExecuting || workspace === preferences.lastWorkspace) return;
     const generation = ++workspaceChangeGeneration.current;
     setPreferenceError('');
     setPreferences((current) => current ? { ...current, lastWorkspace: workspace } : current);
@@ -149,7 +188,7 @@ export function App() {
         setPreferenceError(`工作区选择未能保存：${errorMessage(caught)}`);
       }
     }
-  }, [fileOperationExecuting, preferences]);
+  }, [fileOperationExecuting, importRecovery, preferences, recovery, startupError, startupLoading]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = preferences?.theme ?? 'dark';
@@ -185,7 +224,10 @@ export function App() {
   }, []);
 
   const finishImportRecovery = useCallback(async (summary: ImportRecoverySummary) => {
-    if (!preferences) return;
+    if (!preferences) {
+      setImportRecovery({ required: false });
+      return;
+    }
     const importer = {
       ...preferences.importer,
       sourceRoot: summary.sourceRoot ?? preferences.importer.sourceRoot,
@@ -228,25 +270,15 @@ export function App() {
     return () => window.removeEventListener('keydown', handleShortcut);
   }, [switchWorkspace]);
 
-  if (startupError) {
+  if (startupLoading) {
     return (
       <main className="startup-state">
-        <ArchiveRestore size={34} />
-        <h1>无法启动素材工作区</h1>
-        <p>{startupError}</p>
+        <Spinner label="正在读取本地状态" />
       </main>
     );
   }
 
-  if (!preferences || !recovery || !importRecovery) {
-    return (
-      <main className="startup-state">
-        <Spinner label="正在读取本地设置" />
-      </main>
-    );
-  }
-
-  if (recovery.required) {
+  if (recovery?.required) {
     return (
       <RecoveryWorkspace
         summary={recovery}
@@ -255,12 +287,31 @@ export function App() {
     );
   }
 
-  if (importRecovery.required) {
+  if (recovery && importRecovery?.required) {
     return (
       <ImportRecoveryWorkspace
         summary={importRecovery}
         onRecovered={finishImportRecovery}
       />
+    );
+  }
+
+  if (startupError || !preferences || !recovery || !importRecovery) {
+    return (
+      <main className="startup-state">
+        <ArchiveRestore size={34} />
+        <h1>{preferencesRecovery?.required ? '本地设置需要处理' : '无法启动素材工作区'}</h1>
+        <p role="alert">{startupError || '本地状态尚未完整读取，请重试。'}</p>
+        {preferencesRecovery?.path ? <code className="startup-state__path">{preferencesRecovery.path}</code> : null}
+        {preferencesRecovery?.canReset ? <p className="startup-state__explanation">恢复默认值会重置归类规则、排除后缀、附属文件后缀、应用关联、目录选择及外观偏好。操作会先保存一份原设置备份，成功后显示备份位置。</p> : null}
+        {preferencesBackup ? <Notice tone="success">原设置已备份至：{preferencesBackup}</Notice> : null}
+        <div className="startup-state__actions">
+          <Button disabled={resettingPreferences} onClick={() => void loadStartup()}>重新读取本地状态</Button>
+          {preferencesRecovery?.canReset ? <Button tone="primary" disabled={resettingPreferences} onClick={() => void resetPreferences()}>
+            {resettingPreferences ? '正在备份并恢复设置…' : '备份原设置并恢复默认值'}
+          </Button> : null}
+        </div>
+      </main>
     );
   }
 
@@ -395,6 +446,7 @@ export function App() {
         </header>
 
         <section className={`workspace workspace--${activeWorkspace}`}>
+          {preferencesBackup ? <div className="app-preference-error" role="status"><Notice tone="success">已恢复默认设置。原设置备份：{preferencesBackup}</Notice></div> : null}
           {preferenceError ? <div className="app-preference-error" role="alert"><Notice tone="warning">{preferenceError}</Notice></div> : null}
           {activeWorkspace === 'reconcile' ? (
             <ReconcileWorkspace

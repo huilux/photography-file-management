@@ -71,6 +71,14 @@ export function registerIpcHandlers(
   });
 
   ipcMain.handle(IPC.preferencesGet, async () => services.preferences.get());
+  ipcMain.handle(IPC.preferencesRecoverySummary, () => services.preferences.getRecoverySummary());
+  ipcMain.handle(IPC.preferencesResetCorrupted, async () => {
+    const result = await services.preferences.resetCorrupted();
+    services.classification.clearPreparedPlans();
+    services.reconcile.clearPreparedPlans();
+    services.importer.invalidatePlan();
+    return result;
+  });
   ipcMain.handle(IPC.preferencesUpdate, async (_event, raw: unknown) => {
     const patch = parseOrThrow(preferencesPatchSchema, raw) as PreferencesPatch;
     if (patch.sidecarExtensions) {
