@@ -658,6 +658,16 @@ code {
   margin-bottom: 12px;
 }
 
+.window-operation-notice {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  z-index: 10000;
+  width: min(460px, calc(100vw - 32px));
+}
+.window-operation-notice > .notice { padding-right: 42px; }
+.window-operation-notice > .icon-button { position: absolute; top: 8px; right: 8px; }
+
 .startup-state {
   display: grid;
   min-height: 100vh;

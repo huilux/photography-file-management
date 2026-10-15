@@ -1,4 +1,6 @@
 export const IPC = {
+  windowCanUnload: 'window:can-unload',
+  windowUnloadBlocked: 'window:unload-blocked',
   preferencesGet: 'preferences:get',
   preferencesRecoverySummary: 'preferences:recovery-summary',
   preferencesResetCorrupted: 'preferences:reset-corrupted',

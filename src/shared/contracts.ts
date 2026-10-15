@@ -596,6 +596,7 @@ export interface PreferencesPatch {
 }
 
 export interface PhotographyApi {
+  onWindowUnloadBlocked(listener: () => void): () => void;
   getPreferences(): Promise<AppPreferences>;
   getPreferencesRecoverySummary(): Promise<PreferencesRecoverySummary>;
   resetCorruptedPreferences(): Promise<PreferencesResetResult>;

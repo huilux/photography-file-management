@@ -8,15 +8,32 @@ import type {
 } from '../shared/contracts';
 import { IPC } from '../shared/ipc-channels';
 
+let pendingFileOperations = 0;
+
+function invokeFileOperation(channel: string, ...args: unknown[]): ReturnType<typeof ipcRenderer.invoke> {
+  pendingFileOperations += 1;
+  try {
+    return ipcRenderer.invoke(channel, ...args).finally(() => { pendingFileOperations -= 1; });
+  } catch (error) {
+    pendingFileOperations -= 1;
+    return Promise.reject(error);
+  }
+}
+
 const api: PhotographyApi = {
+  onWindowUnloadBlocked: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IPC.windowUnloadBlocked, handler);
+    return () => ipcRenderer.removeListener(IPC.windowUnloadBlocked, handler);
+  },
   getPreferences: () => ipcRenderer.invoke(IPC.preferencesGet),
   getPreferencesRecoverySummary: () => ipcRenderer.invoke(IPC.preferencesRecoverySummary),
-  resetCorruptedPreferences: () => ipcRenderer.invoke(IPC.preferencesResetCorrupted),
+  resetCorruptedPreferences: () => invokeFileOperation(IPC.preferencesResetCorrupted),
   updatePreferences: (patch) => ipcRenderer.invoke(IPC.preferencesUpdate, patch),
   chooseDirectory: (title, defaultPath) =>
     ipcRenderer.invoke(IPC.directoryChoose, { title, defaultPath }),
   reconcile: (request) => ipcRenderer.invoke(IPC.reconcileRun, request),
-  reconcileDelete: (request) => ipcRenderer.invoke(IPC.reconcileDelete, request),
+  reconcileDelete: (request) => invokeFileOperation(IPC.reconcileDelete, request),
   listDirectory: (directory, sidecarExtensions) =>
     ipcRenderer.invoke(IPC.browserList, { directory, sidecarExtensions }),
   getThumbnail: (path, size = 480, regenerate = false) =>
@@ -34,27 +51,27 @@ const api: PhotographyApi = {
     ipcRenderer.on(IPC.duplicatesScanProgress, handler);
     return () => ipcRenderer.removeListener(IPC.duplicatesScanProgress, handler);
   },
-  trashDuplicates: (request) => ipcRenderer.invoke(IPC.duplicatesTrash, request),
+  trashDuplicates: (request) => invokeFileOperation(IPC.duplicatesTrash, request),
   startImportScan: (request) => ipcRenderer.invoke(IPC.importScanStart, request),
   cancelImportScan: (scanId) => ipcRenderer.invoke(IPC.importScanCancel, scanId),
   invalidateImportPlan: () => ipcRenderer.invoke(IPC.importPlanInvalidate),
   createImportPlan: (request) => ipcRenderer.invoke(IPC.importPlan, request),
-  executeImport: (planId) => ipcRenderer.invoke(IPC.importExecute, planId),
+  executeImport: (planId) => invokeFileOperation(IPC.importExecute, planId),
   stopImport: () => ipcRenderer.invoke(IPC.importStop),
   getImportRecoverySummary: () => ipcRenderer.invoke(IPC.importRecoverySummary),
-  recoverImport: () => ipcRenderer.invoke(IPC.importRecoveryCleanup),
-  discardImportRecovery: () => ipcRenderer.invoke(IPC.importRecoveryDiscard),
+  recoverImport: () => invokeFileOperation(IPC.importRecoveryCleanup),
+  discardImportRecovery: () => invokeFileOperation(IPC.importRecoveryDiscard),
   createClassificationPlan: (request) =>
     ipcRenderer.invoke(IPC.classificationPlan, request),
   executeClassification: (planId) =>
-    ipcRenderer.invoke(IPC.classificationExecute, planId),
+    invokeFileOperation(IPC.classificationExecute, planId),
   stopClassification: () => ipcRenderer.invoke(IPC.classificationStop),
   getUndoSummary: () => ipcRenderer.invoke(IPC.undoSummary),
-  undoLastClassification: () => ipcRenderer.invoke(IPC.undoExecute),
-  discardUndo: () => ipcRenderer.invoke(IPC.undoDiscard),
+  undoLastClassification: () => invokeFileOperation(IPC.undoExecute),
+  discardUndo: () => invokeFileOperation(IPC.undoDiscard),
   getRecoverySummary: () => ipcRenderer.invoke(IPC.recoverySummary),
-  rollbackRecovery: () => ipcRenderer.invoke(IPC.recoveryRollback),
-  discardRecovery: () => ipcRenderer.invoke(IPC.recoveryDiscard),
+  rollbackRecovery: () => invokeFileOperation(IPC.recoveryRollback),
+  discardRecovery: () => invokeFileOperation(IPC.recoveryDiscard),
   openPath: (path) => ipcRenderer.invoke(IPC.systemOpenPath, { path }),
   listOpenApplications: (path) => ipcRenderer.invoke(IPC.systemListOpenApplications, { path }),
   openWith: (request) => ipcRenderer.invoke(IPC.systemOpenWith, request),
@@ -82,5 +99,13 @@ const api: PhotographyApi = {
     return () => ipcRenderer.removeListener(IPC.classificationProgress, handler);
   },
 };
+
+window.addEventListener('beforeunload', (event) => {
+  let allowed = false;
+  try { allowed = ipcRenderer.sendSync(IPC.windowCanUnload, pendingFileOperations > 0) === true; } catch { /* Preserve the task if the bridge is unavailable. */ }
+  if (allowed) return;
+  event.preventDefault();
+  event.returnValue = false;
+});
 
 contextBridge.exposeInMainWorld('photography', Object.freeze(api));

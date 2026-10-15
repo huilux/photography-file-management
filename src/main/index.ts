@@ -11,6 +11,7 @@ import { PreferencesStore } from './services/preferences';
 import { createThumbnailCache } from './services/thumbnail-cache';
 import { createThumbnailQueue } from './services/thumbnail-queue';
 import { createThumbnailService } from './services/thumbnail';
+import { registerWindowUnloadGuard } from './window-unload-guard';
 
 app.enableSandbox();
 
@@ -112,6 +113,7 @@ app.whenReady().then(() => {
     classification: () => classificationService.assertNoPendingRecovery(),
     importer: () => importService.assertNoPendingRecovery(),
   });
+  registerWindowUnloadGuard(fileOperationLock);
   const thumbnailQueue = createThumbnailQueue(
     Math.max(2, Math.min(8, os.cpus().length - 1)),
   );
