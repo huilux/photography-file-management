@@ -235,6 +235,8 @@ export class ClassificationService {
     this.undoPath = path.join(storageDirectory, 'classification-undo.json');
   }
 
+  get isRunning(): boolean { return this.running; }
+
   setProgressListener(
     listener: ((progress: ClassificationProgress) => void) | null,
   ): void {
@@ -1021,6 +1023,8 @@ export class ClassificationService {
             await writeJsonAtomic(this.recoveryPath, record);
           }
         }
+        await this.syncMovedDirectories(record);
+        if (this.stopRequested) throw new Error('用户要求停止并回滚');
       } catch (error) {
         const rollback = await this.rollbackRecord(record);
         return {
@@ -1034,7 +1038,7 @@ export class ClassificationService {
       }
 
       try {
-        await this.syncMovedDirectories(record);
+        this.emit({ operation, phase: 'finalizing', completed: moves.length, total: moves.length });
         record.phase = 'committed';
         record.committedAt = new Date().toISOString();
         record.updatedAt = record.committedAt;

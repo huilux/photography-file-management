@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ClassificationWorkspace } from '../src/renderer/screens/ClassificationWorkspace';
 import { SettingsWorkspace } from '../src/renderer/screens/SettingsWorkspace';
 import { DEFAULT_PREFERENCES } from '../src/main/services/preferences';
-import type { AppPreferences, PhotographyApi } from '../src/shared/contracts';
+import type { AppPreferences, ClassificationProgress, PhotographyApi } from '../src/shared/contracts';
 
 let root: Root;
 let preferences: AppPreferences;
@@ -92,6 +92,26 @@ test('归类失败留下安全记录时立即交给恢复页处理', async () =>
   await click(button('确认并开始归类'));
   await click(button('移动 0 个文件'));
   expect(onRecoveryChange).toHaveBeenCalledWith({ required: true, phase: 'committed', root: '/photos' });
+});
+
+test('撤销期间显示独立进度与停止入口，安全收尾时禁用停止', async () => {
+  const onExecutionStateChange = vi.fn();
+  let progress!: (value: ClassificationProgress) => void;
+  let finish!: (value: Awaited<ReturnType<PhotographyApi['undoLastClassification']>>) => void;
+  vi.mocked(window.photography.onClassificationProgress).mockImplementation((callback) => { progress = callback; return () => {}; });
+  vi.mocked(window.photography.getUndoSummary).mockResolvedValue({ available: true, root: '/photos', moveCount: 2 });
+  window.photography.undoLastClassification = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+  window.photography.stopClassification = vi.fn().mockResolvedValue(undefined);
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} onExecutionStateChange={onExecutionStateChange} />));
+  await click(button('查看并撤销'));
+  await click(button('检查并撤销'));
+  expect(onExecutionStateChange).toHaveBeenLastCalledWith(true);
+  expect(button('停止并回滚').disabled).toBe(false);
+  await act(async () => progress({ operation: 'undo', phase: 'finalizing', completed: 2, total: 2 }));
+  expect(document.body.textContent).toContain('正在保存安全记录');
+  expect(button('正在完成安全收尾').disabled).toBe(true);
+  await act(async () => finish({ status: 'completed', moved: 2, issues: [], message: '撤销完成' }));
+  expect(onExecutionStateChange).toHaveBeenLastCalledWith(false);
 });
 
 test('启动时迟到的旧撤销摘要不能覆盖新归类的撤销入口', async () => {

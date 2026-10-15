@@ -112,3 +112,27 @@ test('recovery discard respects another active file operation', async () => {
   await service.discardRecovery();
   await expect(fs.lstat(service.recoveryPath)).rejects.toMatchObject({ code: 'ENOENT' });
 });
+
+test('a stop requested while flushing moved directories still rolls the files back before commit', async () => {
+  const plan = await prepare();
+  const realOpen = fs.open.bind(fs);
+  let entered!: () => void;
+  let release!: () => void;
+  const reachedFlush = new Promise<void>((resolve) => { entered = resolve; });
+  const flushGate = new Promise<void>((resolve) => { release = resolve; });
+  vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+    const handle = await realOpen(...args);
+    if (args[0] === root) { entered(); await flushGate; }
+    return handle;
+  });
+  expect(service.isRunning).toBe(false);
+  const execution = service.executePlan(plan.id);
+  await reachedFlush;
+  expect(service.isRunning).toBe(true);
+  service.requestStop();
+  release();
+  expect((await execution).status).toBe('rolled-back');
+  expect(service.isRunning).toBe(false);
+  expect(await fs.readFile(plan.moves[0].source, 'utf8')).toBe('shot.JPG');
+  expect(await service.getUndoSummary()).toEqual({ available: false });
+});

@@ -42,7 +42,28 @@ export function installImportCloseGuard(
   });
 }
 
-function createWindow(importService: ImportService): void {
+export function installClassificationCloseGuard(
+  window: BrowserWindow,
+  classification: Pick<ClassificationService, 'isRunning' | 'requestStop'>,
+): void {
+  let confirmationOpen = false;
+  window.on('close', (event) => {
+    if (!classification.isRunning) return;
+    event.preventDefault();
+    if (confirmationOpen) return;
+    confirmationOpen = true;
+    void dialog.showMessageBox(window, {
+      type: 'warning', title: '素材仍在归类或恢复',
+      message: '关闭窗口前需要先完成当前文件移动。',
+      detail: '继续操作会保持窗口打开；停止并回滚会将当前归类或撤销中的文件放回本次操作前的位置。正在回滚或安全收尾时，请等待处理完成。',
+      buttons: ['继续操作', '停止并回滚'], defaultId: 0, cancelId: 0,
+    }).then((result) => {
+      if (result.response === 1 && classification.isRunning) classification.requestStop();
+    }).catch(() => undefined).finally(() => { confirmationOpen = false; });
+  });
+}
+
+function createWindow(importService: ImportService, classification: ClassificationService): void {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -65,6 +86,7 @@ function createWindow(importService: ImportService): void {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
   installImportCloseGuard(mainWindow, importService);
+  installClassificationCloseGuard(mainWindow, classification);
 
   if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
     void mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
@@ -94,22 +116,23 @@ app.whenReady().then(() => {
     path.join(storageDirectory, 'thumbnail-cache'),
   );
   const importService = new ImportService(storageDirectory, fileOperationLock);
+  const classificationService = new ClassificationService(storageDirectory, fileOperationLock);
   registerIpcHandlers(
     () => mainWindow,
     {
       preferences: new PreferencesStore(storageDirectory),
-      classification: new ClassificationService(storageDirectory, fileOperationLock),
+      classification: classificationService,
       importer: importService,
       reconcile: new ReconcileService(fileOperationLock),
       duplicates: new DuplicateService(fileOperationLock),
       thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
     },
   );
-  createWindow(importService);
+  createWindow(importService, classificationService);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow(importService);
+      createWindow(importService, classificationService);
     }
   });
 });

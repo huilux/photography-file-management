@@ -6,7 +6,9 @@ import { DEFAULT_PREFERENCES } from '../src/main/services/preferences';
 import type { AppPreferences, PhotographyApi } from '../src/shared/contracts';
 
 vi.mock('../src/renderer/screens/BrowserWorkspace', () => ({ BrowserWorkspace: () => <div>浏览内容</div> }));
-vi.mock('../src/renderer/screens/ClassificationWorkspace', () => ({ ClassificationWorkspace: () => <div>归类内容</div> }));
+vi.mock('../src/renderer/screens/ClassificationWorkspace', () => ({ ClassificationWorkspace: ({ onExecutionStateChange }: { onExecutionStateChange?: (active: boolean) => void }) => <div>归类内容
+  <button onClick={() => onExecutionStateChange?.(true)}>模拟归类开始</button><button onClick={() => onExecutionStateChange?.(false)}>模拟归类结束</button>
+</div> }));
 vi.mock('../src/renderer/screens/DuplicatesWorkspace', () => ({ DuplicatesWorkspace: () => <div>重复内容</div> }));
 vi.mock('../src/renderer/screens/ReconcileWorkspace', () => ({ ReconcileWorkspace: () => <div>对账内容</div> }));
 vi.mock('../src/renderer/screens/SettingsWorkspace', () => ({ SettingsWorkspace: () => <div>设置内容</div> }));
@@ -76,4 +78,20 @@ test('工作区和主题保存失败时保留当前选择并显示错误', async
   await act(async () => document.querySelector<HTMLButtonElement>('.theme-toggle')!.click());
   expect(document.documentElement.dataset.theme).toBe('light');
   expect(document.body.textContent).toContain('主题设置未能保存');
+});
+
+test('归类执行期间侧栏及快捷键保持在操作页，完成后恢复导航', async () => {
+  saved.lastWorkspace = 'classify';
+  await act(async () => root.render(<App />));
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === '模拟归类开始')!.click());
+  const browser = document.querySelectorAll<HTMLButtonElement>('.sidebar__nav button')[1];
+  expect(browser.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('.theme-toggle')?.disabled).toBe(true);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', altKey: true })));
+  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('导入归类');
+  expect(window.photography.updatePreferences).not.toHaveBeenCalled();
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === '模拟归类结束')!.click());
+  expect(browser.disabled).toBe(false);
+  await act(async () => browser.click());
+  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('素材浏览');
 });

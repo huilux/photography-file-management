@@ -498,7 +498,7 @@ export interface ClassificationPlan {
 
 export interface ClassificationProgress {
   operation: 'classify' | 'rollback' | 'undo';
-  phase: 'validating' | 'moving' | 'rolling-back' | 'complete';
+  phase: 'validating' | 'moving' | 'rolling-back' | 'finalizing' | 'complete';
   completed: number;
   total: number;
   source?: string;

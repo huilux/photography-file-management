@@ -265,6 +265,7 @@ export function ClassificationWorkspace({
   initialRoot,
   onInitialRootConsumed,
   onRecoveryChange,
+  onExecutionStateChange,
 }: {
   preferences: AppPreferences;
   setPreferences?: Dispatch<SetStateAction<AppPreferences | null>>;
@@ -272,6 +273,7 @@ export function ClassificationWorkspace({
   initialRoot?: string;
   onInitialRootConsumed?: () => void;
   onRecoveryChange?: (summary: RecoverySummary) => void;
+  onExecutionStateChange?: (active: boolean) => void;
 }) {
   const [step, setStep] = useState(1);
   const [root, setRoot] = useState('');
@@ -303,6 +305,9 @@ export function ClassificationWorkspace({
   const [detecting, setDetecting] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [executing, setExecuting] = useState(false);
+  const [executionOperation, setExecutionOperation] = useState<'classify' | 'undo'>('classify');
+  useEffect(() => { onExecutionStateChange?.(executing); }, [executing, onExecutionStateChange]);
+  useEffect(() => () => onExecutionStateChange?.(false), [onExecutionStateChange]);
   const [stoppingClassification, setStoppingClassification] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [undoConfirming, setUndoConfirming] = useState(false);
@@ -310,7 +315,7 @@ export function ClassificationWorkspace({
   const [error, setError] = useState('');
   const workbenchRef = useRef<HTMLDivElement | null>(null);
   const supportsViewPreferencesRef = useRef(true);
-  useClassificationViewport(workbenchRef, step === 1 && !!root && !detecting);
+  useClassificationViewport(workbenchRef, step === 1 && !!root && !detecting && !executing);
   const loadedInitialRootRef = useRef<string | undefined>(undefined);
   const rootScanGeneration = useRef(0);
   const planGeneration = useRef(0);
@@ -462,6 +467,7 @@ export function ClassificationWorkspace({
   async function execute() {
     if (!plan) return;
     setConfirming(false);
+    setExecutionOperation('classify');
     setExecuting(true);
     setStoppingClassification(false);
     setExecution(null);
@@ -507,6 +513,9 @@ export function ClassificationWorkspace({
 
   async function executeUndo() {
     setUndoConfirming(false);
+    setExecutionOperation('undo');
+    setStoppingClassification(false);
+    setError('');
     setExecuting(true);
     setExecution(null);
     setProgress(null);
@@ -652,6 +661,29 @@ export function ClassificationWorkspace({
     }
     return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [plan, timeLapseGroups]);
+
+  if (executing) {
+    const total = progress?.total ?? (executionOperation === 'undo' ? undo.moveCount : plan?.moves.length) ?? 0;
+    const phase = progress?.phase;
+    const label = phase === 'rolling-back' ? '正在回滚' : phase === 'finalizing' ? '正在保存安全记录'
+      : phase === 'validating' ? '正在重新校验文件' : executionOperation === 'undo' ? '正在撤销归类' : '正在移动文件';
+    return <>
+      <WorkflowStepper steps={classificationSteps} currentStep={4} label="导入归类步骤" />
+      <section className="classification-stage" aria-label="归类执行状态">
+        <h2>{executionOperation === 'undo' ? '撤销归类' : '执行归类'}</h2>
+        {error ? <Notice tone="danger">{error}</Notice> : null}
+        <div className="execution-progress">
+          <div><Spinner label={label} /><strong>{progress?.completed ?? 0} / {total}</strong></div>
+          <progress value={progress?.completed ?? 0} max={total || 1} />
+          {progress?.source ? <code>来源：{progress.source}</code> : null}
+          {progress?.target ? <code>目标：{progress.target}</code> : null}
+          <Button tone="danger" disabled={stoppingClassification || phase === 'finalizing' || phase === 'rolling-back'} onClick={() => void stopAndRollback()}>
+            {phase === 'finalizing' ? '正在完成安全收尾' : phase === 'rolling-back' ? '正在回滚' : stoppingClassification ? '正在停止并回滚' : '停止并回滚'}
+          </Button>
+        </div>
+      </section>
+    </>;
+  }
 
   return (
     <>
@@ -937,27 +969,13 @@ export function ClassificationWorkspace({
             ) : null}
           </div>
 
-          {executing ? (
-            <div className="execution-progress">
-              <div>
-                <Spinner label={progress?.phase === 'rolling-back' ? '正在回滚' : '正在移动'} />
-                <strong>{progress?.completed ?? 0} / {progress?.total ?? plan.moves.length}</strong>
-              </div>
-              <progress value={progress?.completed ?? 0} max={progress?.total || plan.moves.length || 1} />
-              <code>{progress?.source}</code>
-              <Button tone="danger" disabled={stoppingClassification} onClick={() => void stopAndRollback()}>
-                {stoppingClassification ? '正在停止并回滚' : '停止并回滚'}
-              </Button>
-            </div>
-          ) : (
-            <div className="stage-actions stage-actions--split">
+          <div className="stage-actions stage-actions--split">
               <Button tone="quiet" onClick={() => setStep(2)}><ArrowLeft size={17} />返回修改规则</Button>
               <Button tone="primary" disabled={plan.summary.blocking > 0} onClick={() => setConfirming(true)}>
                 <ShieldCheck size={17} />
                 确认并开始归类
               </Button>
-            </div>
-          )}
+          </div>
         </div>
       ) : null}
 

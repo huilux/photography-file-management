@@ -95,6 +95,8 @@ export function App() {
   const [startupError, setStartupError] = useState('');
   const [preferenceError, setPreferenceError] = useState('');
   const [importExecuting, setImportExecuting] = useState(false);
+  const [classificationExecuting, setClassificationExecuting] = useState(false);
+  const fileOperationExecuting = importExecuting || classificationExecuting;
   const workspaceChangeGeneration = useRef(0);
   const themeChangeGeneration = useRef(0);
   const [classificationHandoff, setClassificationHandoff] = useState<{
@@ -131,7 +133,7 @@ export function App() {
   const ActiveWorkspaceIcon = activeNavigation.icon;
 
   const switchWorkspace = useCallback(async (workspace: WorkspaceId) => {
-    if (!preferences || importExecuting || workspace === preferences.lastWorkspace) return;
+    if (!preferences || fileOperationExecuting || workspace === preferences.lastWorkspace) return;
     const generation = ++workspaceChangeGeneration.current;
     setPreferenceError('');
     setPreferences((current) => current ? { ...current, lastWorkspace: workspace } : current);
@@ -147,14 +149,14 @@ export function App() {
         setPreferenceError(`工作区选择未能保存：${errorMessage(caught)}`);
       }
     }
-  }, [importExecuting, preferences]);
+  }, [fileOperationExecuting, preferences]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = preferences?.theme ?? 'dark';
   }, [preferences?.theme]);
 
   const toggleTheme = useCallback(async () => {
-    if (!preferences || importExecuting) return;
+    if (!preferences || fileOperationExecuting) return;
     const theme: AppTheme = preferences.theme === 'dark' ? 'light' : 'dark';
     const generation = ++themeChangeGeneration.current;
     setPreferenceError('');
@@ -169,7 +171,7 @@ export function App() {
         setPreferenceError(`主题设置未能保存：${errorMessage(caught)}`);
       }
     }
-  }, [importExecuting, preferences]);
+  }, [fileOperationExecuting, preferences]);
 
   const openClassification = useCallback((destinationRoot: string) => {
     setClassificationHandoff({ token: crypto.randomUUID(), root: destinationRoot });
@@ -287,7 +289,7 @@ export function App() {
                   item.id === 'settings' ? 'nav-item--settings' : ''
                 }`}
                 onClick={() => void switchWorkspace(item.id)}
-                disabled={importExecuting}
+                disabled={fileOperationExecuting}
                 aria-current={active ? 'page' : undefined}
                 aria-keyshortcuts={`Alt+${index + 1}`}
               >
@@ -308,7 +310,7 @@ export function App() {
           <button
             className="theme-toggle"
             onClick={() => void toggleTheme()}
-            disabled={importExecuting}
+            disabled={fileOperationExecuting}
             title="切换浅色 / 深色主题"
             aria-label="切换主题"
           >
@@ -419,6 +421,7 @@ export function App() {
             <ClassificationWorkspace
               preferences={preferences}
               onRecoveryChange={setRecovery}
+              onExecutionStateChange={setClassificationExecuting}
               setPreferences={setPreferences}
               captureTimeCache={classificationCaptureTimeCache.current}
               initialRoot={classificationHandoff?.root}
