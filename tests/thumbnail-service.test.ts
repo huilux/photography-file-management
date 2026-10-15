@@ -174,3 +174,13 @@ test('regeneration waits for an existing read and concurrent retries share one n
   expect(shared.dataUrl).toBe(fresh.dataUrl);
   expect(render).toHaveBeenCalledTimes(2);
 });
+
+test('smaller previews reuse an upright larger cache without applying EXIF twice', async () => {
+  const dir = await tmp(); const file = path.join(dir, 'portrait.jpg');
+  await sharp({ create: { width: 120, height: 80, channels: 3, background: '#c83232' } }).withMetadata({ orientation: 6 }).jpeg().toFile(file);
+  const render = vi.fn(renderThumbnail); const svc = service(dir, render);
+  expect(await svc.getThumbnail(file, 2048)).toMatchObject({ width: 80, height: 120 });
+  expect(await svc.getThumbnail(file, 256)).toMatchObject({ width: 80, height: 120 });
+  expect(render).toHaveBeenCalledTimes(2);
+  expect(Buffer.isBuffer(render.mock.calls[1][0])).toBe(true);
+});

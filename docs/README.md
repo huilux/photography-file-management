@@ -24,6 +24,7 @@
 - [启动设置恢复](features/preferences-recovery/spec.md)：设置损坏时可重读本地状态，或明确备份原设置后恢复默认值；素材操作恢复优先。对应[计划](features/preferences-recovery/plan.md)和[任务及测试](features/preferences-recovery/tasks.md)。
 - [元数据读取重试](features/metadata-read-retry/spec.md)：检查器和预览可直接重试失败读取，目录筛选只重试未完整读取的文件并修正结果。对应[计划](features/metadata-read-retry/plan.md)和[任务及测试](features/metadata-read-retry/tasks.md)。
 - [预览重新生成](features/preview-regeneration/spec.md)：失败缓存或损坏缓存图片可在检查器与大图中直接重新生成，保留文件选择及预览视图。对应[计划](features/preview-regeneration/plan.md)和[任务及测试](features/preview-regeneration/tasks.md)。
+- [EXIF 预览方向](features/exif-preview-orientation/spec.md)：自动应用照片的旋转及镜像方向，RAW 内嵌图缺失方向时按可用父文件方向补齐；原片保持只读。对应[计划](features/exif-preview-orientation/plan.md)和[任务及测试](features/exif-preview-orientation/tasks.md)。
 
 ## 决策索引
 

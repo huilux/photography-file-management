@@ -127,4 +127,20 @@ describe('thumbnail-cache', () => {
     await fs.writeFile(path.join(dir, `${key}_256.jpg`), 'old');
     expect((await createThumbnailCache(dir).read(file, 256, stats(1000))).kind).toBe('miss');
   });
+
+  test('an earlier rendering version cannot hide corrected previews behind old success or failure entries', async () => {
+    const dir = await tmp(); const cache = createThumbnailCache(dir);
+    const file = '/old-rendering.jpg';
+    await cache.write(file, 256, { buffer: Buffer.from('old orientation'), width: 10, height: 20 }, stats(1000));
+    await cache.write(file, 1024, { buffer: Buffer.from('old larger orientation'), width: 40, height: 80 }, stats(1000));
+    await cache.writeFail('/old-rendering-failure.jpg', 256, 'old decoder failure', stats(1000));
+    for (const name of await fs.readdir(dir)) {
+      if (!name.endsWith('.json') && !name.endsWith('.fail')) continue;
+      const target = path.join(dir, name); const record = JSON.parse(await fs.readFile(target, 'utf8'));
+      delete record.renderVersion;
+      await fs.writeFile(target, JSON.stringify(record));
+    }
+    expect((await cache.read(file, 256, stats(1000))).kind).toBe('miss');
+    expect((await cache.read('/old-rendering-failure.jpg', 256, stats(1000))).kind).toBe('miss');
+  });
 });

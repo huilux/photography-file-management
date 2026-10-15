@@ -13,12 +13,12 @@ import {
   type ThumbnailSourceIdentity,
 } from './thumbnail-cache';
 import type { ThumbnailQueue } from './thumbnail-queue';
-import { renderThumbnail, type RenderedThumbnail } from './thumbnail-render';
+import { renderThumbnail, type PreviewOrientationFallback } from './thumbnail-render';
 
 export interface ThumbnailDeps {
   cache: ThumbnailCache;
   queue: ThumbnailQueue;
-  render?: (source: string | Buffer, bucket: number) => Promise<RenderedThumbnail>;
+  render?: typeof renderThumbnail;
 }
 
 export interface ThumbnailService {
@@ -45,6 +45,21 @@ function ffmpegPoster(filePath: string, size: number): Promise<Buffer> {
       { encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, timeout: 30_000 },
       (error, stdout) => (error ? reject(error) : resolve(stdout)),
     );
+  });
+}
+
+async function rawOrientation(filePath: string): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    execFile('/usr/bin/exiv2', ['-K', 'Exif.Image.Orientation', '-K', 'Exif.PanasonicRaw.Orientation', '-Pkv', filePath],
+      { encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024 }, (error, stdout) => {
+        if (error) { resolve(undefined); return; }
+        const values = new Map<string, number>();
+        for (const line of stdout.split(/\r?\n/u)) {
+          const match = line.trim().match(/^(Exif\.(?:Image|PanasonicRaw)\.Orientation)\s+([1-8])$/u);
+          if (match) values.set(match[1], Number(match[2]));
+        }
+        resolve(values.get('Exif.Image.Orientation') ?? values.get('Exif.PanasonicRaw.Orientation'));
+      });
   });
 }
 
@@ -111,6 +126,7 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
     //     never return the oversized buffer directly.
     let source: string | Buffer | null = null;
     let semanticSource: ThumbnailResult['source'] = 'cache';
+    let fallbackOrientation: PreviewOrientationFallback | undefined;
     let failureReason = UNAVAILABLE.message!;
 
     if (lookup.kind === 'upscale-source') {
@@ -123,6 +139,7 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
         source = filePath;
       } else if (kind === 'raw') {
         source = await embeddedRawPreview(filePath);
+        fallbackOrientation = () => rawOrientation(filePath);
         semanticSource = 'embedded-preview';
         failureReason = '未能读取 RAW 内嵌预览，请确认文件和读取工具可用。';
       } else if (kind === 'video') {
@@ -142,7 +159,7 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
     }
 
     try {
-      const rendered = await render(source, bucket);
+      const rendered = await render(source, bucket, fallbackOrientation);
       await cache.write(filePath, bucket, rendered, stats);
       return {
         dataUrl: `data:image/jpeg;base64,${rendered.buffer.toString('base64')}`,

@@ -7,6 +7,8 @@ export const THUMBNAIL_BUCKETS = [256, 512, 1024, 2048] as const;
 export type ThumbnailBucket = (typeof THUMBNAIL_BUCKETS)[number];
 
 const FAIL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Bump when the rendering pipeline changes so old pixels cannot mask a fix.
+const RENDER_VERSION = 2;
 
 export function bucketFor(size: number): ThumbnailBucket {
   for (const bucket of THUMBNAIL_BUCKETS) {
@@ -26,11 +28,13 @@ export interface ThumbnailSourceIdentity extends FileIdentity {
 }
 
 interface IndexRecord extends ThumbnailSourceIdentity {
+  renderVersion: number;
   width: number;
   height: number;
 }
 
 interface FailRecord extends ThumbnailSourceIdentity {
+  renderVersion: number;
   createdAt: string;
   reason: string;
 }
@@ -108,13 +112,13 @@ export function createThumbnailCache(cacheDirectory: string): ThumbnailCache {
       if (fail) {
         const fresh = Date.now() - new Date(fail.createdAt).getTime() < FAIL_TTL_MS;
         const sameFile = sameThumbnailSource(fail, stats);
-        if (fresh && sameFile) return { kind: 'fail', reason: typeof fail.reason === 'string' ? fail.reason : undefined };
+        if (fresh && sameFile && fail.renderVersion === RENDER_VERSION) return { kind: 'fail', reason: typeof fail.reason === 'string' ? fail.reason : undefined };
         await fs.unlink(failPath(key, bucket)).catch(SWALLOW);
       }
 
       // 2. exact bucket hit
       const index = await readJson<IndexRecord>(indexPath(key, bucket));
-      if (index && sameThumbnailSource(index, stats)) {
+      if (index && sameThumbnailSource(index, stats) && index.renderVersion === RENDER_VERSION) {
         try {
           const buffer = await fs.readFile(dataPath(key, bucket));
           return {
@@ -133,7 +137,7 @@ export function createThumbnailCache(cacheDirectory: string): ThumbnailCache {
       // 3. upscale-source: smallest larger bucket that is fresh
       for (const larger of largerBuckets(bucket)) {
         const largerIndex = await readJson<IndexRecord>(indexPath(key, larger));
-        if (!largerIndex || !sameThumbnailSource(largerIndex, stats)) continue;
+        if (!largerIndex || !sameThumbnailSource(largerIndex, stats) || largerIndex.renderVersion !== RENDER_VERSION) continue;
         try {
           const buffer = await fs.readFile(dataPath(key, larger));
           return { kind: 'upscale-source', buffer, width: largerIndex.width, height: largerIndex.height };
@@ -148,6 +152,7 @@ export function createThumbnailCache(cacheDirectory: string): ThumbnailCache {
     async write(filePath, bucket, data, stats) {
       const key = keyOf(filePath);
       const record: IndexRecord = {
+        renderVersion: RENDER_VERSION,
         ...sourceIdentity(stats),
         width: data.width,
         height: data.height,
@@ -167,6 +172,7 @@ export function createThumbnailCache(cacheDirectory: string): ThumbnailCache {
       const key = keyOf(filePath);
       const safeReason = reason.length > 500 ? reason.slice(0, 500) : reason;
       const record: FailRecord = {
+        renderVersion: RENDER_VERSION,
         createdAt: new Date().toISOString(),
         ...sourceIdentity(stats),
         reason: safeReason,
