@@ -116,6 +116,7 @@ export class DuplicateService {
     if (!release) throw new Error('已有文件操作正在执行，暂时不能清理重复文件');
     this.trashing = true;
     try {
+      await this.operationLock.assertWritesAllowed();
       const prepared = this.prepared;
       if (!prepared || prepared.scanId !== request.scanId) {
         throw new Error('扫描结果已失效，请重新扫描');

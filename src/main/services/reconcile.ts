@@ -161,6 +161,7 @@ export class ReconcileService {
       throw new Error('已有文件操作正在执行，暂时不能清理对账文件');
     }
     try {
+      await this.operationLock.assertWritesAllowed();
       const plan = this.preparedPlans.get(request.planId);
       if (!plan) {
         throw new Error('对账计划已失效，请重新开始对账');

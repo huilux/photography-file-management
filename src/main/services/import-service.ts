@@ -211,9 +211,13 @@ export class ImportService {
   }
 
   async assertClassificationWritesAllowed(): Promise<void> {
+    await this.assertNoPendingRecovery();
+  }
+
+  async assertNoPendingRecovery(): Promise<void> {
     const recovery = await this.getRecoverySummary();
     if (recovery.required) {
-      throw new Error('素材导入恢复状态尚未处理，不能移动归类文件');
+      throw new Error('素材导入恢复状态尚未处理，请先完成恢复再开始文件操作');
     }
   }
 

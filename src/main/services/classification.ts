@@ -239,6 +239,10 @@ export class ClassificationService {
 
   get isRunning(): boolean { return this.running; }
 
+  async assertNoPendingRecovery(): Promise<void> {
+    if (await pathExists(this.recoveryPath)) throw new Error('归类恢复状态尚未处理，请先完成恢复再开始文件操作');
+  }
+
   setProgressListener(
     listener: ((progress: ClassificationProgress) => void) | null,
   ): void {
@@ -926,6 +930,11 @@ export class ClassificationService {
     this.stopRequested = false;
 
     try {
+      try { await this.operationLock.assertWritesAllowed(); } catch (error) {
+        return { status: 'blocked', moved: 0,
+          issues: [issue('blocking', 'changed-since-plan', error instanceof Error ? error.message : String(error))],
+          message: '请先处理未完成的恢复状态' };
+      }
       if (await pathExists(this.recoveryPath)) {
         return { status: 'blocked', moved: 0,
           issues: [issue('blocking', 'changed-since-plan', '存在未处理的归类恢复记录，请先检查恢复状态', this.recoveryPath)],
@@ -1266,6 +1275,7 @@ export class ClassificationService {
     const releaseOperationLock = this.operationLock.acquire('classification');
     if (!releaseOperationLock) throw new Error('文件操作正在执行，无法放弃撤销记录');
     try {
+      await this.operationLock.assertWritesAllowed();
       if (await pathExists(this.recoveryPath)) throw new Error('请先处理归类恢复记录，再放弃撤销记录');
       await fs.rm(this.undoPath, { force: true });
     } finally {
@@ -1309,6 +1319,7 @@ export class ClassificationService {
     }
     this.running = true;
     try {
+      await this.operationLock.assertWritesAllowed('classification');
       const recovery = await readJson(this.recoveryPath, recoverySchema);
       if (!recovery) {
         return {
@@ -1349,6 +1360,9 @@ export class ClassificationService {
     }
     const releaseOperationLock = this.operationLock.acquire('classification');
     if (!releaseOperationLock) throw new Error('已有文件操作正在执行，不能清除恢复记录');
-    try { await fs.rm(this.recoveryPath, { force: true }); } finally { releaseOperationLock(); }
+    try {
+      await this.operationLock.assertWritesAllowed('classification');
+      await fs.rm(this.recoveryPath, { force: true });
+    } finally { releaseOperationLock(); }
   }
 }

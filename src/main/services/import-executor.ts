@@ -339,6 +339,9 @@ export class ImportExecutor {
     let completedBytes = 0;
 
     try {
+      try { await this.operationLock.assertWritesAllowed(); } catch (error) {
+        return this.blocked(plan, [this.issue('changed-since-plan', error instanceof Error ? error.message : String(error))], '请先处理未完成的恢复状态');
+      }
       this.emit(this.progress(
         'validating',
         0,
@@ -634,6 +637,7 @@ export class ImportExecutor {
     if (!releaseOperationLock) throw new Error('已有文件操作正在执行');
     this.running = true;
     try {
+      await this.operationLock.assertWritesAllowed('import');
       let state: ImportRecoveryState | null;
       try {
         state = await this.recoveryStore.load();
@@ -718,6 +722,7 @@ export class ImportExecutor {
     const releaseOperationLock = this.operationLock.acquire('import');
     if (!releaseOperationLock) throw new Error('已有文件操作正在执行');
     try {
+      await this.operationLock.assertWritesAllowed('import');
       await this.recoveryStore.clear();
     } finally {
       releaseOperationLock();

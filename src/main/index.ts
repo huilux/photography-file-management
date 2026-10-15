@@ -108,7 +108,10 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler(() => false);
 
   const storageDirectory = app.getPath('userData');
-  const fileOperationLock = new FileOperationLock();
+  const fileOperationLock = new FileOperationLock({
+    classification: () => classificationService.assertNoPendingRecovery(),
+    importer: () => importService.assertNoPendingRecovery(),
+  });
   const thumbnailQueue = createThumbnailQueue(
     Math.max(2, Math.min(8, os.cpus().length - 1)),
   );
