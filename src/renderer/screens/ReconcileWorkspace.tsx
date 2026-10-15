@@ -36,6 +36,7 @@ import type {
 import { Thumbnail } from '../components/Thumbnail';
 import { MetadataInspector } from '../components/MetadataInspector';
 import { useFileMetadata } from '../lib/use-file-metadata';
+import { fileReadKey } from '../lib/metadata-file-info';
 import { PreviewPanel, initialCompareView, type CompareView } from '../components/PreviewPanel';
 import { DirectoryExtensions } from '../components/DirectoryExtensions';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
@@ -375,8 +376,8 @@ function ComparePreview({
 }) {
   const fileA = row.filesA.find((file) => file.path === initialPath) ?? row.filesA[0];
   const fileB = row.filesB.find((file) => file.path === initialPath) ?? row.filesB[0];
-  const metadataA = useFileMetadata(fileA?.path);
-  const metadataB = useFileMetadata(fileB?.path);
+  const metadataA = useFileMetadata(fileA?.path, undefined, fileReadKey(fileA));
+  const metadataB = useFileMetadata(fileB?.path, undefined, fileReadKey(fileB));
   const [showInspector, setShowInspector] = useState(true);
   const [inspectorSide, setInspectorSide] = useState<'A' | 'B'>(fileB?.path === initialPath || !fileA ? 'B' : 'A');
   const [synchronized, setSynchronized] = useState(true);

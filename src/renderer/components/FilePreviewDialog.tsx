@@ -6,6 +6,7 @@ import { SingleFilePreview } from './SingleFilePreview';
 import { OpenWithDialog } from './OpenWithDialog';
 import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
+import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
 
 /** The single-file preview shell shared by import, browsing, and duplicate results. */
 export function FilePreviewDialog({
@@ -37,6 +38,13 @@ export function FilePreviewDialog({
   );
   const [chooseApplication, setChooseApplication] = useState(false);
   const [openError, setOpenError] = useState('');
+  const [observation, setObservation] = useState<{ key: string; metadata: MediaMetadata } | null>(null);
+  const readKey = fileReadKey(file);
+  const observedFile = observation?.key === readKey ? fileWithMetadataInfo(file, observation.metadata) : file;
+  const receiveMetadata = (metadata: MediaMetadata) => {
+    if (metadata.fileInfo) setObservation({ key: readKey, metadata });
+    onMetadataRead?.(metadata);
+  };
   const canPreview = ['image', 'raw', 'video'].includes(file.kind);
 
   useEffect(() => {
@@ -119,15 +127,15 @@ export function FilePreviewDialog({
     : '';
   const identity = <div className="file-preview__identity" title={displayPath}>
     <code>{prefix ? <span>{prefix}</span> : null}<strong>{file.name}</strong></code>
-    <span className="file-preview__stat">{formatBytes(file.size)}</span>
+    <span className="file-preview__stat">{formatBytes(observedFile.size)}</span>
     {details}
-    <span className="file-preview__stat">{formatDate(file.mtimeMs)}</span>
+    <span className="file-preview__stat">{formatDate(observedFile.mtimeMs)}</span>
   </div>;
 
   return <div ref={dialogRef} className={`file-preview-dialog ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览">
     <div className="file-preview-dialog__body">
       {canPreview ? (
-        <SingleFilePreview key={file.path} file={file} compact toolbarInfo={<>{navigation}{identity}{toolbarAction}</>} onClose={onClose} onMetadataRead={onMetadataRead} />
+        <SingleFilePreview key={file.path} file={file} compact toolbarInfo={<>{navigation}{identity}{toolbarAction}</>} onClose={onClose} onMetadataRead={receiveMetadata} />
       ) : (
         <div className="file-preview__generic-layout">
           <header className="file-preview__generic-bar">

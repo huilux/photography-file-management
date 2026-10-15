@@ -5,8 +5,9 @@ import { IconButton } from './Ui';
 import { MetadataReadWarning } from './MetadataReadWarning';
 import { MetadataRefreshButton } from './MetadataRefreshButton';
 import { formatBytes } from '../lib/format';
+import { fileWithMetadataInfo } from '../lib/metadata-file-info';
 
-export function MetadataInspector({ file, metadata, onClose, onRetry, loading, children }: {
+export function MetadataInspector({ file: sourceFile, metadata, onClose, onRetry, loading, children }: {
   file?: FileDescriptor;
   metadata: MediaMetadata | null;
   onClose: () => void;
@@ -14,6 +15,7 @@ export function MetadataInspector({ file, metadata, onClose, onRetry, loading, c
   loading?: boolean;
   children?: ReactNode;
 }) {
+  const file = sourceFile ? fileWithMetadataInfo(sourceFile, metadata) : undefined;
   return <aside className="preview-inspector" aria-label="元数据">
     <header className="preview-inspector__header"><strong>文件信息</strong><div className="preview-inspector__tools">
       {file && onRetry ? <MetadataRefreshButton onRefresh={onRetry} loading={loading} /> : null}

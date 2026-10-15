@@ -6,6 +6,7 @@ import { MetadataInspector } from './MetadataInspector';
 import { OpenWithDialog } from './OpenWithDialog';
 import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
+import { fileWithMetadataInfo } from '../lib/metadata-file-info';
 
 const inspectorStorageKey = 'photography.preview.showInspector';
 const legacyImportInspectorStorageKey = 'photography.importPreview.showInspector';
@@ -23,7 +24,7 @@ function initialInspectorVisibility(compact: boolean): boolean {
 
 export function PreviewPanel({
   label,
-  file,
+  file: sourceFile,
   metadata,
   metadataLoading,
   onRetryMetadata,
@@ -46,6 +47,7 @@ export function PreviewPanel({
   view: CompareView;
   onViewChange: (updater: (current: CompareView) => CompareView) => void;
 }) {
+  const file = sourceFile ? fileWithMetadataInfo(sourceFile, metadata) : undefined;
   const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const [chooseApplication, setChooseApplication] = useState(false);
   const [openError, setOpenError] = useState('');

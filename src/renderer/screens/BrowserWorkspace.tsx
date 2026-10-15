@@ -45,6 +45,7 @@ import { MediaPreview } from '../components/MediaPreview';
 import { MetadataReadWarning } from '../components/MetadataReadWarning';
 import { MetadataRefreshButton } from '../components/MetadataRefreshButton';
 import { metadataReadFailure, retainMetadataOnFailure } from '../lib/metadata-read-failure';
+import { fileWithMetadataInfo } from '../lib/metadata-file-info';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
   errorMessage,
@@ -647,7 +648,11 @@ export function BrowserWorkspace({
     setSelectedPath(visibleFiles[0]?.path ?? '');
   }, [selectedPath, visibleFiles]);
 
-  const selected = listing?.files.find((file) => file.path === selectedPath);
+  const sourceSelected = listing?.files.find((file) => file.path === selectedPath);
+  const metadataCurrent = metadataSelection.current.listing === listing && metadataSelection.current.path === selectedPath;
+  const selectedMetadata = metadataCurrent ? metadata : null;
+  const selectedMetadataError = metadataCurrent ? metadataError : '';
+  const selected = sourceSelected ? fileWithMetadataInfo(sourceSelected, selectedMetadata) : undefined;
 
   if (!root && !listing) {
     return (
@@ -900,7 +905,7 @@ export function BrowserWorkspace({
                 <button className={metadataMode === 'all' ? 'is-active' : ''} onClick={() => setMetadataMode('all')}>全部元数据</button>
               </div><MetadataRefreshButton onRefresh={refreshSelectedMetadata} loading={metadataLoading} /></div>
               <div className="media-inspector__metadata">
-                <MetadataList metadata={metadataError ? metadataReadFailure(selected.path, metadata, metadataError) : metadata}
+                <MetadataList metadata={selectedMetadataError ? metadataReadFailure(selected.path, selectedMetadata, selectedMetadataError) : selectedMetadata}
                   mode={metadataMode} onRetry={refreshSelectedMetadata} loading={metadataLoading} />
               </div>
             </>

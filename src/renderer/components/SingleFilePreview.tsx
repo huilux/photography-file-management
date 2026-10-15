@@ -2,6 +2,7 @@ import { Maximize2, RotateCcw, RotateCw } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
 import { useFileMetadata } from '../lib/use-file-metadata';
+import { fileReadKey } from '../lib/metadata-file-info';
 import { PreviewPanel, initialCompareView } from './PreviewPanel';
 import { Button, IconButton } from './Ui';
 
@@ -20,7 +21,7 @@ export function SingleFilePreview({
   onMetadataRead?: (metadata: MediaMetadata) => void;
 }) {
   const [view, setView] = useState(initialCompareView);
-  const { metadata, loading: metadataLoading, retry: retryMetadata } = useFileMetadata(file.path, onMetadataRead);
+  const { metadata, loading: metadataLoading, retry: retryMetadata } = useFileMetadata(file.path, onMetadataRead, fileReadKey(file));
   const rotate = (degrees: 90 | -90) => setView((current) => ({
     ...initialCompareView('fit'),
     rotation: ((current.rotation + degrees + 360) % 360) as typeof current.rotation,
