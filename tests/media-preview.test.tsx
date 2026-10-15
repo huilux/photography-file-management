@@ -67,6 +67,32 @@ test('复制路径给出成功反馈，切换文件后恢复按钮状态', async
   expect(document.querySelector('button[aria-label="复制路径"]')).not.toBeNull();
 });
 
+test('后台重排列表时继续预览同一文件并保留视图，导航使用新顺序', async () => {
+  await click('顺时针旋转 90°');
+  await act(async () => root.render(<MediaPreview files={[files[1], files[0]]} initialPath={files[0].path} onClose={onClose} />));
+  expect(document.querySelector('.file-preview__identity code')?.textContent).toBe(files[0].path);
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="下一项"]')?.disabled).toBe(true);
+  await click('上一项');
+  expect(document.querySelector('.file-preview__identity code')?.textContent).toBe(files[1].path);
+});
+
+test('筛掉前面的文件不会让当前预览消失或切换到别的素材', async () => {
+  await click('下一项');
+  await act(async () => root.render(<MediaPreview files={[files[1]]} initialPath={files[0].path} onClose={onClose} />));
+  expect(document.querySelector('.file-preview__identity code')?.textContent).toBe(files[1].path);
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="上一项"]')?.disabled).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test.each([{ remaining: [] }, { remaining: [files[1]] }])('当前文件离开列表时关闭预览并释放父页面状态', async ({ remaining }) => {
+  await act(async () => root.render(<MediaPreview files={remaining} initialPath={files[0].path} onClose={onClose} />));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('.file-preview-dialog')).toBeNull();
+  await act(async () => root.render(<MediaPreview files={[...remaining]} initialPath={files[0].path} onClose={onClose} />));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
 test('复制路径或定位文件失败时在预览里显示原因', async () => {
   vi.mocked(window.photography.copyPath).mockRejectedValueOnce(new Error('剪贴板不可用'));
   await click('复制路径');

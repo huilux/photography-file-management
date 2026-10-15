@@ -1,5 +1,5 @@
 import { Film } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FileDescriptor } from '../../shared/contracts';
 import { FilePreviewDialog } from './FilePreviewDialog';
 import { VirtualFilmstrip } from './VirtualFilmstrip';
@@ -17,14 +17,24 @@ export function MediaPreview({
   onSelect?: (file: FileDescriptor) => void;
   onClose: () => void;
 }) {
-  const [index, setIndex] = useState(() => Math.max(0, files.findIndex((file) => file.path === initialPath)));
+  const [selectedPath, setSelectedPath] = useState(() => files.find((file) => file.path === initialPath)?.path ?? files[0]?.path ?? initialPath);
   const [showFilmstrip, setShowFilmstrip] = useState(false);
+  const closeRequested = useRef(false);
+  const index = files.findIndex((file) => file.path === selectedPath);
   const file = files[index];
   const move = useCallback((amount: number) => {
-    setIndex((current) => Math.max(0, Math.min(files.length - 1, current + amount)));
-  }, [files.length]);
+    setSelectedPath((current) => {
+      const currentIndex = files.findIndex((item) => item.path === current);
+      if (currentIndex < 0) return current;
+      return files[Math.max(0, Math.min(files.length - 1, currentIndex + amount))].path;
+    });
+  }, [files]);
 
   useEffect(() => { if (file) onSelect?.(file); }, [file, onSelect]);
+  useEffect(() => {
+    if (file) closeRequested.current = false;
+    else if (!closeRequested.current) { closeRequested.current = true; onClose(); }
+  }, [file, onClose]);
 
   if (!file) return null;
   return <FilePreviewDialog
@@ -38,6 +48,9 @@ export function MediaPreview({
       aria-pressed={showFilmstrip}
       onClick={() => setShowFilmstrip((current) => !current)}
     ><Film size={17} /></IconButton>}
-    footer={showFilmstrip ? <VirtualFilmstrip files={files} index={index} onSelect={setIndex} /> : null}
+    footer={showFilmstrip ? <VirtualFilmstrip files={files} index={index} onSelect={(nextIndex) => {
+      const next = files[nextIndex];
+      if (next) setSelectedPath(next.path);
+    }} /> : null}
   />;
 }

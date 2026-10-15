@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { BrowserWorkspace } from '../src/renderer/screens/BrowserWorkspace';
-import type { AppPreferences, BrowserFile, DirectoryListing, PhotographyApi } from '../src/shared/contracts';
+import type { AppPreferences, BrowserFile, DirectoryListing, MediaMetadata, PhotographyApi } from '../src/shared/contracts';
 
 const preferences = {
   browser: { root: '/photos', currentDirectory: '/photos', sortField: 'name', sortDirection: 'asc' },
@@ -48,6 +48,59 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   document.body.replaceChildren();
+});
+
+function delayedMetadata() {
+  const pending = new Map<string, { promise: Promise<MediaMetadata>; resolve: (value: MediaMetadata) => void }>();
+  for (const name of ['a.jpg', 'b.jpg']) {
+    let resolve!: (value: MediaMetadata) => void;
+    const promise = new Promise<MediaMetadata>((finish) => { resolve = finish; });
+    pending.set(`/photos/${name}`, { promise, resolve });
+  }
+  vi.mocked(window.photography.getMetadata).mockImplementation((filePath) => pending.get(filePath)!.promise);
+  return pending;
+}
+
+test('打开大图期间后台拍摄时间排序完成后仍保留当前照片和旋转', async () => {
+  const pending = delayedMetadata();
+  const capturePreferences = { ...preferences, browser: { ...preferences.browser, sortField: 'captureTime' as const } };
+  await act(async () => root.render(<BrowserWorkspace preferences={capturePreferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!
+    .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="顺时针旋转 90°"]')!.click());
+  await act(async () => {
+    for (const [filePath, { resolve }] of pending) resolve({ path: filePath, source: 'exiv2', fields: [],
+      summary: [{ group: '拍摄', label: '拍摄时间', value: filePath.endsWith('a.jpg') ? '2026:09:17 12:00:03' : '2026:09:17 12:00:01' }] });
+  });
+  expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('/photos/a.jpg');
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('a.jpg');
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="下一项"]')?.disabled).toBe(true);
+});
+
+test('后台筛选移除当前预览后正常关闭，清除筛选不会自行重开大图', async () => {
+  vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => ({ path: filePath, source: 'exiv2', fields: [],
+    summary: [{ group: '拍摄', label: '相机', value: 'Lumix' }], warning: filePath.endsWith('b.jpg') ? '部分字段无法读取' : undefined }));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => {
+    const input = document.querySelector<HTMLInputElement>('[aria-label="元数据筛选"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Lumix');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(document.querySelectorAll('.media-card')).toHaveLength(2);
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!
+    .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  let resolveB!: (value: MediaMetadata) => void;
+  const readingB = new Promise<MediaMetadata>((resolve) => { resolveB = resolve; });
+  vi.mocked(window.photography.getMetadata).mockImplementation((filePath) => filePath.endsWith('b.jpg') ? readingB
+    : Promise.resolve({ path: filePath, source: 'exiv2', fields: [], summary: [] }));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="下一项"]')!.click());
+  expect(document.querySelector('.file-preview-dialog')).not.toBeNull();
+  await act(async () => resolveB({ path: '/photos/b.jpg', source: 'exiv2', fields: [], summary: [] }));
+  expect(document.querySelector('.file-preview-dialog')).toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="清除元数据筛选"]')!.click());
+  expect(document.querySelectorAll('.media-card')).toHaveLength(2);
+  expect(document.querySelector('.file-preview-dialog')).toBeNull();
 });
 
 test('浏览空状态区分子文件夹、空目录和筛选无结果', async () => {

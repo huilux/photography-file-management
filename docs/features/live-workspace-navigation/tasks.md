@@ -3,6 +3,9 @@
 - [x] 素材浏览加入路径、后退、前进、刷新与起点边界。验收：`tests/browser-navigation.test.tsx`。
 - [x] 深层目录一键返回浏览起点并保留历史，空状态准确引导进入子文件夹。验收：`tests/browser-navigation.test.tsx` 中“深层目录”和“浏览空状态”测试。
 - [x] Alt 方向键复用会话历史，输入框和预览中不导航。验收：`tests/browser-navigation.test.tsx` 中“Alt 方向键浏览历史”测试。
+- [x] 后台重排、缩小列表后预览保持当前路径与视图，方向导航使用新顺序，当前项消失时关闭且只通知一次：[media-preview.test.tsx](../../../tests/media-preview.test.tsx)。覆盖规格 1。
+- [x] 实际浏览组件异步拍摄时间排序完成后大图及选择保持原素材；元数据回包更新筛选并移除当前项后关闭，清除筛选不会重开：[browser-navigation.test.tsx](../../../tests/browser-navigation.test.tsx)。覆盖规格 1。
+- [x] 隔离 Electron 运行真实界面、预加载和目录读取，只暂停元数据 IPC 响应：打开第一项并旋转 90° 后放行拍摄时间读取，底层列表顺序改变，预览仍是同一路径、位置从 1/2 更新为 2/2、旋转保持；左方向键切到新顺序的前一项。两份临时素材的名称、SHA-256、inode、大小、mtime、ctime 前后一致。
 - [x] 浏览位置能通过 IPC 偏好校验持久保存，目录打开后若保存失败给出准确提示。验收：`tests/browser-preferences-validation.test.ts`、`tests/browser-navigation.test.tsx`。
 - [x] 浏览排序保存失败或回包乱序时保持当前浏览和最后选择。验收：`tests/browser-navigation.test.tsx` 中“排序偏好保存失败”和“较慢的旧排序”测试。
 - [x] 处理乱序目录读取、刷新后选中项和读取警告。验收：`tests/browser-navigation.test.tsx`。
