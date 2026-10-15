@@ -4324,6 +4324,12 @@ button.diff-file:hover {
   color: var(--red);
 }
 
+.recovery-paths code {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 0.75rem;
+}
+
 .recovery-warning {
   display: flex;
   align-items: flex-start;

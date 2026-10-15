@@ -140,6 +140,32 @@ async function assertSourceChain(root: string, folder: string): Promise<void> {
   }
 }
 
+async function readRecoveryFile(root: string, file: string): Promise<Stats | null> {
+  if (path.resolve(file) === path.resolve(root) || !isWithin(root, file)) throw new Error('恢复路径不在素材目录内');
+  const rootStats = await assertRealDirectory(root);
+  for (const directory of directoryChain(root, path.dirname(file))) {
+    try {
+      const stats = await fs.lstat(directory);
+      if (stats.isSymbolicLink() || !stats.isDirectory() || stats.dev !== rootStats.dev) throw new Error(`恢复路径包含已变化的目录：${directory}`);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+  try {
+    return await fs.lstat(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+interface RollbackResult {
+  succeeded: boolean;
+  moved: number;
+  issues: ClassificationIssue[];
+}
+
 async function inspectTargetDirectory(root: string, folder: string, allowedMissing?: ReadonlySet<string>) {
   const rootStats = await assertRealDirectory(root);
   const missing: string[] = [];
@@ -988,12 +1014,12 @@ export class ClassificationService {
           }
         }
       } catch (error) {
-        const rollbackSucceeded = await this.rollbackRecord(record);
+        const rollback = await this.rollbackRecord(record);
         return {
-          status: rollbackSucceeded ? 'rolled-back' : 'failed',
-          moved: record.completedMoveIds.length,
-          issues: [],
-          message: rollbackSucceeded
+          status: rollback.succeeded ? 'rolled-back' : 'failed',
+          moved: rollback.moved,
+          issues: rollback.issues,
+          message: rollback.succeeded
             ? `归类已停止并完整回滚：${error instanceof Error ? error.message : String(error)}`
             : '移动失败，且部分文件无法自动回滚；下次启动会进入恢复页面',
         };
@@ -1035,56 +1061,81 @@ export class ClassificationService {
     }
   }
 
-  private async rollbackRecord(record: RecoveryRecord): Promise<boolean> {
-    record.phase = 'rolling-back';
-    record.updatedAt = new Date().toISOString();
-    await writeJsonAtomic(this.recoveryPath, record);
+  private async recoveryMoveState(root: string, move: ClassificationMove): Promise<'returned' | 'moved' | ClassificationIssue> {
     try {
+      const source = await readRecoveryFile(root, move.source);
+      const matches = (stats: Stats | null) => stats?.isFile() && !stats.isSymbolicLink()
+        && identitiesEqual(identityFromStats(stats), move.identity);
+      if (matches(source)) return 'returned';
+      const target = await readRecoveryFile(root, move.target);
+      if (!source && matches(target)) return 'moved';
+      return issue('blocking', 'changed-since-plan', source
+        ? '原位置已被其他文件占用或文件身份已变化，请核对来源和目标'
+        : target ? '目标文件身份与原片不符，请核对来源和目标'
+          : '来源与目标均未找到原片，请核对文件位置', source ? move.source : move.target, [move.source, move.target]);
+    } catch (error) {
+      return issue('blocking', 'unreadable-source', `无法安全检查恢复路径：${error instanceof Error ? error.message : String(error)}`, move.source, [move.source, move.target]);
+    }
+  }
+
+  private async rollbackRecord(record: RecoveryRecord): Promise<RollbackResult> {
+    const result: RollbackResult = { succeeded: false, moved: 0, issues: [] };
+    try {
+      record.phase = 'rolling-back';
+      record.updatedAt = new Date().toISOString();
+      await writeJsonAtomic(this.recoveryPath, record);
       for (const folder of [...record.removedSourceFolders].sort((a, b) => a.path.split(path.sep).length - b.path.split(path.sep).length)) {
         await assertSourceChain(record.root, path.dirname(folder.path));
         if (!(await pathExists(folder.path))) await fs.mkdir(folder.path, { mode: folder.mode });
         await assertSourceChain(record.root, folder.path);
       }
-    } catch {
-      return false;
-    }
-    const completed = new Set(record.completedMoveIds);
-    const moves = record.moves.filter((move) => completed.has(move.id)).reverse();
+      // A rename and its checkpoint are separate operations. Inspect every planned
+      // inode so either side of that crash window can be recovered on the next run.
+      const pending: ClassificationMove[] = [];
+      for (const move of record.moves) {
+        const state = await this.recoveryMoveState(record.root, move);
+        if (state === 'moved') pending.push(move);
+        else if (state !== 'returned') result.issues.push(state);
+      }
+      if (result.issues.length > 0) return result;
+      record.completedMoveIds = pending.map((move) => move.id);
+      record.updatedAt = new Date().toISOString();
+      await writeJsonAtomic(this.recoveryPath, record);
+      const moves = pending.reverse();
 
-    for (const [index, move] of moves.entries()) {
-      this.emit({
-        operation: 'rollback',
-        phase: 'rolling-back',
-        completed: index,
-        total: moves.length,
-        source: move.target,
-        target: move.source,
-      });
-      try {
-        await assertSourceChain(record.root, path.dirname(move.source));
-        await assertSourceChain(record.root, path.dirname(move.target));
-        if (!(await pathExists(move.target)) || (await pathExists(move.source))) {
-          return false;
+      for (const [index, move] of moves.entries()) {
+        this.emit({
+          operation: 'rollback', phase: 'rolling-back', completed: index,
+          total: moves.length, source: move.target, target: move.source,
+        });
+        const state = await this.recoveryMoveState(record.root, move);
+        if (typeof state !== 'string') {
+          result.issues.push(state);
+          return result;
         }
-        await fs.rename(move.target, move.source);
+        if (state === 'moved') {
+          await fs.rename(move.target, move.source);
+          result.moved += 1;
+        }
         record.completedMoveIds = record.completedMoveIds.filter((id) => id !== move.id);
         record.updatedAt = new Date().toISOString();
         await writeJsonAtomic(this.recoveryPath, record);
-      } catch {
-        return false;
       }
-    }
 
-    for (const folder of [...record.createdFolders].reverse()) {
-      try {
-        await assertSourceChain(record.root, path.dirname(folder));
-        await fs.rmdir(folder);
-      } catch {
-        // Only directories created by this operation are considered; non-empty ones stay.
+      for (const folder of [...record.createdFolders].reverse()) {
+        try {
+          await assertSourceChain(record.root, path.dirname(folder));
+          await fs.rmdir(folder);
+        } catch {
+          // Only directories created by this operation are considered; non-empty ones stay.
+        }
       }
+      await fs.rm(this.recoveryPath, { force: true });
+      result.succeeded = true;
+    } catch (error) {
+      result.issues.push(issue('blocking', 'changed-since-plan', `恢复未完成：${error instanceof Error ? error.message : String(error)}`, this.recoveryPath));
     }
-    await fs.rm(this.recoveryPath, { force: true });
-    return true;
+    return result;
   }
 
   async getUndoSummary(): Promise<UndoSummary> {
@@ -1200,13 +1251,12 @@ export class ClassificationService {
           message: '没有需要恢复的操作',
         };
       }
-      const moved = recovery.completedMoveIds.length;
-      const succeeded = await this.rollbackRecord(recovery);
+      const rollback = await this.rollbackRecord(recovery);
       return {
-        status: succeeded ? 'rolled-back' : 'failed',
-        moved,
-        issues: [],
-        message: succeeded
+        status: rollback.succeeded ? 'rolled-back' : 'failed',
+        moved: rollback.moved,
+        issues: rollback.issues,
+        message: rollback.succeeded
           ? '未完成的文件移动已全部回滚'
           : '部分文件状态无法自动判断，请检查来源和目标路径',
       };

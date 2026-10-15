@@ -1,0 +1,105 @@
+import fs from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { ClassificationService } from '../src/main/services/classification';
+import type { ClassificationPlan } from '../src/shared/contracts';
+
+let base: string;
+let root: string;
+let service: ClassificationService;
+
+beforeEach(async () => {
+  base = await fs.mkdtemp(path.join(os.tmpdir(), 'classification-recovery-'));
+  root = path.join(base, 'media');
+  await fs.mkdir(root);
+  service = new ClassificationService(path.join(base, 'state'));
+});
+afterEach(async () => { await fs.rm(base, { recursive: true, force: true }); });
+
+async function prepare() {
+  await fs.writeFile(path.join(root, 'shot.JPG'), 'original photo');
+  const plan = await service.createPlan({ root, rules: [{ id: 'jpg', folderName: 'JPG', extensions: ['JPG'] }], sidecarExtensions: [] });
+  await fs.mkdir(path.join(root, 'JPG'));
+  return plan;
+}
+
+async function record(plan: ClassificationPlan, completedMoveIds: string[], phase = 'moving') {
+  await fs.mkdir(path.dirname(service.recoveryPath), { recursive: true });
+  await fs.writeFile(service.recoveryPath, JSON.stringify({
+    version: 1, operation: 'classify', root, planId: plan.id,
+    createdAt: plan.createdAt, updatedAt: plan.createdAt,
+    moves: plan.moves, completedMoveIds, createdFolders: plan.foldersToCreate,
+    removedSourceFolders: [], phase,
+  }));
+}
+
+test('recovery returns a file moved just before its completion checkpoint was written', async () => {
+  const plan = await prepare();
+  const move = plan.moves[0];
+  await fs.rename(move.source, move.target);
+  await record(plan, []);
+  const restarted = new ClassificationService(path.join(base, 'state'));
+  expect((await restarted.rollbackRecovery()).status).toBe('rolled-back');
+  expect(await fs.readFile(move.source, 'utf8')).toBe('original photo');
+  await expect(fs.lstat(move.target)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await restarted.getRecoverySummary()).toEqual({ required: false });
+});
+
+test('recovery accepts an already returned file when rollback checkpoint still says moved', async () => {
+  const plan = await prepare();
+  await record(plan, [plan.moves[0].id], 'rolling-back');
+  expect((await service.rollbackRecovery()).status).toBe('rolled-back');
+  expect(await fs.readFile(plan.moves[0].source, 'utf8')).toBe('original photo');
+  expect(await service.getRecoverySummary()).toEqual({ required: false });
+});
+
+test('recovery preserves an unrelated replacement at a logged destination and keeps its journal', async () => {
+  const plan = await prepare();
+  const move = plan.moves[0];
+  await fs.rename(move.source, path.join(base, 'saved-original'));
+  await fs.writeFile(move.target, 'unrelated replacement');
+  await record(plan, [move.id]);
+  const result = await service.rollbackRecovery();
+  expect(result.status).toBe('failed');
+  expect(await fs.readFile(move.target, 'utf8')).toBe('unrelated replacement');
+  await expect(fs.lstat(move.source)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect((await service.getRecoverySummary()).required).toBe(true);
+  expect(result.issues[0]).toMatchObject({ severity: 'blocking', candidates: [move.source, move.target] });
+});
+
+test('a late file occupying the original path cannot be overwritten during rollback', async () => {
+  const plan = await prepare();
+  const move = plan.moves[0];
+  await fs.rename(move.source, move.target);
+  await record(plan, [move.id]);
+  service.setProgressListener((progress) => {
+    if (progress.operation === 'rollback') writeFileSync(move.source, 'late incoming photo');
+  });
+  expect((await service.rollbackRecovery()).status).toBe('failed');
+  expect(await fs.readFile(move.source, 'utf8')).toBe('late incoming photo');
+  expect(await fs.readFile(move.target, 'utf8')).toBe('original photo');
+  expect((await service.getRecoverySummary()).required).toBe(true);
+  service.setProgressListener(null);
+  await fs.unlink(move.source);
+  expect((await service.rollbackRecovery()).status).toBe('rolled-back');
+  expect(await fs.readFile(move.source, 'utf8')).toBe('original photo');
+});
+
+test('an already returned original does not remove an unrelated destination', async () => {
+  const plan = await prepare();
+  await fs.writeFile(plan.moves[0].target, 'keep this incoming file');
+  await record(plan, [plan.moves[0].id], 'rolling-back');
+  expect((await service.rollbackRecovery()).status).toBe('rolled-back');
+  expect(await fs.readFile(plan.moves[0].source, 'utf8')).toBe('original photo');
+  expect(await fs.readFile(plan.moves[0].target, 'utf8')).toBe('keep this incoming file');
+});
+
+test('a rollback interrupted after directory cleanup can be checked again safely', async () => {
+  const plan = await prepare();
+  await fs.rmdir(path.join(root, 'JPG'));
+  await record(plan, [], 'rolling-back');
+  expect((await service.rollbackRecovery()).status).toBe('rolled-back');
+  expect(await fs.readFile(plan.moves[0].source, 'utf8')).toBe('original photo');
+});

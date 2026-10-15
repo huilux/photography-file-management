@@ -1,6 +1,6 @@
 import { AlertTriangle, ArchiveRestore, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
-import type { RecoverySummary } from '../../shared/contracts';
+import type { ClassificationIssue, RecoverySummary } from '../../shared/contracts';
 import { Button, Notice, Spinner } from '../components/Ui';
 import { errorMessage, formatDate } from '../lib/format';
 
@@ -13,15 +13,20 @@ export function RecoveryWorkspace({
 }) {
   const [busy, setBusy] = useState<'rollback' | 'discard' | null>(null);
   const [message, setMessage] = useState('');
+  const [issues, setIssues] = useState<ClassificationIssue[]>([]);
+  const [messageTone, setMessageTone] = useState<'success' | 'danger'>('success');
   const [error, setError] = useState('');
 
   async function rollback() {
     setBusy('rollback');
-    setError('');
+    setError(''); setMessage(''); setIssues([]);
     try {
       const result = await window.photography.rollbackRecovery();
       setMessage(result.message);
-      if (result.status !== 'failed') {
+      setIssues(result.issues);
+      const recovered = result.status === 'completed' || result.status === 'rolled-back';
+      setMessageTone(recovered ? 'success' : 'danger');
+      if (recovered) {
         onRecovered();
       }
     } catch (caught) {
@@ -53,7 +58,7 @@ export function RecoveryWorkspace({
         <span className="eyebrow">文件安全恢复</span>
         <h1>检测到未完成的文件移动</h1>
         <p className="recovery-card__lead">
-          普通工作区暂时锁定。应用只会把已经移动的项目按相反顺序放回原位，不会继续原来的归类计划。
+          普通工作区暂时锁定。应用会核对每个计划文件的实际位置和身份，再按相反顺序把已经移动的项目放回原位。
         </p>
 
         <dl className="recovery-facts">
@@ -78,7 +83,12 @@ export function RecoveryWorkspace({
         </dl>
 
         {error ? <Notice tone="danger">{error}</Notice> : null}
-        {message ? <Notice tone="success">{message}</Notice> : null}
+        {message ? <Notice tone={messageTone}>{message}</Notice> : null}
+        {issues.length > 0 ? <ul className="recovery-paths" aria-label="需要核对的恢复路径">
+          {issues.map((item) => <li key={item.id}><strong>{item.message}</strong>
+            {[...new Set([...(item.candidates ?? []), ...(item.path ? [item.path] : [])])].map((value) => <code key={value}>{value}</code>)}
+          </li>)}
+        </ul> : null}
 
         <div className="recovery-actions">
           <Button
@@ -107,4 +117,3 @@ export function RecoveryWorkspace({
     </main>
   );
 }
-
