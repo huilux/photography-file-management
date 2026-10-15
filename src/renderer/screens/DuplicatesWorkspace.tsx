@@ -603,7 +603,7 @@ export function DuplicatesWorkspace({
                 return (
                   <article className="duplicate-group" key={group.id}>
                     <button type="button" className="duplicate-group__visual" aria-label={`预览 ${exemplar.name}`} onClick={() => setPreview({ files: group.files, path: exemplar.path })}>
-                      <Thumbnail path={exemplar.path} kind={exemplar.kind} size={512} alt={exemplar.name} lazy />
+                      <Thumbnail path={exemplar.path} kind={exemplar.kind} identity={exemplar.identity} ctimeMs={exemplar.ctimeMs} size={512} alt={exemplar.name} lazy />
                       <span className="duplicate-group__number">{String(index + 1).padStart(2, '0')}</span>
                     </button>
                     <div className="duplicate-group__content">

@@ -69,6 +69,19 @@ test('浏览空状态区分子文件夹、空目录和筛选无结果', async ()
   expect(document.body.textContent).toContain('当前筛选下没有素材');
 });
 
+test('刷新同路径素材会按最新文件身份更新预览，保留当前选择', async () => {
+  const source = { ...file('refreshed-image.jpg'), ctimeMs: 1000 };
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce(listing('/photos', [source]));
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: 'data:image/jpeg;base64,OLD', width: 10, height: 10, source: 'cache' });
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  expect(document.querySelector('.media-inspector img')?.getAttribute('src')).toContain('OLD');
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce(listing('/photos', [{ ...source, ctimeMs: 2000 }]));
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: 'data:image/jpeg;base64,NEW', width: 10, height: 10, source: 'cache' });
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="刷新当前目录"]')!.click());
+  expect(document.querySelector('.media-inspector img')?.getAttribute('src')).toContain('NEW');
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe(source.name);
+});
+
 test('浏览起点选择框失败时空页面显示原因', async () => {
   const emptyPreferences = { ...preferences, browser: { ...preferences.browser, root: undefined, currentDirectory: undefined } } as AppPreferences;
   window.photography.chooseDirectory = vi.fn().mockRejectedValue(new Error('设备已断开'));

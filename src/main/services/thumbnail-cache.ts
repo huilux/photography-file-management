@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { FileIdentity } from '../../shared/contracts';
 
 export const THUMBNAIL_BUCKETS = [256, 512, 1024, 2048] as const;
 export type ThumbnailBucket = (typeof THUMBNAIL_BUCKETS)[number];
@@ -20,23 +21,33 @@ export type CacheLookup =
   | { kind: 'fail' }
   | { kind: 'miss' };
 
-interface IndexRecord {
-  mtimeMs: number;
-  size: number;
+export interface ThumbnailSourceIdentity extends FileIdentity {
+  ctimeMs: number;
+}
+
+interface IndexRecord extends ThumbnailSourceIdentity {
   width: number;
   height: number;
 }
 
-interface FailRecord {
+interface FailRecord extends ThumbnailSourceIdentity {
   createdAt: string;
-  mtimeMs: number;
   reason: string;
 }
 
 export interface ThumbnailCache {
-  read(filePath: string, bucket: ThumbnailBucket, stats: { mtimeMs: number; size: number }): Promise<CacheLookup>;
-  write(filePath: string, bucket: ThumbnailBucket, data: { buffer: Buffer; width: number; height: number }, stats: { mtimeMs: number; size: number }): Promise<void>;
-  writeFail(filePath: string, bucket: ThumbnailBucket, reason: string, stats: { mtimeMs: number }): Promise<void>;
+  read(filePath: string, bucket: ThumbnailBucket, stats: ThumbnailSourceIdentity): Promise<CacheLookup>;
+  write(filePath: string, bucket: ThumbnailBucket, data: { buffer: Buffer; width: number; height: number }, stats: ThumbnailSourceIdentity): Promise<void>;
+  writeFail(filePath: string, bucket: ThumbnailBucket, reason: string, stats: ThumbnailSourceIdentity): Promise<void>;
+}
+
+function sourceIdentity(stats: ThumbnailSourceIdentity): ThumbnailSourceIdentity {
+  return { size: stats.size, mtimeMs: stats.mtimeMs, dev: stats.dev, ino: stats.ino, ctimeMs: stats.ctimeMs };
+}
+
+export function sameThumbnailSource(record: Partial<ThumbnailSourceIdentity>, stats: ThumbnailSourceIdentity): boolean {
+  return record.mtimeMs === stats.mtimeMs && record.size === stats.size
+    && record.dev === stats.dev && record.ino === stats.ino && record.ctimeMs === stats.ctimeMs;
 }
 
 const SWALLOW = (): void => {};
@@ -96,14 +107,14 @@ export function createThumbnailCache(cacheDirectory: string): ThumbnailCache {
       const fail = await readJson<FailRecord>(failPath(key, bucket));
       if (fail) {
         const fresh = Date.now() - new Date(fail.createdAt).getTime() < FAIL_TTL_MS;
-        const sameFile = fail.mtimeMs === stats.mtimeMs;
+        const sameFile = sameThumbnailSource(fail, stats);
         if (fresh && sameFile) return { kind: 'fail' };
         await fs.unlink(failPath(key, bucket)).catch(SWALLOW);
       }
 
       // 2. exact bucket hit
       const index = await readJson<IndexRecord>(indexPath(key, bucket));
-      if (index && index.mtimeMs === stats.mtimeMs) {
+      if (index && sameThumbnailSource(index, stats)) {
         try {
           const buffer = await fs.readFile(dataPath(key, bucket));
           return {
@@ -122,7 +133,7 @@ export function createThumbnailCache(cacheDirectory: string): ThumbnailCache {
       // 3. upscale-source: smallest larger bucket that is fresh
       for (const larger of largerBuckets(bucket)) {
         const largerIndex = await readJson<IndexRecord>(indexPath(key, larger));
-        if (!largerIndex || largerIndex.mtimeMs !== stats.mtimeMs) continue;
+        if (!largerIndex || !sameThumbnailSource(largerIndex, stats)) continue;
         try {
           const buffer = await fs.readFile(dataPath(key, larger));
           return { kind: 'upscale-source', buffer, width: largerIndex.width, height: largerIndex.height };
@@ -137,8 +148,7 @@ export function createThumbnailCache(cacheDirectory: string): ThumbnailCache {
     async write(filePath, bucket, data, stats) {
       const key = keyOf(filePath);
       const record: IndexRecord = {
-        mtimeMs: stats.mtimeMs,
-        size: stats.size,
+        ...sourceIdentity(stats),
         width: data.width,
         height: data.height,
       };
@@ -158,7 +168,7 @@ export function createThumbnailCache(cacheDirectory: string): ThumbnailCache {
       const safeReason = reason.length > 500 ? reason.slice(0, 500) : reason;
       const record: FailRecord = {
         createdAt: new Date().toISOString(),
-        mtimeMs: stats.mtimeMs,
+        ...sourceIdentity(stats),
         reason: safeReason,
       };
       try {

@@ -167,6 +167,8 @@ function ImportFileCard({
           <Thumbnail
             path={file.path}
             kind={file.kind}
+            identity={file.identity}
+            ctimeMs={file.ctimeMs}
             size={320}
             alt={file.name}
             lazy

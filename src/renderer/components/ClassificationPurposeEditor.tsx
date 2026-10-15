@@ -231,7 +231,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
         <div className="purpose-file-grid">{ordered.slice(page * 60, page * 60 + 60).map((file) => {
           const role = resolveClassificationPurpose(root, directory, file.path, assignments, config);
           return <div className={`purpose-file-card ${chosen.has(file.path) ? 'is-selected' : ''}`} key={file.path}>
-            <button type="button" aria-label={`预览 ${file.name}`} onClick={() => setPreview(file.path)}><Thumbnail path={file.path} kind={file.kind} size={160} lazy /><span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span></button>
+            <button type="button" aria-label={`预览 ${file.name}`} onClick={() => setPreview(file.path)}><Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={160} lazy /><span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span></button>
             <label><input type="checkbox" aria-label={`选择文件 ${file.name}`} checked={selectedFiles.includes(file.path)} disabled={effectiveExclusions.has(file.extension)} onClick={(event) => { toggleFile(file.path, event.shiftKey); }} onChange={() => {}} /><span title={file.path}>{file.name}</span></label>
             <small title={effectiveExclusions.has(file.extension) ? '后缀已排除，保持原位' : role.reason}>{effectiveExclusions.has(file.extension) ? '已排除' : role.purpose === 'timelapse' ? groups.find((item) => item.id === role.timeLapseGroupId)?.name : PURPOSE_LABELS[role.purpose]}</small>
             {sort === 'capture' ? <small>{!captureReady ? '读取拍摄时间中' : times[file.path] == null ? '无拍摄时间' : captureTimeFormatter.format(times[file.path]!)}</small> : null}

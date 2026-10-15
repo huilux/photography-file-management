@@ -6,6 +6,7 @@
 - [x] 浏览位置能通过 IPC 偏好校验持久保存，目录打开后若保存失败给出准确提示。验收：`tests/browser-preferences-validation.test.ts`、`tests/browser-navigation.test.tsx`。
 - [x] 浏览排序保存失败或回包乱序时保持当前浏览和最后选择。验收：`tests/browser-navigation.test.tsx` 中“排序偏好保存失败”和“较慢的旧排序”测试。
 - [x] 处理乱序目录读取、刷新后选中项和读取警告。验收：`tests/browser-navigation.test.tsx`。
+- [x] 刷新同路径修改或替换的文件时更新预览，源文件身份变化使成功及失败缓存失效，生成期间变化不显示旧预览。验收：[browser-navigation.test.tsx](../../../tests/browser-navigation.test.tsx)、[thumbnail-component.test.tsx](../../../tests/thumbnail-component.test.tsx)、[thumbnail-cache.test.ts](../../../tests/thumbnail-cache.test.ts)、[thumbnail-service.test.ts](../../../tests/thumbnail-service.test.ts)。独立 Electron 实测保留 mtime 替换样本后刷新显示新图，保持选择和源文件字节。
 - [x] 元数据失败后结束加载状态并在切换文件时恢复。验收：`tests/browser-navigation.test.tsx` 中“元数据读取失败”测试。
 - [x] 对账输入变化时使旧扫描结果失效。验收：`tests/reconcile-workspace.test.tsx` 中“对账读取期间更换目录”测试。
 - [x] 对账目录不可用时给出可操作提示、清除旧后缀并禁用扫描。验收：`tests/directory-extensions.test.tsx`、`tests/reconcile-unavailable-path.test.tsx`。

@@ -96,3 +96,25 @@ test('switching the inspector file clears the old image while the new preview lo
   expect(document.querySelector('img')).toBeNull();
   expect(document.querySelector('[aria-label="正在生成缩略图"]')).not.toBeNull();
 });
+
+test('same-path source identity changes reload the image; identical new snapshots reuse it', async () => {
+  const root = createRoot(document.body.appendChild(document.createElement('div'))); roots.push(root);
+  const identity = { size: 10, mtimeMs: 1000, ino: 10, dev: 1 };
+  await act(async () => root.render(<Thumbnail path="/identity-source.jpg" kind="image" identity={identity} ctimeMs={1000} />));
+  await act(async () => root.render(<Thumbnail path="/identity-source.jpg" kind="image" identity={{ ...identity }} ctimeMs={1000} />));
+  expect(window.photography.getThumbnail).toHaveBeenCalledOnce();
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: 'data:image/jpeg;base64,NEW', width: 10, height: 10, source: 'cache' });
+  await act(async () => root.render(<Thumbnail path="/identity-source.jpg" kind="image" identity={identity} ctimeMs={2000} />));
+  expect(window.photography.getThumbnail).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('img')?.getAttribute('src')).toContain('NEW');
+});
+
+test('an unavailable renderer result does not poison later remounts', async () => {
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: null, width: null, height: null, source: 'unavailable' });
+  await mount(<Thumbnail path="/transient-unavailable.jpg" kind="image" />);
+  expect(document.querySelector('[aria-label="无预览"]')).not.toBeNull();
+  await act(async () => { for (const root of roots.splice(0)) root.unmount(); });
+  await mount(<Thumbnail path="/transient-unavailable.jpg" kind="image" />);
+  expect(window.photography.getThumbnail).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('img')).not.toBeNull();
+});

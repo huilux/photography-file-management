@@ -7,8 +7,10 @@ import { extensionOf, mediaKindForExtension } from '../../shared/media-formats';
 import { assertRealFile } from './filesystem';
 import {
   bucketFor,
+  sameThumbnailSource,
   type ThumbnailBucket,
   type ThumbnailCache,
+  type ThumbnailSourceIdentity,
 } from './thumbnail-cache';
 import type { ThumbnailQueue } from './thumbnail-queue';
 import { renderThumbnail, type RenderedThumbnail } from './thumbnail-render';
@@ -84,7 +86,7 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
   async function produce(
     filePath: string,
     bucket: ThumbnailBucket,
-    stats: { mtimeMs: number; size: number },
+    stats: ThumbnailSourceIdentity,
   ): Promise<ThumbnailResult> {
     const lookup = await cache.read(filePath, bucket, stats);
 
@@ -165,7 +167,11 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
       // wait for this file's small thumbnail at the back of the folder queue.
       const next = queue.run(async () => {
         const stats = await assertRealFile(filePath);
-        return produce(filePath, bucket, stats);
+        const result = await produce(filePath, bucket, stats);
+        const after = await assertRealFile(filePath);
+        return sameThumbnailSource(stats, after) ? result : {
+          ...UNAVAILABLE, message: '文件在生成预览期间发生变化，请重新读取或重试。',
+        };
       }, bucket === 2048 ? 2 : bucket === 1024 ? 1 : 0);
       const settled = next.finally(() => {
         if (pending.get(key) === settled) pending.delete(key);

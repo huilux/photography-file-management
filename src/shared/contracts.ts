@@ -40,6 +40,8 @@ export interface FileDescriptor {
   extension: string;
   size: number;
   mtimeMs: number;
+  /** Snapshot time for preview cache invalidation; not part of operation recovery identity. */
+  ctimeMs?: number;
   kind: MediaKind;
   identity: FileIdentity;
 }

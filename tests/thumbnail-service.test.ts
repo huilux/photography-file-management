@@ -112,3 +112,33 @@ test('large preview of a queued file bypasses the folder backlog', async () => {
   await Promise.all([blocker, small, large]);
   expect(sizes).toEqual([2048, 256]);
 });
+
+test('replacing a source while preserving mtime rebuilds its cached image', async () => {
+  const dir = await tmp(); const file = await writeImage(dir, 'replaced.png');
+  await fs.utimes(file, 1000, 1000);
+  const render = vi.fn(renderThumbnail); const svc = service(dir, render);
+  const before = await svc.getThumbnail(file, 256);
+  const replacement = await sharp({ create: { width: 900, height: 600, channels: 3, background: '#c8640a' } }).png().toBuffer();
+  const newer = path.join(dir, 'newer.png');
+  await fs.writeFile(newer, replacement); await fs.utimes(newer, 1000, 1000); await fs.rename(newer, file);
+  const after = await svc.getThumbnail(file, 256);
+  expect(after.dataUrl).not.toBe(before.dataUrl);
+  expect(render).toHaveBeenCalledTimes(2);
+  expect((await fs.stat(file)).mtimeMs).toBe(1000_000);
+  expect(await fs.readFile(file)).toEqual(replacement);
+});
+
+test('a file changing during generation cannot publish the obsolete preview', async () => {
+  const dir = await tmp(); const file = await writeImage(dir, 'changing.png');
+  let change = true;
+  const svc = service(dir, async (source, bucket) => {
+    const result = await renderThumbnail(source, bucket);
+    if (change) {
+      change = false;
+      await fs.writeFile(file, await sharp({ create: { width: 900, height: 600, channels: 3, background: '#c8640a' } }).png().toBuffer());
+    }
+    return result;
+  });
+  expect(await svc.getThumbnail(file, 256)).toMatchObject({ dataUrl: null, source: 'unavailable', message: expect.stringContaining('变化') });
+  expect((await svc.getThumbnail(file, 256)).dataUrl).toContain('base64');
+});

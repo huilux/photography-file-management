@@ -1,6 +1,6 @@
 import { File, FileImage, Film, ImageOff } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { MediaKind, ThumbnailResult } from '../../shared/contracts';
+import type { FileIdentity, MediaKind, ThumbnailResult } from '../../shared/contracts';
 
 const cache = new Map<string, ThumbnailResult>();
 const pending = new Map<string, Promise<ThumbnailResult>>();
@@ -20,9 +20,10 @@ function requestThumbnail(key: string, path: string, size: number): Promise<Thum
   const existing = pending.get(key);
   if (existing) return existing;
   const request = window.photography.getThumbnail(path, size).then((value) => {
+    if (!value.dataUrl) return value;
     cache.set(key, value);
     cacheBytes += resultBytes(value);
-    // Bound both base64 storage and the number of tiny/unavailable results.
+    // Bound both base64 storage and the number of small results.
     while (cache.size > 128 || cacheBytes > 24 * 1024 * 1024) {
       const oldest = cache.keys().next().value!;
       cacheBytes -= resultBytes(cache.get(oldest)!);
@@ -42,6 +43,8 @@ interface ThumbnailProps {
   className?: string;
   lazy?: boolean;
   root?: RefObject<Element | null> | null;
+  identity?: FileIdentity;
+  ctimeMs?: number;
 }
 
 function useInView(
@@ -77,8 +80,10 @@ export function Thumbnail({
   className = '',
   lazy = false,
   root = null,
+  identity,
+  ctimeMs,
 }: ThumbnailProps) {
-  const key = `${path}:${size}`;
+  const key = JSON.stringify([path, size, identity?.dev, identity?.ino, identity?.size, identity?.mtimeMs, ctimeMs]);
   const [result, setResult] = useState<ThumbnailResult | null>(() => readCache(key) ?? null);
   const [loading, setLoading] = useState(!cache.has(key));
   const { ref: placeholderRef, inView } = useInView(lazy, root);

@@ -116,7 +116,7 @@ function FileCell({
           title={status === 'matched' ? '双击进入大图对比' : '单击勾选或取消，双击进入大图对比'}
         >
           <div className="diff-file__thumb">
-            <Thumbnail path={file.path} kind={file.kind} size={420} alt={file.name} lazy />
+            <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={420} alt={file.name} lazy />
             <span className={`format-stamp format-stamp--${file.kind}`}>
               {file.extension || 'FILE'}
             </span>

@@ -40,6 +40,7 @@ export function descriptorFromStats(
     size: stats.size,
     mtimeMs: stats.mtimeMs,
     kind: mediaKindForExtension(extension, sidecarExtensions),
+    ctimeMs: stats.ctimeMs,
     identity: identityFromStats(stats),
   };
 }

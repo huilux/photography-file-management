@@ -780,7 +780,7 @@ export function BrowserWorkspace({
                   }}
                 >
                   <div className="media-card__visual">
-                    <Thumbnail path={file.path} kind={file.kind} size={Math.min(512, Math.ceil(thumbSize * 2))} alt={file.name} lazy root={gridRef} />
+                    <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={Math.min(512, Math.ceil(thumbSize * 2))} alt={file.name} lazy root={gridRef} />
                     <span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span>
                     {file.sidecars.length > 0 ? (
                       <span className="sidecar-badge" title={`${file.sidecars.length} 个附属文件`}>
@@ -803,7 +803,7 @@ export function BrowserWorkspace({
           {selected ? (
             <>
               <div className="media-inspector__preview" onDoubleClick={() => setPreviewPath(selected.path)}>
-                <Thumbnail path={selected.path} kind={selected.kind} size={760} alt={selected.name} />
+                <Thumbnail path={selected.path} kind={selected.kind} identity={selected.identity} ctimeMs={selected.ctimeMs} size={760} alt={selected.name} />
                 <IconButton label="全窗口预览" onClick={() => setPreviewPath(selected.path)}>
                   <Maximize2 size={17} />
                 </IconButton>

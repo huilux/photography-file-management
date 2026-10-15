@@ -41,7 +41,7 @@ export function VirtualFilmstrip({ files, index, onSelect }: {
         return <button key={item.path} style={{ left: itemIndex * STEP }}
           className={itemIndex === index ? 'is-active' : ''}
           onClick={() => onSelect(itemIndex)} title={item.name} aria-label={`预览 ${item.name}`}>
-          <Thumbnail path={item.path} kind={item.kind} size={160} alt="" />
+          <Thumbnail path={item.path} kind={item.kind} identity={item.identity} ctimeMs={item.ctimeMs} size={160} alt="" />
           <span>{itemIndex + 1}</span>
         </button>;
       })}
