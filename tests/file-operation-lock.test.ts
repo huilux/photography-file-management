@@ -129,13 +129,14 @@ test('blocks recovery rollback while an import operation owns the lock', async (
   releaseImport?.();
 });
 
-test('releases the lock when recovery loading throws', async () => {
+test('releases the lock when an unreadable recovery record requires attention', async () => {
   const storage = await makeTemporaryDirectory('failed-recovery-state');
   const lock = new FileOperationLock();
   const service = new ClassificationService(storage, lock);
   await fs.writeFile(service.recoveryPath, 'not valid json');
 
-  await expect(service.rollbackRecovery()).rejects.toThrow();
+  expect((await service.rollbackRecovery()).status).toBe('failed');
+  expect((await service.getRecoverySummary()).needsAttention).toBe(true);
   expect(lock.currentOwner).toBeNull();
   expect(lock.acquire('import')).toBeTypeOf('function');
 });

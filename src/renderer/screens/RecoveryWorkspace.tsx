@@ -17,6 +17,7 @@ export function RecoveryWorkspace({
   const [messageTone, setMessageTone] = useState<'success' | 'danger'>('success');
   const [error, setError] = useState('');
   const committed = summary.phase === 'committed';
+  const unreadable = summary.needsAttention === true;
 
   async function rollback() {
     setBusy('rollback');
@@ -57,25 +58,26 @@ export function RecoveryWorkspace({
           <ArchiveRestore size={30} />
         </div>
         <span className="eyebrow">文件安全恢复</span>
-        <h1>{committed ? '文件移动已完成，需要安全收尾' : '检测到未完成的文件移动'}</h1>
+        <h1>{unreadable ? '归类恢复记录需要核对' : committed ? '文件移动已完成，需要安全收尾' : '检测到未完成的文件移动'}</h1>
         <p className="recovery-card__lead">
-          {committed ? '普通工作区暂时锁定。应用将补齐撤销状态并清除安全记录，素材保持在已完成的位置。'
+          {unreadable ? '普通工作区暂时锁定。请检查恢复记录路径，修正后重新检查，或仅清除记录并手动核对素材。'
+            : committed ? '普通工作区暂时锁定。应用将补齐撤销状态并清除安全记录，素材保持在已完成的位置。'
             : '普通工作区暂时锁定。应用会核对每个计划文件的实际位置和身份，再按相反顺序把已经移动的项目放回原位。'}
         </p>
 
         <dl className="recovery-facts">
           <div>
             <dt>导入目录</dt>
-            <dd>{summary.root}</dd>
+            <dd>{summary.root ?? '记录不可读，无法确定'}</dd>
           </div>
           <div>
             <dt>操作类型</dt>
-            <dd>{summary.operation === 'undo' ? '撤销归类' : '导入归类'}</dd>
+            <dd>{summary.operation ? summary.operation === 'undo' ? '撤销归类' : '导入归类' : '无法确定'}</dd>
           </div>
           <div>
             <dt>已记录移动</dt>
             <dd>
-              {summary.completedMoves ?? 0} / {summary.totalMoves ?? 0}
+              {summary.totalMoves === undefined ? '无法读取' : `${summary.completedMoves ?? 0} / ${summary.totalMoves}`}
             </dd>
           </div>
           <div>
@@ -84,10 +86,15 @@ export function RecoveryWorkspace({
           </div>
         </dl>
 
+        {summary.reason && !message && !error ? <Notice tone="danger">{summary.reason}</Notice> : null}
+        {summary.paths?.length && issues.length === 0 ? <ul className="recovery-paths" aria-label="恢复记录路径">
+          {summary.paths.map((value) => <li key={value}><code>{value}</code></li>)}
+        </ul> : null}
+
         {error ? <Notice tone="danger">{error}</Notice> : null}
         {message ? <Notice tone={messageTone}>{message}</Notice> : null}
         {issues.length > 0 ? <ul className="recovery-paths" aria-label="需要核对的恢复路径">
-          {issues.map((item) => <li key={item.id}><strong>{item.message}</strong>
+          {issues.map((item) => <li key={item.id}>{item.message !== message ? <strong>{item.message}</strong> : null}
             {[...new Set([...(item.candidates ?? []), ...(item.path ? [item.path] : [])])].map((value) => <code key={value}>{value}</code>)}
           </li>)}
         </ul> : null}
@@ -98,7 +105,7 @@ export function RecoveryWorkspace({
             disabled={busy !== null}
             onClick={() => void rollback()}
           >
-            {busy === 'rollback' ? <Spinner label={committed ? '正在完成安全收尾' : '正在检查并回滚'} /> : <><ShieldCheck size={17} />{committed ? '完成安全收尾' : '检查并回滚'}</>}
+            {busy === 'rollback' ? <Spinner label={committed ? '正在完成安全收尾' : '正在检查并恢复'} /> : <><ShieldCheck size={17} />{unreadable ? '重新检查并恢复' : committed ? '完成安全收尾' : '检查并回滚'}</>}
           </Button>
           <Button
             tone="danger"

@@ -521,6 +521,9 @@ export interface UndoSummary {
 
 export interface RecoverySummary {
   required: boolean;
+  needsAttention?: boolean;
+  reason?: string;
+  paths?: string[];
   phase?: 'moving' | 'rolling-back' | 'committed';
   root?: string;
   operation?: 'classify' | 'undo';

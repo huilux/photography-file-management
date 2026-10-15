@@ -96,12 +96,32 @@ const recoverySchema: z.ZodType<RecoveryRecord> = z.object({
   updatedAt: z.string(),
   moves: z.array(moveSchema),
   completedMoveIds: z.array(z.string()),
-  currentMoveId: z.string().nullable().optional(),
+  currentMoveId: z.string().min(1).nullable().optional(),
   createdFolders: z.array(z.string()),
   removedSourceFolders: z.array(removedSourceFolderSchema).default([]),
   phase: z.enum(['moving', 'rolling-back', 'committed']),
   committedAt: z.string().optional(),
+}).superRefine((record, context) => {
+  const ids = new Set(record.moves.map((move) => move.id));
+  const completed = new Set(record.completedMoveIds);
+  const validChild = (value: string) => path.isAbsolute(value) && path.resolve(value) === value
+    && value !== path.resolve(record.root) && isWithin(record.root, value);
+  const invalidIds = ids.size !== record.moves.length || completed.size !== record.completedMoveIds.length
+    || [...completed].some((id) => !ids.has(id))
+    || record.currentMoveId && (!ids.has(record.currentMoveId) || completed.has(record.currentMoveId));
+  const invalidCommit = record.phase === 'committed' && (!record.committedAt || completed.size !== ids.size || record.currentMoveId);
+  const invalidPaths = !path.isAbsolute(record.root)
+    || record.moves.some((move) => !validChild(move.source) || !validChild(move.target) || move.source === move.target || path.dirname(move.target) !== move.targetFolder)
+    || new Set(record.moves.map((move) => move.source)).size !== record.moves.length
+    || new Set(record.moves.map((move) => move.target)).size !== record.moves.length
+    || record.createdFolders.some((folder) => !validChild(folder))
+    || record.removedSourceFolders.some((folder) => !validChild(folder.path));
+  if (invalidIds || invalidCommit || invalidPaths) {
+    context.addIssue({ code: 'custom', message: '归类恢复记录的路径或移动状态不完整' });
+  }
 });
+
+const RECOVERY_RECORD_ERROR = '归类恢复记录无法读取、内容不完整或格式不受支持，请核对记录路径后重试；也可仅放弃记录并手动检查素材';
 
 const undoSchema: z.ZodType<UndoRecord> = z.object({
   version: z.literal(1),
@@ -1284,7 +1304,10 @@ export class ClassificationService {
   }
 
   async getRecoverySummary(): Promise<RecoverySummary> {
-    const recovery = await readJson(this.recoveryPath, recoverySchema);
+    let recovery: RecoveryRecord | null;
+    try { recovery = await readJson(this.recoveryPath, recoverySchema); } catch {
+      return { required: true, needsAttention: true, reason: RECOVERY_RECORD_ERROR, paths: [this.recoveryPath] };
+    }
     if (!recovery) {
       return { required: false };
     }
@@ -1320,7 +1343,11 @@ export class ClassificationService {
     this.running = true;
     try {
       await this.operationLock.assertWritesAllowed('classification');
-      const recovery = await readJson(this.recoveryPath, recoverySchema);
+      let recovery: RecoveryRecord | null;
+      try { recovery = await readJson(this.recoveryPath, recoverySchema); } catch {
+        return { status: 'failed', moved: 0, message: RECOVERY_RECORD_ERROR,
+          issues: [issue('blocking', 'unreadable-source', RECOVERY_RECORD_ERROR, this.recoveryPath)] };
+      }
       if (!recovery) {
         return {
           status: 'completed',

@@ -118,6 +118,41 @@ test('a rollback interrupted after directory cleanup can be checked again safely
   expect(await fs.readFile(plan.moves[0].source, 'utf8')).toBe('original photo');
 });
 
+test.each(['{truncated', '{"version":99}'])('an unreadable recovery record stays visible and can be explicitly discarded: %s', async (contents) => {
+  await fs.mkdir(path.dirname(service.recoveryPath), { recursive: true });
+  await fs.writeFile(service.recoveryPath, contents);
+  const summary = await service.getRecoverySummary();
+  expect(summary).toMatchObject({ required: true, needsAttention: true, paths: [service.recoveryPath] });
+  expect(summary.reason).toContain('恢复记录');
+  expect((await service.rollbackRecovery()).status).toBe('failed');
+  expect(await fs.readFile(service.recoveryPath, 'utf8')).toBe(contents);
+  await service.discardRecovery();
+  expect(await service.getRecoverySummary()).toEqual({ required: false });
+});
+
+test('a repaired recovery record can be rechecked and safely rolled back', async () => {
+  const plan = await prepare();
+  await fs.rename(plan.moves[0].source, plan.moves[0].target);
+  await fs.mkdir(path.dirname(service.recoveryPath), { recursive: true });
+  await fs.writeFile(service.recoveryPath, 'bad record');
+  expect((await service.getRecoverySummary()).needsAttention).toBe(true);
+  await record(plan, [plan.moves[0].id]);
+  expect((await service.rollbackRecovery()).status).toBe('rolled-back');
+  expect(await fs.readFile(plan.moves[0].source, 'utf8')).toBe('original photo');
+});
+
+test('inconsistent move intent is treated as a damaged record and never cleared automatically', async () => {
+  const plan = await prepare();
+  const move = plan.moves[0];
+  await fs.rename(move.source, move.target);
+  await record(plan, [], 'moving', 'not-a-planned-move');
+  const contents = await fs.readFile(service.recoveryPath, 'utf8');
+  expect((await service.getRecoverySummary()).needsAttention).toBe(true);
+  expect((await service.rollbackRecovery()).status).toBe('failed');
+  expect(await fs.readFile(move.target, 'utf8')).toBe('original photo');
+  expect(await fs.readFile(service.recoveryPath, 'utf8')).toBe(contents);
+});
+
 test.each(['edited', 'replaced'] as const)('undo blocks an %s destination using the original recorded identity', async (change) => {
   await fs.writeFile(path.join(root, 'shot.JPG'), 'original photo');
   const plan = await service.createPlan({ root, rules: [{ id: 'jpg', folderName: 'JPG', extensions: ['JPG'] }], sidecarExtensions: [] });

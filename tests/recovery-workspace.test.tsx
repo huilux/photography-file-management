@@ -46,3 +46,16 @@ test('a committed operation offers metadata finalization instead of rolling file
   await act(async () => finish.click());
   expect(onRecovered).toHaveBeenCalledOnce();
 });
+
+test('unreadable records show their location and preserve the explicit discard action', async () => {
+  const onRecovered = vi.fn();
+  window.photography = { discardRecovery: vi.fn().mockResolvedValue(undefined) } as unknown as PhotographyApi;
+  await act(async () => root.render(<RecoveryWorkspace summary={{ required: true, needsAttention: true,
+    reason: '归类恢复记录内容不完整', paths: ['/state/classification-recovery.json'] }} onRecovered={onRecovered} />));
+  expect(document.body.textContent).toContain('归类恢复记录内容不完整');
+  expect(document.querySelector('[aria-label="恢复记录路径"]')?.textContent).toContain('/state/classification-recovery.json');
+  expect(onRecovered).not.toHaveBeenCalled();
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('放弃恢复记录'))!.click());
+  expect(window.photography.discardRecovery).toHaveBeenCalledOnce();
+  expect(onRecovered).toHaveBeenCalledOnce();
+});
