@@ -1,6 +1,6 @@
 import { Film } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FileDescriptor } from '../../shared/contracts';
+import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
 import { FilePreviewDialog } from './FilePreviewDialog';
 import { VirtualFilmstrip } from './VirtualFilmstrip';
 import { IconButton } from './Ui';
@@ -11,11 +11,13 @@ export function MediaPreview({
   initialPath,
   onSelect,
   onClose,
+  onMetadataRead,
 }: {
   files: FileDescriptor[];
   initialPath: string;
   onSelect?: (file: FileDescriptor) => void;
   onClose: () => void;
+  onMetadataRead?: (metadata: MediaMetadata) => void;
 }) {
   const [selectedPath, setSelectedPath] = useState(() => files.find((file) => file.path === initialPath)?.path ?? files[0]?.path ?? initialPath);
   const [showFilmstrip, setShowFilmstrip] = useState(false);
@@ -43,6 +45,7 @@ export function MediaPreview({
     total={files.length}
     onMove={move}
     onClose={onClose}
+    onMetadataRead={onMetadataRead}
     toolbarAction={<IconButton
       label={showFilmstrip ? '隐藏胶片栏' : '显示胶片栏'}
       aria-pressed={showFilmstrip}

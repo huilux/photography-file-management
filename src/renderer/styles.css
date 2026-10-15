@@ -2126,6 +2126,9 @@ button.diff-file:hover {
   padding: 7px 10px 14px;
 }
 
+.media-inspector__metadata-toolbar { display: flex; align-items: center; gap: 6px; padding: 9px 10px 0; }
+.media-inspector__metadata-toolbar > .tab-switch { flex: 1; min-width: 0; padding: 0; }
+
 .inspector-loading {
   display: flex;
   min-height: 100px;
@@ -6217,6 +6220,7 @@ button.diff-file:hover {
 }
 .preview-inspector__header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .preview-inspector__header > strong { font-size: 13px; }
+.preview-inspector__tools { display: flex; align-items: center; gap: 4px; }
 .preview-inspector__scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .preview-inspector__scroll > p { padding: 12px 16px; color: var(--muted); font-size: 12px; }
 .preview-inspector__file { display: grid; gap: 6px; padding: 16px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

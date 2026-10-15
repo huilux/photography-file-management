@@ -489,6 +489,24 @@ test('大图对比只重试当前侧失败的元数据，保留另一侧和缩�
 });
 
 
+test('大图对比可刷新当前侧成功元数据，保留另一侧和缩放视图', async () => {
+  await loadMultipleFiles();
+  await click(button('全部'));
+  vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => ({ path: filePath, source: 'exiv2', fields: [],
+    summary: [{ group: '拍摄', label: '相机', value: filePath.startsWith('/a/') ? '相机 A' : '相机 B' }] }));
+  const card = document.querySelector('strong[title="MATCHED.JPG"]')!.closest('button')!;
+  await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await click(button('100%'));
+  await click(button('目录 B'));
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce({ path: '/b/MATCHED.RW2', source: 'exiv2', fields: [],
+    summary: [{ group: '拍摄', label: '相机', value: '相机 B 新值' }] });
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="刷新元数据"]')!);
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('相机 B 新值');
+  expect(document.querySelectorAll('.compare-preview__media--actual')).toHaveLength(2);
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.filter(([filePath]) => filePath === '/a/MATCHED.JPG')).toHaveLength(1);
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.filter(([filePath]) => filePath === '/b/MATCHED.RW2')).toHaveLength(2);
+});
+
 test('对账结果不为视口外卡片提交缩略图任务', async () => {
   vi.mocked(window.photography.getThumbnail).mockClear();
   vi.mocked(window.photography.reconcile).mockResolvedValue({ ...result, rows: [{

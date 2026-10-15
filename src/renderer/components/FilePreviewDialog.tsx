@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, File, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { FileDescriptor } from '../../shared/contracts';
+import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
 import { formatBytes, formatDate } from '../lib/format';
 import { SingleFilePreview } from './SingleFilePreview';
 import { OpenWithDialog } from './OpenWithDialog';
@@ -18,6 +18,7 @@ export function FilePreviewDialog({
   details,
   toolbarAction,
   footer,
+  onMetadataRead,
 }: {
   file: FileDescriptor;
   index: number;
@@ -28,6 +29,7 @@ export function FilePreviewDialog({
   details?: ReactNode;
   toolbarAction?: ReactNode;
   footer?: ReactNode;
+  onMetadataRead?: (metadata: MediaMetadata) => void;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(
@@ -125,7 +127,7 @@ export function FilePreviewDialog({
   return <div ref={dialogRef} className={`file-preview-dialog ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览">
     <div className="file-preview-dialog__body">
       {canPreview ? (
-        <SingleFilePreview key={file.path} file={file} compact toolbarInfo={<>{navigation}{identity}{toolbarAction}</>} onClose={onClose} />
+        <SingleFilePreview key={file.path} file={file} compact toolbarInfo={<>{navigation}{identity}{toolbarAction}</>} onClose={onClose} onMetadataRead={onMetadataRead} />
       ) : (
         <div className="file-preview__generic-layout">
           <header className="file-preview__generic-bar">

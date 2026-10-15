@@ -48,6 +48,153 @@ async function select(name: string) {
   await act(async () => card!.click());
 }
 
+async function refreshMetadata() {
+  const button = document.querySelector<HTMLButtonElement>('button[aria-label="刷新元数据"]');
+  expect(button, '成功读取后应提供刷新元数据入口').not.toBeNull();
+  await act(async () => button!.click());
+}
+
+test('快速预览成功读取后可刷新元数据，保留已有字段和旋转并禁用重复刷新', async () => {
+  await act(async () => root.render(<SingleFilePreview file={files[0]} compact />));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="顺时针旋转 90°"]')!.click());
+  let finish!: (value: MediaMetadata) => void;
+  vi.mocked(window.photography.getMetadata).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await refreshMetadata();
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="刷新元数据"]')?.disabled).toBe(true);
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('Lumix S5');
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
+  await act(async () => finish(details(files[0].path, 'Lumix S9')));
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('Lumix S9');
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).not.toContain('Lumix S5');
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="刷新元数据"]')?.disabled).toBe(false);
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(2);
+});
+
+test('浏览检查器刷新成功元数据时绕过当前素材的成功缓存并保留其他素材缓存', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await select('two.jpg'); await select('one.jpg');
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(2);
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(details(files[0].path, 'Lumix S9'));
+  await refreshMetadata();
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('Lumix S9');
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('one.jpg');
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(3);
+  expect(window.photography.listDirectory).toHaveBeenCalledOnce();
+  await select('two.jpg'); await select('one.jpg');
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(3);
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('Lumix S9');
+});
+
+test.each(['success', 'failure'] as const)('大图刷新 %s 后返回浏览时同步新信息或失败状态', async (result) => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!
+    .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  if (result === 'success') vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(details(files[0].path, 'Lumix S9'));
+  else vi.mocked(window.photography.getMetadata).mockRejectedValueOnce(new Error('本次刷新失败'));
+  const refresh = document.querySelector<HTMLButtonElement>('.file-preview-dialog [aria-label="刷新元数据"]');
+  expect(refresh).not.toBeNull();
+  await act(async () => refresh!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')!.click());
+  expect(document.querySelector('.media-inspector')?.textContent).toContain(result === 'success' ? 'Lumix S9' : '本次刷新失败');
+  if (result === 'failure') expect(document.querySelector('.media-inspector')?.textContent).toContain('保留上次读取的信息');
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('one.jpg');
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(3);
+});
+
+test('大图的新读取结果不能被较早的浏览检查器请求覆盖或重新写入缓存', async () => {
+  let finishOld!: (value: MediaMetadata) => void;
+  vi.mocked(window.photography.getMetadata).mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!
+    .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(details(files[0].path, 'Lumix S9'));
+  await act(async () => document.querySelector<HTMLButtonElement>('.file-preview-dialog [aria-label="刷新元数据"]')!.click());
+  await act(async () => finishOld(details(files[0].path, '过期相机')));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')!.click());
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('Lumix S9');
+  expect(document.querySelector('.media-inspector')?.textContent).not.toContain('过期相机');
+  await select('two.jpg'); await select('one.jpg');
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('Lumix S9');
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(4);
+});
+
+test('后台拍摄时间排序等待的旧请求也采用大图刷新后的最新时间', async () => {
+  let finishOld!: (value: MediaMetadata) => void;
+  let finishRefresh!: (value: MediaMetadata) => void;
+  const old = new Promise<MediaMetadata>((resolve) => { finishOld = resolve; });
+  const refreshed = new Promise<MediaMetadata>((resolve) => { finishRefresh = resolve; });
+  let oneReads = 0;
+  const capture = (filePath: string, second: string): MediaMetadata => ({ path: filePath, source: 'exiv2', fields: [],
+    summary: [{ group: '拍摄', label: '拍摄时间', value: `2026:09:17 12:00:${second}` }] });
+  vi.mocked(window.photography.getMetadata).mockImplementation((filePath) => {
+    if (filePath === files[0].path) {
+      oneReads += 1;
+      if (oneReads === 1) return old;
+      if (oneReads === 3) return refreshed;
+    }
+    return Promise.resolve(capture(filePath, filePath === files[0].path ? '00' : filePath === files[1].path ? '02' : '01'));
+  });
+  const sorted = { ...preferences, browser: { ...preferences.browser, sortField: 'captureTime' as const } };
+  await act(async () => root.render(<BrowserWorkspace preferences={sorted} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!
+    .dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await act(async () => document.querySelector<HTMLButtonElement>('.file-preview-dialog [aria-label="刷新元数据"]')!.click());
+  await act(async () => { finishOld(capture(files[0].path, '00')); finishRefresh(capture(files[0].path, '04')); });
+  expect([...document.querySelectorAll('.media-card strong')].map((node) => node.textContent)).toEqual(['three.jpg', 'two.jpg', 'one.jpg']);
+  expect(document.querySelector('.file-preview__identity code')?.textContent).toBe(files[0].path);
+  expect(document.querySelector('.file-preview__position')?.textContent).toBe('3 / 3');
+});
+
+test('大目录淘汰成功缓存后，旧在途读取仍保留刷新结果的筛选和拍摄时间', async () => {
+  const main = { ...files[0], name: '000-main.jpg', path: '/photos/000-main.jpg' };
+  const many = [main, ...Array.from({ length: 140 }, (_, index) => ({ ...files[1], name: `${index + 1}.jpg`, path: `/photos/${index + 1}.jpg` }))];
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', parent: '/', files: many, warnings: [], directories: [] });
+  let finishOld!: (value: MediaMetadata) => void; let releaseOthers!: () => void; let mainReads = 0;
+  const old = new Promise<MediaMetadata>((resolve) => { finishOld = resolve; });
+  const others = new Promise<void>((resolve) => { releaseOthers = resolve; });
+  const capture = (filePath: string, second: string): MediaMetadata => ({ path: filePath, source: 'exiv2', fields: [],
+    summary: [{ group: '拍摄', label: '拍摄时间', value: `2026:09:17 12:00:${second}` },
+      { group: '拍摄', label: '相机', value: filePath === main.path ? 'Lumix' : 'Other' }] });
+  vi.mocked(window.photography.getMetadata).mockImplementation((filePath) => {
+    if (filePath === main.path) return ++mainReads === 1 ? old : Promise.resolve(capture(filePath, '01'));
+    if (many.slice(1, 4).some((file) => file.path === filePath)) return others.then(() => capture(filePath, '02'));
+    return Promise.resolve(capture(filePath, '02'));
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={{ ...preferences, browser: { ...preferences.browser, sortField: 'captureTime' } }} setPreferences={vi.fn()} />));
+  await query('Lumix');
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="全窗口预览"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.file-preview-dialog [aria-label="刷新元数据"]')!.click());
+  await act(async () => releaseOthers());
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(143);
+  await act(async () => finishOld(capture(main.path, '00')));
+  expect(document.querySelector('.file-preview__position')?.textContent).toBe('1 / 1');
+  expect(document.querySelector('.media-card.is-selected')?.textContent).not.toContain('无拍摄时间');
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')!.click());
+  await query('');
+  expect(document.querySelector('.media-card strong')?.textContent).toBe(main.name);
+});
+
+test('筛选旧请求与大图新结果同批完成时，匹配集合采用新结果', async () => {
+  let finishOld!: (value: MediaMetadata) => void; let finishRefresh!: (value: MediaMetadata) => void; let oneReads = 0;
+  const old = new Promise<MediaMetadata>((resolve) => { finishOld = resolve; });
+  const refreshed = new Promise<MediaMetadata>((resolve) => { finishRefresh = resolve; });
+  vi.mocked(window.photography.getMetadata).mockImplementation((filePath) => {
+    if (filePath === files[0].path) {
+      oneReads += 1;
+      if (oneReads === 1) return old;
+      if (oneReads === 3) return refreshed;
+    }
+    return Promise.resolve(details(filePath));
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await query('Lumix');
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="全窗口预览"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.file-preview-dialog [aria-label="刷新元数据"]')!.click());
+  await act(async () => { finishOld(details(files[0].path)); finishRefresh(details(files[0].path, 'Fuji')); });
+  expect(Boolean(document.querySelector('.file-preview-dialog'))).toBe(false);
+  expect([...document.querySelectorAll('.media-card strong')].map((node) => node.textContent)).toEqual(['three.jpg', 'two.jpg']);
+});
+
 test.each(['rejection', 'warning'])('快速预览可重试 %s，读取期间保留视图并禁用重复请求', async (kind) => {
   if (kind === 'rejection') vi.mocked(window.photography.getMetadata).mockRejectedValueOnce(new Error('文件暂不可读'));
   else vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(warning(files[0].path));

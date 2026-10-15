@@ -3,6 +3,7 @@ import { PanelRightClose } from 'lucide-react';
 import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
 import { IconButton } from './Ui';
 import { MetadataReadWarning } from './MetadataReadWarning';
+import { MetadataRefreshButton } from './MetadataRefreshButton';
 import { formatBytes } from '../lib/format';
 
 export function MetadataInspector({ file, metadata, onClose, onRetry, loading, children }: {
@@ -14,7 +15,10 @@ export function MetadataInspector({ file, metadata, onClose, onRetry, loading, c
   children?: ReactNode;
 }) {
   return <aside className="preview-inspector" aria-label="元数据">
-    <header className="preview-inspector__header"><strong>文件信息</strong><IconButton label="收起元数据" onClick={onClose}><PanelRightClose size={18} /></IconButton></header>
+    <header className="preview-inspector__header"><strong>文件信息</strong><div className="preview-inspector__tools">
+      {file && onRetry ? <MetadataRefreshButton onRefresh={onRetry} loading={loading} /> : null}
+      <IconButton label="收起元数据" onClick={onClose}><PanelRightClose size={18} /></IconButton>
+    </div></header>
     {children}
     <div className="preview-inspector__scroll">
       {file ? <>
