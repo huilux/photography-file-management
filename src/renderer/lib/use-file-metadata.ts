@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { MediaMetadata } from '../../shared/contracts';
-import { errorMessage } from './format';
+import { metadataReadFailure, retainMetadataOnFailure } from './metadata-read-failure';
 
 export function useFileMetadata(filePath?: string) {
   const [attempt, setAttempt] = useState(0);
@@ -11,11 +11,9 @@ export function useFileMetadata(filePath?: string) {
     let active = true;
     setState((current) => ({ path: filePath, metadata: current.path === filePath ? current.metadata : null, loading: true }));
     void window.photography.getMetadata(filePath).then((metadata) => {
-      if (active) setState({ path: filePath, metadata, loading: false });
+      if (active) setState((current) => ({ path: filePath, metadata: retainMetadataOnFailure(metadata, current.metadata), loading: false }));
     }).catch((error) => {
-      if (active) setState({ path: filePath, loading: false, metadata: {
-        path: filePath, summary: [], fields: [], source: 'filesystem', warning: errorMessage(error),
-      } });
+      if (active) setState((current) => ({ path: filePath, loading: false, metadata: metadataReadFailure(filePath, current.metadata, error) }));
     });
     return () => { active = false; };
   }, [filePath, attempt]);

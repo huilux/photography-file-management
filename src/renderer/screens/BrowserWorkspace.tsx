@@ -43,6 +43,7 @@ import { Thumbnail } from '../components/Thumbnail';
 import { VirtualMediaGrid } from '../components/VirtualMediaGrid';
 import { MediaPreview } from '../components/MediaPreview';
 import { MetadataReadWarning } from '../components/MetadataReadWarning';
+import { metadataReadFailure, retainMetadataOnFailure } from '../lib/metadata-read-failure';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
   errorMessage,
@@ -368,7 +369,7 @@ export function BrowserWorkspace({
     void getCachedMetadata(selectedPath, listing)
       .then((value) => {
         if (!active) return;
-        setMetadata(value);
+        setMetadata((current) => retainMetadataOnFailure(value, current));
         setMetadataError('');
         setMetadataLoading(false);
         if (!value.warning && captureCache.current.listing === listing) {
@@ -829,9 +830,8 @@ export function BrowserWorkspace({
                 <button className={metadataMode === 'all' ? 'is-active' : ''} onClick={() => setMetadataMode('all')}>全部元数据</button>
               </div>
               <div className="media-inspector__metadata">
-                {metadataError
-                  ? <MetadataReadWarning warning={metadataError} onRetry={() => setMetadataAttempt((current) => current + 1)} loading={metadataLoading} />
-                  : <MetadataList metadata={metadata} mode={metadataMode} onRetry={() => setMetadataAttempt((current) => current + 1)} loading={metadataLoading} />}
+                <MetadataList metadata={metadataError ? metadataReadFailure(selected.path, metadata, metadataError) : metadata}
+                  mode={metadataMode} onRetry={() => setMetadataAttempt((current) => current + 1)} loading={metadataLoading} />
               </div>
             </>
           ) : (

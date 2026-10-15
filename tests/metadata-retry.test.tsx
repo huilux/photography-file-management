@@ -77,6 +77,40 @@ test('旧文件的重试完成后不能覆盖新文件的元数据', async () =>
   expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).not.toContain('旧相机');
 });
 
+test('预览重试请求异常后保留上次可用字段并说明其来源，仍可再次重试', async () => {
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce({
+    ...details(files[0].path), fields: [{ group: 'EXIF', label: '快门', value: '1/100' }], warning: '部分字段读取失败',
+  });
+  await act(async () => root.render(<SingleFilePreview file={files[0]} compact />));
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="顺时针旋转 90°"]')!.click());
+  vi.mocked(window.photography.getMetadata).mockRejectedValueOnce(new Error('文件暂时不可读'));
+  await clickText('重试读取元数据');
+  const panel = document.querySelector('aside[aria-label="元数据"]');
+  expect(panel?.textContent).toContain('Lumix S5');
+  expect(panel?.textContent).toContain('1/100');
+  expect(panel?.textContent).toContain('保留上次读取的信息');
+  expect(panel?.textContent).toContain('文件暂时不可读');
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="重试读取元数据"]')?.disabled).toBe(false);
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(details(files[0].path, 'Lumix S9'));
+  await clickText('重试读取元数据');
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('Lumix S9');
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).not.toContain('Lumix S5');
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).not.toContain('1/100');
+  expect(document.querySelector('button[aria-label="重试读取元数据"]')).toBeNull();
+});
+
+test('新文件首次读取失败时不能沿用上一文件的字段', async () => {
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(details(files[0].path, '上一文件相机'));
+  await act(async () => root.render(<SingleFilePreview file={files[0]} compact />));
+  vi.mocked(window.photography.getMetadata).mockRejectedValueOnce(new Error('新文件无法读取'));
+  await act(async () => root.render(<SingleFilePreview file={files[1]} compact />));
+  const panel = document.querySelector('aside[aria-label="元数据"]');
+  expect(panel?.textContent).toContain('新文件无法读取');
+  expect(panel?.textContent).not.toContain('上一文件相机');
+  expect(panel?.textContent).not.toContain('保留上次读取的信息');
+});
+
 test('浏览检查器重试失败文件不刷新目录或清除选择', async () => {
   vi.mocked(window.photography.getMetadata).mockRejectedValueOnce(new Error('文件暂不可读'));
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
@@ -86,6 +120,43 @@ test('浏览检查器重试失败文件不刷新目录或清除选择', async ()
   expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('one.jpg');
   expect(window.photography.listDirectory).toHaveBeenCalledOnce();
   expect(window.photography.getMetadata).toHaveBeenCalledTimes(2);
+});
+
+test.each(['异常', '降级'] as const)('浏览检查器再次读取%s后仍显示上次可用字段，成功重试会替换旧信息', async (kind) => {
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce({ ...details(files[0].path), warning: '部分字段读取失败' });
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  if (kind === '异常') vi.mocked(window.photography.getMetadata).mockRejectedValueOnce(new Error('介质暂时不可读'));
+  else vi.mocked(window.photography.getMetadata).mockResolvedValueOnce({ ...warning(files[0].path), warning: '介质暂时不可读' });
+  await clickText('重试读取元数据');
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('Lumix S5');
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('介质暂时不可读');
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('保留上次读取的信息');
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('one.jpg');
+  expect(window.photography.listDirectory).toHaveBeenCalledOnce();
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(details(files[0].path, 'Lumix S9'));
+  await clickText('重试读取元数据');
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('Lumix S9');
+  expect(document.querySelector('.media-inspector')?.textContent).not.toContain('Lumix S5');
+  expect(document.querySelector('button[aria-label="重试读取元数据"]')).toBeNull();
+});
+
+test('降级响应保留尚未重新读到的字段，并优先使用本次读到的值', async () => {
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce({
+    ...details(files[0].path), warning: '部分字段读取失败',
+    summary: [...details(files[0].path).summary, { group: '拍摄', label: 'ISO', value: '1600' }],
+  });
+  await act(async () => root.render(<SingleFilePreview file={files[0]} compact />));
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce({ ...details(files[0].path, 'Lumix S9'), warning: '仍有字段无法读取' });
+  await clickText('重试读取元数据');
+  const panel = document.querySelector('aside[aria-label="元数据"]');
+  expect(panel?.textContent).toContain('Lumix S9');
+  expect(panel?.textContent).not.toContain('Lumix S5');
+  expect(panel?.textContent).toContain('1600');
+  expect(panel?.textContent).toContain('保留上次读取的信息');
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(details(files[0].path, 'Lumix S9'));
+  await clickText('重试读取元数据');
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).not.toContain('1600');
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).not.toContain('保留上次读取的信息');
 });
 
 test('带错误提示的元数据不会被当作成功缓存，重新选择会重新读取', async () => {

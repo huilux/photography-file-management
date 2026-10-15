@@ -84,6 +84,10 @@ test('retry reads only failed files, keeps selection, and applies recovered capt
   expect(names()).toEqual(['选择文件 1.JPG', '选择文件 2.JPG', '选择文件 3.JPG']);
   expect(document.querySelector<HTMLInputElement>('[aria-label="选择文件 2.JPG"]')!.checked).toBe(true);
   expect(retryButton()).toBeUndefined();
+  await act(async () => document.querySelector<HTMLInputElement>('[aria-label="选择文件 1.JPG"]')!
+    .dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })));
+  expect([...document.querySelectorAll<HTMLInputElement>('.purpose-file-card input')].filter((item) => item.checked)
+    .map((item) => item.getAttribute('aria-label'))).toEqual(['选择文件 1.JPG', '选择文件 2.JPG']);
 });
 
 test('failed capture reads are retried when the list is reopened while successful missing times are cached', async () => {
