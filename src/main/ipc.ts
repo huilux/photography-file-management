@@ -2,7 +2,7 @@ import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { unlink } from 'node:fs/promises';
 import { z } from 'zod';
 import { IPC } from '../shared/ipc-channels';
-import type { PreferencesPatch } from '../shared/contracts';
+import type { ClassificationExecutionResult, PreferencesPatch } from '../shared/contracts';
 import { listDirectory } from './services/browser';
 import { ClassificationService } from './services/classification';
 import { ImportService } from './services/import-service';
@@ -51,6 +51,29 @@ export function registerIpcHandlers(
   services: IpcServices,
 ): void {
   const desktopApplications = new DesktopApplications();
+  const pendingClassificationStarts = new Set<() => void>();
+  const afterClassificationPreflight = async (
+    start: () => Promise<ClassificationExecutionResult>,
+    label: '归类' | '撤销',
+  ): Promise<ClassificationExecutionResult> => {
+    let stopped = false;
+    let cancel!: () => void;
+    const cancelled = new Promise<false>((resolve) => {
+      cancel = () => { stopped = true; resolve(false); };
+    });
+    pendingClassificationStarts.add(cancel);
+    try {
+      const ready = await Promise.race([
+        services.importer.assertClassificationWritesAllowed().then(() => true),
+        cancelled,
+      ]);
+      if (!ready || stopped) return { status: 'rolled-back', moved: 0, issues: [], message: `${label}已在开始前停止，未移动任何文件` };
+      pendingClassificationStarts.delete(cancel);
+      return await start();
+    } finally {
+      pendingClassificationStarts.delete(cancel);
+    }
+  };
   services.classification.setProgressListener((progress) => {
     const window = getWindow();
     if (window && !window.isDestroyed()) {
@@ -219,17 +242,15 @@ export function registerIpcHandlers(
     });
   });
   ipcMain.handle(IPC.classificationExecute, async (_event, raw: unknown) => {
-    await services.importer.assertClassificationWritesAllowed();
-    return services.classification.executePlan(parseOrThrow(z.string().uuid(), raw));
+    const planId = parseOrThrow(z.string().uuid(), raw);
+    return afterClassificationPreflight(() => services.classification.executePlan(planId), '归类');
   });
   ipcMain.handle(IPC.classificationStop, async () => {
+    for (const cancel of pendingClassificationStarts) cancel();
     services.classification.requestStop();
   });
   ipcMain.handle(IPC.undoSummary, async () => services.classification.getUndoSummary());
-  ipcMain.handle(IPC.undoExecute, async () => {
-    await services.importer.assertClassificationWritesAllowed();
-    return services.classification.undoLast();
-  });
+  ipcMain.handle(IPC.undoExecute, async () => afterClassificationPreflight(() => services.classification.undoLast(), '撤销'));
   ipcMain.handle(IPC.undoDiscard, async () => services.classification.discardUndo());
   ipcMain.handle(IPC.recoverySummary, async () =>
     services.classification.getRecoverySummary(),

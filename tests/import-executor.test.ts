@@ -68,6 +68,25 @@ afterEach(async () => {
 });
 
 describe('ImportExecutor', () => {
+  test('a stop during preflight is honored even when all entries would be skipped', async () => {
+    const { storage, source, destination } = await makePlan({ 'same.JPG': 'same image' });
+    await fs.copyFile(path.join(source, 'same.JPG'), path.join(destination, 'same.JPG'));
+    const scanId = crypto.randomUUID();
+    const snapshot = await scanImportSource({ scanId, sourceRoot: source, includeHidden: false }, () => undefined, new AbortController().signal);
+    const plan = await buildImportPlan(snapshot, { scanId, destinationRoot: destination, selectedFileIds: ['same.JPG'] });
+    expect(plan.summary.copy).toBe(0);
+    let reached!: () => void; let resume!: () => void;
+    const entered = new Promise<void>((resolve) => { reached = resolve; });
+    const gate = new Promise<void>((resolve) => { resume = resolve; });
+    const lock = new FileOperationLock({ classification: async () => { reached(); await gate; }, importer: async () => undefined });
+    const executor = new ImportExecutor(storage, lock);
+    const execution = executor.execute(plan); await entered;
+    executor.requestStop(); resume();
+    expect(await execution).toMatchObject({ status: 'stopped', copied: 0, skipped: 1 });
+    expect(await fs.readFile(path.join(source, 'same.JPG'), 'utf8')).toBe('same image');
+    expect(await fs.readFile(path.join(destination, 'same.JPG'), 'utf8')).toBe('same image');
+    expect(await fs.readdir(storage)).toEqual([]);
+  });
   test('streams a prepared nested copy without mutating its source', async () => {
     const fixture = await makePlan({ 'TIMELAPSE/0001.PNG': 'frame' });
     const sourceFile = path.join(fixture.source, 'TIMELAPSE', '0001.PNG');

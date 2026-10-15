@@ -26,6 +26,7 @@
 - [预览重新生成](features/preview-regeneration/spec.md)：失败缓存或损坏缓存图片可在检查器与大图中直接重新生成，保留文件选择及预览视图。对应[计划](features/preview-regeneration/plan.md)和[任务及测试](features/preview-regeneration/tasks.md)。
 - [EXIF 预览方向](features/exif-preview-orientation/spec.md)：自动应用照片的旋转及镜像方向，RAW 内嵌图缺失方向时按可用父文件方向补齐；原片保持只读。对应[计划](features/exif-preview-orientation/plan.md)和[任务及测试](features/exif-preview-orientation/tasks.md)。
 - [文件操作期间的窗口保护](features/window-operation-protection/spec.md)：文件操作持锁时取消页面重载或离页并保留任务界面，结束后恢复正常窗口操作。对应[计划](features/window-operation-protection/plan.md)和[任务及测试](features/window-operation-protection/tasks.md)。
+- [执行前检查期间的停止](features/early-operation-stop/spec.md)：归类、撤销与导入在准备阶段保留停止请求，取消后的检查结果不会启动任务。对应[计划](features/early-operation-stop/plan.md)和[任务及测试](features/early-operation-stop/tasks.md)。
 
 ## 决策索引
 

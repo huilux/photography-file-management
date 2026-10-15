@@ -342,6 +342,7 @@ export class ImportExecutor {
       try { await this.operationLock.assertWritesAllowed(); } catch (error) {
         return this.blocked(plan, [this.issue('changed-since-plan', error instanceof Error ? error.message : String(error))], '请先处理未完成的恢复状态');
       }
+      if (this.stopRequested) throw new ImportStoppedError();
       this.emit(this.progress(
         'validating',
         0,
@@ -365,11 +366,13 @@ export class ImportExecutor {
         ...await validateImportPlan(plan),
       ];
       if (validationIssues.length > 0) return this.blocked(plan, validationIssues);
+      if (this.stopRequested) throw new ImportStoppedError();
 
       const sourceRoot = await recordDirectory(plan.sourceRoot);
       const sourceDirectories = new Map<string, FileIdentity>();
       const destinationDirectories = new Map<string, FileIdentity>();
       for (const entry of copyEntries) {
+        if (this.stopRequested) throw new ImportStoppedError();
         for (const [directory, identity] of await captureExistingDirectories(
           plan.sourceRoot,
           path.dirname(entry.source),
@@ -381,6 +384,7 @@ export class ImportExecutor {
           false,
         )) destinationDirectories.set(directory, identity);
       }
+      if (this.stopRequested) throw new ImportStoppedError();
       recoveryState = await this.recoveryStore.startState(plan);
       checkpoint = recoveryState.checkpoint;
       const destinationRoot = recoveryState.destinationRoot;

@@ -257,7 +257,7 @@ export class ClassificationService {
     this.undoPath = path.join(storageDirectory, 'classification-undo.json');
   }
 
-  get isRunning(): boolean { return this.running; }
+  get isRunning(): boolean { return this.running || this.undoPreparing; }
 
   async assertNoPendingRecovery(): Promise<void> {
     if (await pathExists(this.recoveryPath)) throw new Error('归类恢复状态尚未处理，请先完成恢复再开始文件操作');
@@ -279,6 +279,10 @@ export class ClassificationService {
 
   private emit(progress: ClassificationProgress): void {
     this.progressListener?.(progress);
+  }
+
+  private stoppedBeforeMoving(operation: 'classify' | 'undo'): ClassificationExecutionResult {
+    return { status: 'rolled-back', moved: 0, issues: [], message: `${operation === 'undo' ? '撤销' : '归类'}已停止，未移动任何文件` };
   }
 
   async createPlan(request: ClassificationPlanRequest): Promise<ClassificationPlan> {
@@ -809,6 +813,7 @@ export class ClassificationService {
     const plannedFolders = new Set(foldersToCreate);
 
     for (const folder of new Set([...foldersToCreate, ...moves.map((move) => move.targetFolder)])) {
+      if (this.stopRequested) return issues;
       if (!isWithin(root, folder)) {
         issues.push(issue('blocking', 'target-not-directory', '目标目录不在素材目录内', folder));
         continue;
@@ -819,6 +824,7 @@ export class ClassificationService {
 
     const sourceScope = new Set([root, ...sourceFolders]);
     for (const parent of new Set(moves.map((move) => path.dirname(move.source)))) {
+      if (this.stopRequested) return issues;
       try {
         await assertSourceChain(root, parent);
         const parentStats = await fs.lstat(parent);
@@ -831,6 +837,7 @@ export class ClassificationService {
     }
 
     for (const move of moves) {
+      if (this.stopRequested) return issues;
       const sourceParent = path.dirname(move.source);
       const sourceInScope =
         operation === 'classify'
@@ -878,6 +885,7 @@ export class ClassificationService {
   }
 
   async executePlan(planId: string): Promise<ClassificationExecutionResult> {
+    if (this.undoPreparing) return { status: 'blocked', moved: 0, issues: [], message: '撤销操作正在准备，请等待操作结束' };
     const plan = this.preparedPlans.get(planId);
     if (!plan) {
       return {
@@ -960,6 +968,7 @@ export class ClassificationService {
           issues: [issue('blocking', 'changed-since-plan', '存在未处理的归类恢复记录，请先检查恢复状态', this.recoveryPath)],
           message: '请先处理上次归类的恢复记录' };
       }
+      if (this.stopRequested) return this.stoppedBeforeMoving(operation);
       this.emit({
         operation,
         phase: 'validating',
@@ -973,6 +982,7 @@ export class ClassificationService {
         sourceFolders,
         operation,
       );
+      if (this.stopRequested) return this.stoppedBeforeMoving(operation);
       if (validationIssues.length > 0) {
         return {
           status: 'blocked',
@@ -1003,7 +1013,9 @@ export class ClassificationService {
       const moveIssues: ClassificationIssue[] = [];
       try {
         for (const folder of foldersToCreate) {
+          if (this.stopRequested) throw new Error('用户要求停止并回滚');
           await assertSourceChain(root, path.dirname(folder));
+          if (this.stopRequested) throw new Error('用户要求停止并回滚');
           await fs.mkdir(folder, { mode: restoredFolders.find((item) => item.path === folder)?.mode });
           record.createdFolders.push(folder);
           record.updatedAt = new Date().toISOString();
@@ -1025,6 +1037,10 @@ export class ClassificationService {
           record.updatedAt = new Date().toISOString();
           await writeJsonAtomic(this.recoveryPath, record);
           const changed = await this.validateMoves(root, [move], [], [path.dirname(move.source)], operation);
+          if (this.stopRequested) {
+            record.currentMoveId = null;
+            throw new Error('用户要求停止并回滚');
+          }
           if (changed.length > 0) {
             record.currentMoveId = null;
             moveIssues.push(...changed);
@@ -1258,8 +1274,10 @@ export class ClassificationService {
       };
     }
     this.undoPreparing = true;
+    this.stopRequested = false;
     try {
       const undo = await readJson(this.undoPath, undoSchema);
+      if (this.stopRequested) return this.stoppedBeforeMoving('undo');
       if (!undo) {
         return {
           status: 'blocked',
@@ -1281,12 +1299,15 @@ export class ClassificationService {
       }
       const foldersToRestore: string[] = [];
       for (const folder of undo.removedSourceFolders) {
+        if (this.stopRequested) return this.stoppedBeforeMoving('undo');
         if (!(await pathExists(folder.path))) foldersToRestore.push(folder.path);
       }
       foldersToRestore.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
+      if (this.stopRequested) return this.stoppedBeforeMoving('undo');
       return await this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, foldersToRestore, [], false, undo.removedSourceFolders, undo.createdFolders);
     } finally {
       this.undoPreparing = false;
+      this.stopRequested = false;
     }
   }
 
