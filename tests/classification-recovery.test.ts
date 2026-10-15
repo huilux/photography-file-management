@@ -25,13 +25,13 @@ async function prepare() {
   return plan;
 }
 
-async function record(plan: ClassificationPlan, completedMoveIds: string[], phase = 'moving') {
+async function record(plan: ClassificationPlan, completedMoveIds: string[], phase = 'moving', currentMoveId?: string | null) {
   await fs.mkdir(path.dirname(service.recoveryPath), { recursive: true });
   await fs.writeFile(service.recoveryPath, JSON.stringify({
     version: 1, operation: 'classify', root, planId: plan.id,
     createdAt: plan.createdAt, updatedAt: plan.createdAt,
     moves: plan.moves, completedMoveIds, createdFolders: plan.foldersToCreate,
-    removedSourceFolders: [], phase,
+    removedSourceFolders: [], phase, currentMoveId,
   }));
 }
 
@@ -45,6 +45,20 @@ test('recovery returns a file moved just before its completion checkpoint was wr
   expect(await fs.readFile(move.source, 'utf8')).toBe('original photo');
   await expect(fs.lstat(move.target)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await restarted.getRecoverySummary()).toEqual({ required: false });
+});
+
+test('a move intent recovers the last rename without treating untouched edited files as moved', async () => {
+  await fs.writeFile(path.join(root, 'untouched.JPG'), 'untouched photo');
+  const plan = await prepare();
+  const active = plan.moves.find((move) => move.source.endsWith('shot.JPG'))!;
+  const untouched = plan.moves.find((move) => move.source.endsWith('untouched.JPG'))!;
+  await fs.rename(active.source, active.target);
+  await fs.appendFile(untouched.source, ' edited outside app');
+  await record(plan, [], 'moving', active.id);
+  expect((await service.rollbackRecovery()).status).toBe('rolled-back');
+  expect(await fs.readFile(active.source, 'utf8')).toBe('original photo');
+  expect(await fs.readFile(untouched.source, 'utf8')).toBe('untouched photo edited outside app');
+  expect(await service.getRecoverySummary()).toEqual({ required: false });
 });
 
 test('recovery accepts an already returned file when rollback checkpoint still says moved', async () => {

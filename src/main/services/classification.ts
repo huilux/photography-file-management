@@ -46,6 +46,7 @@ interface RecoveryRecord {
   updatedAt: string;
   moves: ClassificationMove[];
   completedMoveIds: string[];
+  currentMoveId?: string | null;
   createdFolders: string[];
   removedSourceFolders: RemovedSourceFolder[];
   phase: 'moving' | 'rolling-back' | 'committed';
@@ -95,6 +96,7 @@ const recoverySchema: z.ZodType<RecoveryRecord> = z.object({
   updatedAt: z.string(),
   moves: z.array(moveSchema),
   completedMoveIds: z.array(z.string()),
+  currentMoveId: z.string().nullable().optional(),
   createdFolders: z.array(z.string()),
   removedSourceFolders: z.array(removedSourceFolderSchema).default([]),
   phase: z.enum(['moving', 'rolling-back', 'committed']),
@@ -961,6 +963,7 @@ export class ClassificationService {
         updatedAt: now,
         moves,
         completedMoveIds: [],
+        currentMoveId: null,
         createdFolders: [],
         removedSourceFolders: [],
         phase: 'moving',
@@ -968,6 +971,7 @@ export class ClassificationService {
       await writeJsonAtomic(this.recoveryPath, record);
 
       const cleanupWarnings: ClassificationIssue[] = [];
+      const moveIssues: ClassificationIssue[] = [];
       try {
         for (const folder of foldersToCreate) {
           await assertSourceChain(root, path.dirname(folder));
@@ -988,11 +992,21 @@ export class ClassificationService {
             source: move.source,
             target: move.target,
           });
-          await fs.rename(move.source, move.target);
-          record.completedMoveIds.push(move.id);
+          record.currentMoveId = move.id;
           record.updatedAt = new Date().toISOString();
           await writeJsonAtomic(this.recoveryPath, record);
+          const changed = await this.validateMoves(root, [move], [], [path.dirname(move.source)], operation);
+          if (changed.length > 0) {
+            record.currentMoveId = null;
+            moveIssues.push(...changed);
+            throw new Error('当前文件或目标路径已经变化');
+          }
+          await fs.rename(move.source, move.target);
+          record.completedMoveIds.push(move.id);
+          record.currentMoveId = null;
         }
+        record.updatedAt = new Date().toISOString();
+        await writeJsonAtomic(this.recoveryPath, record);
         if (this.stopRequested) throw new Error('用户要求停止并回滚');
         if (!keepEmptySourceFolders) {
           const targets = moves.map((move) => move.targetFolder).concat(foldersToCreate);
@@ -1030,7 +1044,7 @@ export class ClassificationService {
         return {
           status: rollback.succeeded ? 'rolled-back' : 'failed',
           moved: rollback.moved,
-          issues: rollback.issues,
+          issues: [...moveIssues, ...rollback.issues],
           message: rollback.succeeded
             ? `归类已停止并完整回滚：${error instanceof Error ? error.message : String(error)}`
             : '移动失败，且部分文件无法自动回滚；下次启动会进入恢复页面',
@@ -1141,16 +1155,20 @@ export class ClassificationService {
         if (!(await pathExists(folder.path))) await fs.mkdir(folder.path, { mode: folder.mode });
         await assertSourceChain(record.root, folder.path);
       }
-      // A rename and its checkpoint are separate operations. Inspect every planned
-      // inode so either side of that crash window can be recovered on the next run.
+      // New journals persist one pending move before rename. Legacy journals have
+      // no intent marker, so every planned inode remains a recovery candidate.
       const pending: ClassificationMove[] = [];
-      for (const move of record.moves) {
+      const completedIds = new Set(record.completedMoveIds);
+      const candidates = record.currentMoveId === undefined ? record.moves : record.moves.filter((move) =>
+        completedIds.has(move.id) || move.id === record.currentMoveId);
+      for (const move of candidates) {
         const state = await this.recoveryMoveState(record.root, move);
         if (state === 'moved') pending.push(move);
         else if (state !== 'returned') result.issues.push(state);
       }
       if (result.issues.length > 0) return result;
       record.completedMoveIds = pending.map((move) => move.id);
+      if (record.currentMoveId !== undefined) record.currentMoveId = null;
       record.updatedAt = new Date().toISOString();
       await writeJsonAtomic(this.recoveryPath, record);
       const moves = pending.reverse();
