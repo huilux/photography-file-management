@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { MediaMetadata, MetadataField } from '../../shared/contracts';
 import { mediaKindForExtension, extensionOf } from '../../shared/media-formats';
-import { assertRealFile } from './filesystem';
+import { assertRealFile, identitiesEqual, identityFromStats } from './filesystem';
 
 const execFileAsync = promisify(execFile);
 
@@ -234,11 +233,19 @@ export async function getMediaMetadata(filePath: string): Promise<MediaMetadata>
   const stats = await assertRealFile(filePath);
   const base = baseFields(filePath, stats.size, stats.mtimeMs);
   const kind = mediaKindForExtension(extensionOf(path.basename(filePath)));
-  if (kind === 'video') {
-    return videoMetadata(filePath, base);
+  let metadata: MediaMetadata;
+  if (kind === 'video') metadata = await videoMetadata(filePath, base);
+  else if (kind === 'image' || kind === 'raw') metadata = await imageMetadata(filePath, base);
+  else metadata = { path: filePath, summary: base, fields: base, source: 'filesystem' };
+
+  let current;
+  try { current = await assertRealFile(filePath); } catch (error) {
+    throw new Error(`文件在元数据读取期间已不可用，请重新读取：${error instanceof Error ? error.message : String(error)}`);
   }
-  if (kind === 'image' || kind === 'raw') {
-    return imageMetadata(filePath, base);
+  const fileInfo = { size: current.size, mtimeMs: current.mtimeMs, ctimeMs: current.ctimeMs, identity: identityFromStats(current) };
+  if (!identitiesEqual(identityFromStats(stats), fileInfo.identity) || stats.ctimeMs !== current.ctimeMs) {
+    const fields = baseFields(filePath, current.size, current.mtimeMs);
+    return { path: filePath, summary: fields, fields, source: 'filesystem', fileInfo, warning: '文件在元数据读取期间发生变化，请重试读取' };
   }
-  return { path: filePath, summary: base, fields: base, source: 'filesystem' };
+  return { ...metadata, fileInfo };
 }

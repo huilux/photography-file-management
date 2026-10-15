@@ -134,6 +134,8 @@ export interface MediaMetadata {
   fields: MetadataField[];
   source: 'exiftool' | 'exiv2' | 'ffprobe' | 'filesystem';
   warning?: string;
+  /** Read-only file properties observed with this metadata, separate from prepared operation identities. */
+  fileInfo?: { size: number; mtimeMs: number; ctimeMs: number; identity: FileIdentity };
 }
 
 export interface DesktopApplication { id: string; name: string; categories?: string[]; searchNames?: string[] }

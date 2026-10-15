@@ -6,6 +6,7 @@
 - [x] 目录筛选仅重试失败项、更新统计和匹配，修正拍摄时间，清空查询后丢弃旧结果：同一测试文件及现有 [browser-metadata-filter.test.tsx](../../../tests/browser-metadata-filter.test.tsx)，覆盖规格 4–5。
 - [x] 双侧对比只重读当前侧，保留 100% 视图：[reconcile-workspace.test.tsx](../../../tests/reconcile-workspace.test.tsx)，覆盖规格 2。
 - [x] 成功读取后的常驻刷新入口、加载禁用、预览旋转保留、浏览当前缓存绕过且其他文件缓存保留：[metadata-retry.test.tsx](../../../tests/metadata-retry.test.tsx)；对比只刷新当前成功侧：[reconcile-workspace.test.tsx](../../../tests/reconcile-workspace.test.tsx)。覆盖规格 11。
+- [x] 主进程稳定读取携带文件属性观察；JPG、RAW、视频同大小同 mtime 修改、替换、移走、符号链接变化均不能发布旧媒体字段，工具失败仍返回可确认属性：[metadata-file-observation.test.ts](../../../tests/metadata-file-observation.test.ts)。覆盖规格 13。
 - [x] 大图刷新成功或失败后返回浏览仍同步当前结果，不产生额外读取；旧检查器请求不能覆盖或重写缓存，排序/筛选的旧请求与新结果同批到达也采用新值；141 项目录淘汰成功缓存后仍保留在途请求所需的匹配与时间：[metadata-retry.test.tsx](../../../tests/metadata-retry.test.tsx)。覆盖规格 12。
 - [x] 归类拍摄时间区分警告、异常与正常缺失，只重试失败项，保留勾选、当前页与原顺序、成功后统一排序，连续失败仍可重试且保留可用时间；重排后 Shift 按当前顺序连选：[classification-capture-time.test.tsx](../../../tests/classification-capture-time.test.tsx)，覆盖规格 7–8。
 - [x] 归类拍摄时间失败不缓存，重开可再读、ctime 变化使缓存失效、限制并发、取消后不继续队列且迟到结果不更新界面或缓存：同一测试文件，覆盖规格 9–10。
