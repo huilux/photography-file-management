@@ -1170,19 +1170,13 @@ export class ClassificationService {
       }
       const reversedMoves: ClassificationMove[] = [];
       for (const original of [...undo.moves].reverse()) {
-        let identity = original.identity;
-        try {
-          identity = identityFromStats(await fs.lstat(original.target));
-        } catch {
-          // Validation will provide the precise blocking result.
-        }
         reversedMoves.push({
           ...original,
           id: randomUUID(),
           source: original.target,
           target: original.source,
           targetFolder: path.dirname(original.source),
-          identity,
+          identity: original.identity,
         });
       }
       const foldersToRestore: string[] = [];

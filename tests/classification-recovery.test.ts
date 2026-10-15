@@ -103,3 +103,19 @@ test('a rollback interrupted after directory cleanup can be checked again safely
   expect((await service.rollbackRecovery()).status).toBe('rolled-back');
   expect(await fs.readFile(plan.moves[0].source, 'utf8')).toBe('original photo');
 });
+
+test.each(['edited', 'replaced'] as const)('undo blocks an %s destination using the original recorded identity', async (change) => {
+  await fs.writeFile(path.join(root, 'shot.JPG'), 'original photo');
+  const plan = await service.createPlan({ root, rules: [{ id: 'jpg', folderName: 'JPG', extensions: ['JPG'] }], sidecarExtensions: [] });
+  expect((await service.executePlan(plan.id)).status).toBe('completed');
+  const move = plan.moves[0];
+  if (change === 'edited') await fs.appendFile(move.target, ' edited');
+  else {
+    await fs.rename(move.target, path.join(base, 'original-kept'));
+    await fs.writeFile(move.target, 'original photo');
+  }
+  expect((await service.undoLast()).status).toBe('blocked');
+  expect(await fs.readFile(move.target, 'utf8')).toBe(change === 'edited' ? 'original photo edited' : 'original photo');
+  await expect(fs.lstat(move.source)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect((await service.getUndoSummary()).available).toBe(true);
+});
