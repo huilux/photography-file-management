@@ -1,6 +1,6 @@
 /** Leave text editing and native media controls to their own keyboard handlers. */
 export function ownsPreviewKeys(target: EventTarget | null): boolean {
-  return target instanceof Element && Boolean(target.closest('input, textarea, select, video, audio, [contenteditable]:not([contenteditable="false"]), [role="slider"]'));
+  return target instanceof Element && Boolean(target.closest('input, textarea, select, video, audio, [data-media-controls], [contenteditable]:not([contenteditable="false"]), [role="slider"]'));
 }
 
 export function modifiedShortcut(event: KeyboardEvent): boolean {

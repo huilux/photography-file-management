@@ -28,9 +28,9 @@ test('acquiring the URL does not end loading feedback before the video can actua
 test('fast playback cancels the delayed indicator without a flash', async () => {
   const video = await start(); await emit(video, 'canplay'); await advance(); expect(document.querySelector('[role="status"]')).toBeNull();
 });
-test('loading completion restores player focus if its transient return button was focused', async () => {
-  const video = await start(); await advance(); document.querySelector<HTMLButtonElement>('[aria-label="返回视频海报"]')!.focus();
-  await emit(video, 'canplay'); expect(document.activeElement).toBe(video);
+test('loading completion keeps focus on the persistent return button', async () => {
+  const video = await start(); await advance(); const button = document.querySelector<HTMLButtonElement>('[aria-label="返回视频海报"]')!; button.focus();
+  await emit(video, 'canplay'); expect(document.activeElement).toBe(button); expect(button.isConnected).toBe(true);
 });
 test('waiting and seeking report buffering, then recover while keeping the same player', async () => {
   const video = await start(); await emit(video, 'canplay');

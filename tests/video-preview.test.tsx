@@ -72,7 +72,7 @@ test('native seeking and volume keys do not navigate files, and video wheel/doub
 test('focus guards wrap at the dialog boundaries without intercepting native Tab traversal', async () => {
   await mount(); await click('播放视频'); const video = document.querySelector('video')!;
   const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }); video.dispatchEvent(tab); expect(tab.defaultPrevented).toBe(false);
-  document.querySelector<HTMLElement>('[data-preview-focus-guard="end"]')!.focus(); expect(document.activeElement).toBe(video);
+  document.querySelector<HTMLElement>('[data-preview-focus-guard="end"]')!.focus(); expect(document.activeElement?.getAttribute('aria-label')).toBe('播放速度');
   document.querySelector<HTMLElement>('[data-preview-focus-guard="start"]')!.focus(); expect(document.activeElement?.getAttribute('aria-label')).toBe('关闭快速预览');
 });
 test('starting a second comparison video pauses the other player', async () => {
@@ -93,10 +93,10 @@ test('volume, mute and playback speed are restored before playing another video'
 });
 
 test('invalid stored playback values cannot break playback or set unsafe volume', async () => {
-  window.localStorage.setItem('photography.video.settings', '{"volume":8,"muted":"yes","playbackRate":99}');
+  window.localStorage.setItem('photography.video.settings', '{"volume":8,"muted":"yes","playbackRate":99,"loop":"yes"}');
   await mount(); await click('播放视频'); const video = document.querySelector('video')!;
   await act(async () => video.dispatchEvent(new Event('loadedmetadata')));
-  expect(video.volume).toBe(1); expect(video.muted).toBe(false); expect(video.playbackRate).toBe(1);
+  expect(video.volume).toBe(1); expect(video.muted).toBe(false); expect(video.playbackRate).toBe(1); expect(video.loop).toBe(false);
 });
 
 test('storage failures retain playback choices for the current session', async () => {
@@ -105,6 +105,60 @@ test('storage failures retain playback choices for the current session', async (
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage blocked'); });
   const video = document.querySelector('video')!;
   await act(async () => { video.volume = 0.2; video.muted = true; video.dispatchEvent(new Event('volumechange')); });
+  await click('循环播放');
   await click('下一项'); await click('上一项'); await click('播放视频');
   expect(document.querySelector('video')?.volume).toBe(0.2); expect(document.querySelector('video')?.muted).toBe(true);
+  expect(document.querySelector('video')?.loop).toBe(true);
+});
+
+test('ready playback can return to its poster, release media and replay with the same viewing preferences', async () => {
+  await mount(); await click('播放视频'); const video = document.querySelector('video')!;
+  await act(async () => video.dispatchEvent(new Event('canplay')));
+  const speed = document.querySelector<HTMLSelectElement>('[aria-label="播放速度"]')!; expect(speed).not.toBeNull();
+  await act(async () => { speed.value = '0.5'; speed.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click('循环播放'); await click('返回视频海报');
+  expect(document.querySelector('video')).toBeNull(); expect(video.hasAttribute('src')).toBe(false); expect(video.pause).toHaveBeenCalled();
+  expect(window.photography.releaseVideo).toHaveBeenCalledWith(url); expect(document.activeElement?.getAttribute('aria-label')).toBe('播放视频');
+  await click('播放视频'); const next = document.querySelector('video')!;
+  expect(next.playbackRate).toBe(0.5); expect(next.loop).toBe(true);
+  expect(document.querySelector<HTMLSelectElement>('[aria-label="播放速度"]')?.value).toBe('0.5');
+  expect(document.querySelector('[aria-label="循环播放"]')?.getAttribute('aria-pressed')).toBe('true');
+});
+
+test('visible speed control updates the real player and reflects native non-preset rates', async () => {
+  await mount(); await click('播放视频'); const video = document.querySelector('video')!;
+  const speed = document.querySelector<HTMLSelectElement>('[aria-label="播放速度"]')!; expect(speed).not.toBeNull();
+  for (const rate of ['0.25', '1.5', '4']) {
+    await act(async () => { speed.value = rate; speed.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(video.playbackRate).toBe(Number(rate)); expect(JSON.parse(window.localStorage.getItem('photography.video.settings')!).playbackRate).toBe(Number(rate));
+  }
+  await act(async () => { video.playbackRate = 1.7; video.dispatchEvent(new Event('ratechange')); });
+  expect(speed.value).toBe('1.7');
+  await click('下一项'); await click('上一项'); await click('播放视频');
+  expect(document.querySelector('video')?.playbackRate).toBe(1.7); expect(document.querySelector<HTMLSelectElement>('[aria-label="播放速度"]')?.value).toBe('1.7');
+});
+
+test('loop control follows native loop changes and is restored for the next clip', async () => {
+  await mount(); await click('播放视频'); const video = document.querySelector('video')!;
+  expect(video.loop).toBe(false); await click('循环播放'); expect(video.loop).toBe(true);
+  await act(async () => { video.loop = false; });
+  expect(document.querySelector('[aria-label="循环播放"]')?.getAttribute('aria-pressed')).toBe('false');
+  expect(JSON.parse(window.localStorage.getItem('photography.video.settings')!).loop).toBe(false);
+  await act(async () => { video.loop = true; });
+  await click('下一项'); await click('上一项'); await click('播放视频');
+  expect(document.querySelector('video')?.loop).toBe(true);
+  expect(document.querySelector('[aria-label="循环播放"]')?.getAttribute('aria-pressed')).toBe('true');
+});
+
+test('playback toolbar keys belong to media controls and do not navigate files', async () => {
+  await mount(); await click('播放视频');
+  for (const label of ['播放速度', '循环播放', '返回视频海报']) {
+    const control = document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!; expect(control).not.toBeNull(); control.focus();
+    for (const key of ['ArrowRight', 'ArrowLeft', '0', '1', 'r']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      await act(async () => control.dispatchEvent(event)); expect(event.defaultPrevented).toBe(false);
+      expect(document.querySelector('.file-preview__identity code')?.textContent).toBe(file.path);
+    }
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }); control.dispatchEvent(tab); expect(tab.defaultPrevented).toBe(false);
+  }
 });

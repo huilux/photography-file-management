@@ -10,6 +10,8 @@
 
 实现依据：[Electron protocol](https://www.electronjs.org/docs/latest/api/protocol)，使用 `protocol.handle` 与流式媒体 scheme 注册。
 
-- `video-settings` 持久保存播放器音量、静音、倍速三个经过校验的标量；本地存储异常时使用会话内存。新媒体元素挂载时同步设置音量及默认播放速度，loadedmetadata 再应用最新选择；原生 volumechange/ratechange 更新偏好。临时视频地址、播放进度及文件身份不写入此存储。
+- `video-settings` 持久保存播放器音量、静音、倍速和循环四个经过校验的标量；本地存储异常时使用会话内存。新媒体元素挂载时同步设置音量、默认播放速度及循环，loadedmetadata 再应用最新选择；原生 volumechange/ratechange 更新偏好。临时视频地址、播放进度及文件身份不写入此存储。
 
 - 加载状态覆盖 URL 准备与媒体解码/缓冲两个阶段，由原生 canplay/playing/waiting/stalled/seeking/seeked 等事件更新；将网络 stalled 与实际 readyState 一起判断。忙碌状态立即更新，视频上方提示延迟 300 ms，快速读完取消定时器，保持控件可用。“返回海报”复用地址释放及媒体卸载路径，返回播放按钮焦点；不添加自动重试或把等待宣称为确定错误。
+
+- 播放设置行位于原生视频之前，DOM 和显示顺序一致；CSS 网格为视频保留剩余空间，工具栏换行时不盖住原生控制栏。倍速与循环直接更新当前媒体属性并保存查看偏好；ratechange 同步实际速度，用仅监听 loop 属性的 MutationObserver 同步原生菜单的循环改动，卸载时断开。共享快捷键识别整个媒体控件区域，方向键及 Tab 不被文件导航抢走。返回按钮始终挂载，加载状态恢复不再移走用户焦点。
