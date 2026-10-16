@@ -11,7 +11,7 @@ import { Button, IconButton } from './Ui';
 
 function ComparisonPane({ file, view, change }: { file: FileDescriptor; view: CompareView; change: (updater: (view: CompareView) => CompareView) => void }) {
   const { metadata, loading, retry } = useFileMetadata(file.path, undefined, fileReadKey(file));
-  return <PreviewPanel file={file} metadata={metadata} metadataLoading={loading} onRetryMetadata={retry} view={view} onViewChange={change} compact toolbar={<strong title={file.path}>{file.name}</strong>} />;
+  return <PreviewPanel file={file} metadata={metadata} metadataLoading={loading} onRetryMetadata={retry} view={view} onViewChange={change} compact toolbar={<div className="photo-comparison__identity" title={file.path}><strong>{file.name}</strong><small>{file.path.slice(0, file.path.lastIndexOf('/')) || '/'}</small></div>} />;
 }
 
 export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; onClose: () => void }) {
@@ -50,7 +50,7 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
   </>}>
     <div className="photo-comparison__hint">{files.length} 张照片 · 点击画面选择当前照片 · 滚轮缩放、拖动平移 · 旋转仅作用于当前照片 · RAW 使用内嵌图</div>
     <div ref={ref} className={`photo-comparison__grid ${files.length > 2 ? 'has-four-cells' : ''}`}>
-      {files.map((file, index) => <section key={fileReadKey(file)} className={`photo-comparison__cell ${index === active ? 'is-active' : ''}`} aria-label={`对比照片 ${index + 1}：${file.name}`} onPointerDownCapture={() => setActive(index)} onFocusCapture={() => setActive(index)}>
+      {files.map((file, index) => <section key={fileReadKey(file)} className={`photo-comparison__cell ${index === active ? 'is-active' : ''}`} aria-label={`对比照片 ${index + 1}：${file.path}`} onPointerDownCapture={() => setActive(index)} onFocusCapture={() => setActive(index)}>
         <ComparisonPane file={file} view={views[index]} change={updater => change(index, updater)} />
       </section>)}
     </div>

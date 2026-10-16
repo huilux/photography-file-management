@@ -86,3 +86,10 @@ test('rapid selection events retain all choices without exceeding four', async (
   await act(async () => { for (const card of document.querySelectorAll<HTMLButtonElement>('.media-card')) card.click(); });
   expect(document.querySelectorAll('.comparison-chip')).toHaveLength(4);
 });
+
+test('same-named photos expose source directories in the comparison instead of indistinguishable filenames', async () => {
+  const pair = ['/photos/first/same.JPG', '/photos/second/same.JPG'].map((path, i) => ({ ...files[i], path, name: 'same.JPG', stem: 'same' }));
+  await act(async () => root.render(<PhotoComparison files={pair} onClose={onClose} />));
+  expect([...document.querySelectorAll('.photo-comparison__identity small')].map(node => node.textContent)).toEqual(['/photos/first', '/photos/second']);
+  expect([...document.querySelectorAll('.photo-comparison__identity')].map(node => node.getAttribute('title'))).toEqual(pair.map(file => file.path));
+});

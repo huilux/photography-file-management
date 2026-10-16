@@ -67,3 +67,33 @@ test('rapid start events cannot orphan a background audit by starting a second j
   await click('停止体检'); await act(async () => finish(report));
   expect(document.querySelector('[aria-label="延时体检报告"]')).toBeNull();
 });
+
+test('finding preview navigates only related files and restores focus to the report', async () => {
+  const next = { ...file, path: '/photos/PANA451/P1000001.JPG', name: 'P1000001.JPG', stem: 'P1000001', identity: { ...file.identity, ino: 2 } };
+  const unrelated = { ...file, path: '/photos/unrelated.JPG', name: 'unrelated.JPG', stem: 'unrelated' };
+  vi.mocked(window.photography.auditTimelapse).mockResolvedValueOnce({ ...report, files: [file, unrelated, next], issues: [{ ...report.issues[0], paths: [file.path, next.path] }] });
+  await click('开始体检'); await click('预览相关照片');
+  expect(document.querySelector('.file-preview__position')?.textContent).toBe('1 / 2');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true })));
+  expect(document.querySelector('.file-preview__identity code')?.textContent).toBe(next.path);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));
+  expect(document.querySelector('[aria-label="延时体检报告"]')).not.toBeNull();
+  expect(document.activeElement?.textContent).toBe('预览相关照片');
+});
+test('related comparison opens the exact issue pair and Escape returns to the retained report', async () => {
+  const next = { ...file, path: '/photos/PANA451/P1000001.JPG', name: 'P1000001.JPG', stem: 'P1000001', identity: { ...file.identity, ino: 2 } };
+  vi.mocked(window.photography.auditTimelapse).mockResolvedValueOnce({ ...report, files: [file, next], issues: [{ ...report.issues[0], paths: [file.path, next.path] }] });
+  await click('开始体检'); await click('对比相关照片');
+  expect(document.querySelectorAll('.photo-comparison__cell')).toHaveLength(2);
+  expect([...document.querySelectorAll('.photo-comparison__identity small')].map(node => node.textContent)).toEqual(['/photos/PANA450', '/photos/PANA451']);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));
+  expect(document.querySelector('.photo-comparison')).toBeNull(); expect(document.querySelector('[aria-label="延时体检报告"]')).not.toBeNull();
+  expect(document.activeElement?.textContent).toBe('对比相关照片');
+});
+test('large duplicate candidate groups explicitly compare only the first four unique related photos', async () => {
+  const group = Array.from({ length: 6 }, (_, i) => ({ ...file, path: `/photos/${i}.JPG`, name: `${i}.JPG`, stem: String(i), identity: { ...file.identity, ino: i } }));
+  vi.mocked(window.photography.auditTimelapse).mockResolvedValueOnce({ ...report, files: group, issues: [{ code: 'duplicate-content', severity: 'warning', message: '相同内容', paths: [group[0].path, ...group.map(item => item.path)] }] });
+  await click('开始体检'); expect(document.querySelector('.audit-findings summary')?.textContent).toContain('共 6 个路径');
+  await click('对比前 4 张相关照片'); expect(document.querySelectorAll('.photo-comparison__cell')).toHaveLength(4);
+  expect([...document.querySelectorAll('.photo-comparison__identity strong')].map(node => node.textContent)).toEqual(['0.JPG', '1.JPG', '2.JPG', '3.JPG']);
+});

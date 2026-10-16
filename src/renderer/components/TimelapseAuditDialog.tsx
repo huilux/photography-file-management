@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
-import type { TimelapseAuditProgress, TimelapseAuditReport, TimelapseIssueCode } from '../../shared/contracts';
+import type { FileDescriptor, TimelapseAuditProgress, TimelapseAuditReport, TimelapseIssueCode } from '../../shared/contracts';
 import { errorMessage } from '../lib/format';
 import { ViewerDialog } from './ViewerDialog';
+import { PhotoComparison } from './PhotoComparison';
 import { MediaPreview } from './MediaPreview';
 import { Button, IconButton, Notice, Spinner } from './Ui';
 
@@ -23,7 +24,13 @@ export function TimelapseAuditDialog({ initialDirectory, onClose }: { initialDir
   const [status, setStatus] = useState('');
   const [filter, setFilter] = useState<TimelapseIssueCode | 'all'>('all');
   const [page, setPage] = useState(0);
-  const [previewPath, setPreviewPath] = useState('');
+  const [previewFiles, setPreviewFiles] = useState<FileDescriptor[]>([]);
+  const [compareFiles, setCompareFiles] = useState<FileDescriptor[]>([]);
+  const filesByPath = useMemo(() => new Map(report?.files.map(file => [file.path, file]) ?? []), [report]);
+  const relatedFiles = (paths: string[]) => paths.flatMap(path => {
+    const file = filesByPath.get(path);
+    return file && ['image', 'raw'].includes(file.kind) ? [file] : [];
+  });
   const activeId = useRef('');
   const stopRequested = useRef(false);
   const foldersRef = useRef(folders); foldersRef.current = folders;
@@ -33,7 +40,7 @@ export function TimelapseAuditDialog({ initialDirectory, onClose }: { initialDir
     const unsubscribe = window.photography.onTimelapseAuditProgress(value => { if (value.id === activeId.current) setProgress(value); });
     return () => { mounted.current = false; unsubscribe(); if (activeId.current) void window.photography.cancelTimelapseAudit(activeId.current).catch(() => undefined); activeId.current = ''; };
   }, []);
-  const invalidate = () => { setReport(null); setPreviewPath(''); setPage(0); setFilter('all'); setError(''); setStatus(''); };
+  const invalidate = () => { setReport(null); setPreviewFiles([]); setCompareFiles([]); setPage(0); setFilter('all'); setError(''); setStatus(''); };
   const updateFolders = (next: string[]) => { invalidate(); setFolders(next); };
   const add = (directory: string) => {
     const normalized = directory.trim().replace(/\/+$/u, '') || '/';
@@ -105,13 +112,21 @@ export function TimelapseAuditDialog({ initialDirectory, onClose }: { initialDir
         <div className="audit-actions"><label>报告筛选 <select aria-label="体检结果类型" value={filter} onChange={event => { setFilter(event.target.value as typeof filter); setPage(0); }}><option value="all">全部结果</option>{Object.keys(report.issueCounts).map(code => <option key={code} value={code}>{labels[code as TimelapseIssueCode]}</option>)}</select></label><span>{findings.length} 项 · 第 {page + 1}/{pages} 页</span>
           <Button tone="quiet" disabled={page === 0} onClick={() => setPage(value => value - 1)}>上一页结果</Button><Button tone="quiet" disabled={page + 1 >= pages} onClick={() => setPage(value => value + 1)}>下一页结果</Button></div>
         {!report.issues.length ? <Notice tone="success">所选检查已完成，未发现可报告问题。请结合字段覆盖数量确认检查范围。</Notice> : null}
-        <ol className="audit-findings">{findings.slice(page * 100, (page + 1) * 100).map((issue, index) => <li key={`${page}:${index}`}>
+        <ol className="audit-findings">{findings.slice(page * 100, (page + 1) * 100).map((issue, index) => {
+          const paths = [...new Set(issue.paths)];
+          const related = relatedFiles(paths);
+          return <li key={`${page}:${index}`}>
           <strong className={issue.severity === 'warning' ? 'audit-warning' : ''}>{labels[issue.code]}</strong><p>{issue.message}</p>
-          <details><summary>{issue.paths[0]}{issue.paths.length > 1 ? `（共 ${issue.paths.length} 个路径）` : ''}</summary>{issue.paths.slice(0, 100).map(path => <code key={path}>{path}</code>)}{issue.paths.length > 100 ? <span>另 {issue.paths.length - 100} 个路径，可缩小范围复查。</span> : null}</details>
-          <div className="audit-actions">{report.files.some(file => file.path === issue.paths[0]) ? <Button tone="quiet" onClick={() => setPreviewPath(issue.paths[0])}>预览相关照片</Button> : null}<Button tone="quiet" onClick={() => void show(issue.paths[0])}>定位文件</Button></div>
-        </li>)}</ol>
+          <details><summary>{paths[0]}{paths.length > 1 ? `（共 ${paths.length} 个路径）` : ''}</summary>{paths.slice(0, 100).map(path => <code key={path}>{path}</code>)}{paths.length > 100 ? <span>另 {paths.length - 100} 个路径，可缩小范围复查。</span> : null}</details>
+          <div className="audit-actions">
+            {related.length ? <Button tone="quiet" onClick={() => { setCompareFiles([]); setPreviewFiles(related); }}>预览相关照片</Button> : null}
+            {related.length >= 2 ? <Button tone="quiet" onClick={() => { setPreviewFiles([]); setCompareFiles(related.slice(0, 4)); }}>{related.length > 4 ? '对比前 4 张相关照片' : '对比相关照片'}</Button> : null}
+            <Button tone="quiet" onClick={() => void show(paths[0])}>定位文件</Button>
+          </div>
+        </li>; })}</ol>
       </section> : null}
     </div>
-    {previewPath && report ? <MediaPreview files={report.files} initialPath={previewPath} onClose={() => setPreviewPath('')} /> : null}
+    {previewFiles.length && report ? <MediaPreview files={previewFiles} initialPath={previewFiles[0].path} onClose={() => setPreviewFiles([])} /> : null}
+    {compareFiles.length >= 2 && report ? <PhotoComparison files={compareFiles} onClose={() => setCompareFiles([])} /> : null}
   </ViewerDialog>;
 }
