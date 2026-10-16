@@ -13,14 +13,18 @@ import { createThumbnailQueue } from './services/thumbnail-queue';
 import { createThumbnailService } from './services/thumbnail';
 import { registerWindowUnloadGuard } from './window-unload-guard';
 import { VIDEO_SCHEME, VideoPlaybackService } from './services/video-playback';
-import { registerVideoPlayback } from './video-playback-ipc';
+import { registerVideoPlayback, registerOriginalImage } from './video-playback-ipc';
 import { installViewerPermissions } from './viewer-permissions';
 
+import { ORIGINAL_SCHEME, OriginalImageService } from './services/original-image';
+
 app.enableSandbox();
-protocol.registerSchemesAsPrivileged([{ scheme: VIDEO_SCHEME, privileges: { standard: true, secure: true, stream: true } }]);
+protocol.registerSchemesAsPrivileged([VIDEO_SCHEME, ORIGINAL_SCHEME].map((scheme) => ({ scheme, privileges: { standard: true, secure: true, stream: true } })));
 
 let mainWindow: BrowserWindow | null = null;
 const videoPlayback = new VideoPlaybackService();
+const originalImages = new OriginalImageService();
+function clearMediaStreams() { videoPlayback.clear(); originalImages.clear(); }
 
 export function installImportCloseGuard(
   window: BrowserWindow,
@@ -92,9 +96,9 @@ function createWindow(importService: ImportService, classification: Classificati
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
   mainWindow.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) videoPlayback.clear();
+    if (isMainFrame && !isInPlace) clearMediaStreams();
   });
-  mainWindow.webContents.on('render-process-gone', () => videoPlayback.clear());
+  mainWindow.webContents.on('render-process-gone', () => clearMediaStreams());
   installImportCloseGuard(mainWindow, importService);
   installClassificationCloseGuard(mainWindow, classification);
 
@@ -107,7 +111,7 @@ function createWindow(importService: ImportService, classification: Classificati
   }
 
   mainWindow.on('closed', () => {
-    videoPlayback.clear();
+    clearMediaStreams();
     mainWindow = null;
   });
 }
@@ -122,6 +126,7 @@ app.whenReady().then(() => {
   });
   registerWindowUnloadGuard(fileOperationLock);
   registerVideoPlayback(() => mainWindow, videoPlayback);
+  registerOriginalImage(() => mainWindow, originalImages);
   const thumbnailQueue = createThumbnailQueue(
     Math.max(2, Math.min(8, os.cpus().length - 1)),
   );

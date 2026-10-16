@@ -18,6 +18,8 @@
 
 ## 已实现的后续功能
 
+- [原图 100% 查看](features/original-image-view/spec.md)：按需读取原照片像素，保留 RAW 内嵌预览标注及解码失败恢复。对应[计划](features/original-image-view/plan.md)和[任务及测试](features/original-image-view/tasks.md)。
+
 - [实时工作区导航与结果有效性](features/live-workspace-navigation/spec.md)：素材浏览的路径、历史、刷新及后台重排后的预览选择，以及对账和归类的旧结果失效。对应[计划](features/live-workspace-navigation/plan.md)和[任务及测试](features/live-workspace-navigation/tasks.md)。
 - [当前目录元数据筛选](features/browser-metadata-filter/spec.md)：按相机、镜头或 ISO 等可读元数据筛选当前目录。对应[计划](features/browser-metadata-filter/plan.md)和[任务及测试](features/browser-metadata-filter/tasks.md)。
 - [延时组连续编号](features/timelapse-sequence-numbering/spec.md)：跨相机 9999→0001 编号回绕时，按明确的目录顺序生成视频用连续文件名。对应[计划](features/timelapse-sequence-numbering/plan.md)和[任务及测试](features/timelapse-sequence-numbering/tasks.md)。

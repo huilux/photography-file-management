@@ -43,7 +43,7 @@ export function SingleFilePreview({
   }, [compact, file.kind]);
   const zoomControls = <div className="single-file-preview__zoom-controls">
     <Button tone="quiet" title="快捷键 0" onClick={() => setView((current) => ({ ...initialCompareView('fit'), rotation: current.rotation }))}><Maximize2 size={16} />适应窗口</Button>
-      <Button tone="quiet" title="预览图的原始尺寸（快捷键 1）" onClick={() => setView((current) => ({ ...initialCompareView('actual'), rotation: current.rotation }))}>100%</Button>
+      <Button tone="quiet" title={file.kind === 'raw' ? 'RAW 内嵌图原始尺寸（快捷键 1）' : '原文件像素尺寸（快捷键 1）'} onClick={() => setView((current) => ({ ...initialCompareView('actual'), rotation: current.rotation }))}>100%</Button>
       <IconButton label="缩小" title="缩小（−）" disabled={view.scale <= 0.25} onClick={() => setView((current) => zoomAtPoint(current, zoomPreview(current.scale, -1)))}><ZoomOut size={17} /></IconButton>
       <IconButton label="放大" title="放大（+）" disabled={view.scale >= 8} onClick={() => setView((current) => zoomAtPoint(current, zoomPreview(current.scale, 1)))}><ZoomIn size={17} /></IconButton>
     {compact ? <>

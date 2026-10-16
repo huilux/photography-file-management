@@ -242,6 +242,8 @@ export const videoPlaybackRequestSchema = z.object({
 
 export const videoPlaybackUrlSchema = z.string().regex(/^photo-video:\/\/playback\/[\da-f-]{36}$/u);
 
+export const originalImageUrlSchema = z.string().regex(/^photo-original:\/\/image\/[\da-f-]{36}$/u);
+
 const classificationMoveSchema = z.object({
   id: z.string(),
   source: absolutePathSchema,

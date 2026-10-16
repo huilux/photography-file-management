@@ -8,6 +8,7 @@ import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
 import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
 import { scaleForWheel, zoomAtPoint } from '../lib/preview-zoom';
+import { OriginalImage } from './OriginalImage';
 import { VideoPreview } from './VideoPreview';
 
 const inspectorStorageKey = 'photography.preview.showInspector';
@@ -152,10 +153,10 @@ export function PreviewPanel({
               : `translate3d(${view.offsetX}px, ${view.offsetY}px, 0) rotate(${view.rotation}deg) scale(${view.scale})`,
           }}
         >
-          <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={2048} alt={file.name} retryable />
+          {view.mode === 'actual' && file.kind === 'image' ? <OriginalImage key={fileReadKey(file)} file={file} /> : <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={2048} alt={file.name} retryable />}
         </div>}
         {file.kind !== 'video' ? <span className="compare-preview__zoom-readout">
-          {view.mode === 'fit' ? '适应' : '100% 预览'} · {Math.round(view.scale * 100)}%{view.rotation ? ` · ${view.rotation}°` : ''}
+          {view.mode === 'fit' ? '适应' : file.kind === 'raw' ? 'RAW 内嵌预览' : '原图'} · {Math.round(view.scale * 100)}%{view.rotation ? ` · ${view.rotation}°` : ''}
         </span> : null}
       </div>
       <div className="compare-preview__caption">

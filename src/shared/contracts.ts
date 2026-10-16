@@ -615,6 +615,8 @@ export interface PhotographyApi {
   listDirectory(directory: string, sidecarExtensions: string[]): Promise<DirectoryListing>;
   getThumbnail(path: string, size?: number, regenerate?: boolean): Promise<ThumbnailResult>;
   getMetadata(path: string): Promise<MediaMetadata>;
+  openOriginal(request: VideoPlaybackRequest): Promise<string>;
+  releaseOriginal(url: string): Promise<void>;
   openVideo(request: VideoPlaybackRequest): Promise<string>;
   releaseVideo(url: string): Promise<void>;
   detectExtensions(request: DetectExtensionsRequest): Promise<DetectExtensionsResult>;
