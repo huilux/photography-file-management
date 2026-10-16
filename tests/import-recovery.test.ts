@@ -34,6 +34,7 @@ vi.mock('electron', () => ({
     showOpenDialog: vi.fn(),
   },
   ipcMain: { handle: vi.fn() },
+  protocol: { registerSchemesAsPrivileged: vi.fn() },
   session: { defaultSession: {} },
   shell: { openPath: vi.fn(), showItemInFolder: vi.fn() },
 }));

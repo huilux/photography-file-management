@@ -234,6 +234,14 @@ const identitySchema = z.object({
   dev: z.number().nonnegative(),
 });
 
+export const videoPlaybackRequestSchema = z.object({
+  path: absolutePathSchema,
+  identity: identitySchema,
+  ctimeMs: z.number().nonnegative().optional(),
+}).strict();
+
+export const videoPlaybackUrlSchema = z.string().regex(/^photo-video:\/\/playback\/[\da-f-]{36}$/u);
+
 const classificationMoveSchema = z.object({
   id: z.string(),
   source: absolutePathSchema,

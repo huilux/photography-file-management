@@ -597,6 +597,12 @@ export interface PreferencesPatch {
   sidecarExtensions?: string[];
 }
 
+export interface VideoPlaybackRequest {
+  path: string;
+  identity: FileIdentity;
+  ctimeMs?: number;
+}
+
 export interface PhotographyApi {
   onWindowUnloadBlocked(listener: () => void): () => void;
   getPreferences(): Promise<AppPreferences>;
@@ -609,6 +615,8 @@ export interface PhotographyApi {
   listDirectory(directory: string, sidecarExtensions: string[]): Promise<DirectoryListing>;
   getThumbnail(path: string, size?: number, regenerate?: boolean): Promise<ThumbnailResult>;
   getMetadata(path: string): Promise<MediaMetadata>;
+  openVideo(request: VideoPlaybackRequest): Promise<string>;
+  releaseVideo(url: string): Promise<void>;
   detectExtensions(request: DetectExtensionsRequest): Promise<DetectExtensionsResult>;
   scanSourceFolders(request: ScanSourceFoldersRequest): Promise<ScanSourceFoldersResult>;
   scanDuplicates(request: DuplicateScanStartRequest): Promise<DuplicateScanResult>;

@@ -11,6 +11,8 @@ export const IPC = {
   browserList: 'browser:list',
   mediaThumbnail: 'media:thumbnail',
   mediaMetadata: 'media:metadata',
+  videoOpen: 'video:open',
+  videoRelease: 'video:release',
   extensionsDetect: 'extensions:detect',
   classificationScanSourceFolders: 'classification:scan-source-folders',
   duplicatesScan: 'duplicates:scan',

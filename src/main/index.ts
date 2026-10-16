@@ -1,6 +1,6 @@
 import path from 'node:path';
 import os from 'node:os';
-import { app, BrowserWindow, dialog, session } from 'electron';
+import { app, BrowserWindow, dialog, protocol, session } from 'electron';
 import { registerIpcHandlers } from './ipc';
 import { ClassificationService } from './services/classification';
 import { FileOperationLock } from './services/file-operation-lock';
@@ -12,10 +12,15 @@ import { createThumbnailCache } from './services/thumbnail-cache';
 import { createThumbnailQueue } from './services/thumbnail-queue';
 import { createThumbnailService } from './services/thumbnail';
 import { registerWindowUnloadGuard } from './window-unload-guard';
+import { VIDEO_SCHEME, VideoPlaybackService } from './services/video-playback';
+import { registerVideoPlayback } from './video-playback-ipc';
+import { installViewerPermissions } from './viewer-permissions';
 
 app.enableSandbox();
+protocol.registerSchemesAsPrivileged([{ scheme: VIDEO_SCHEME, privileges: { standard: true, secure: true, stream: true } }]);
 
 let mainWindow: BrowserWindow | null = null;
+const videoPlayback = new VideoPlaybackService();
 
 export function installImportCloseGuard(
   window: BrowserWindow,
@@ -86,6 +91,10 @@ function createWindow(importService: ImportService, classification: Classificati
   mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  mainWindow.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) videoPlayback.clear();
+  });
+  mainWindow.webContents.on('render-process-gone', () => videoPlayback.clear());
   installImportCloseGuard(mainWindow, importService);
   installClassificationCloseGuard(mainWindow, classification);
 
@@ -98,15 +107,13 @@ function createWindow(importService: ImportService, classification: Classificati
   }
 
   mainWindow.on('closed', () => {
+    videoPlayback.clear();
     mainWindow = null;
   });
 }
 
 app.whenReady().then(() => {
-  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
-    callback(false);
-  });
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  installViewerPermissions(session.defaultSession, () => mainWindow);
 
   const storageDirectory = app.getPath('userData');
   const fileOperationLock = new FileOperationLock({
@@ -114,6 +121,7 @@ app.whenReady().then(() => {
     importer: () => importService.assertNoPendingRecovery(),
   });
   registerWindowUnloadGuard(fileOperationLock);
+  registerVideoPlayback(() => mainWindow, videoPlayback);
   const thumbnailQueue = createThumbnailQueue(
     Math.max(2, Math.min(8, os.cpus().length - 1)),
   );

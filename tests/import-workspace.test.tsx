@@ -931,7 +931,7 @@ describe('mounted-media import workspace', () => {
     const closeButton = document.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]');
     const background = document.querySelector<HTMLElement>('.import-selection__body');
     expect(dialog?.textContent).toContain('clip.MP4');
-    expect(dialog?.textContent).toContain('适应窗口');
+    expect(dialog?.textContent).toContain('播放视频');
     expect(dialog?.querySelector('.file-preview__identity code')?.textContent).toBe('A/clip.MP4');
     expect(dialog?.querySelector('.compare-preview__panel.is-compact')).not.toBeNull();
     const previousButton = dialog?.querySelector<HTMLButtonElement>('[aria-label="上一项"]');
@@ -940,7 +940,7 @@ describe('mounted-media import workspace', () => {
     expect(nextButton?.disabled).toBe(false);
     expect([...dialog!.querySelectorAll<HTMLButtonElement>('.compare-preview__caption button')]
       .map((item) => item.getAttribute('aria-label') ?? item.textContent?.trim())).toEqual([
-      '上一项', '下一项', '适应窗口', '100%', '缩小', '放大', '逆时针旋转 90°', '顺时针旋转 90°', '显示元数据',
+      '上一项', '下一项', '显示元数据',
       '在文件管理器中显示', '复制路径', '用默认应用打开', '选择打开应用', '关闭快速预览',
     ]);
     expect(dialog?.querySelector('aside[aria-label="元数据"]')).toBeNull();
@@ -955,11 +955,11 @@ describe('mounted-media import workspace', () => {
     expect(checkbox('选择文件 clip.MP4').checked).toBe(false);
 
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
+      dialog!.querySelector<HTMLElement>('[data-preview-focus-guard="end"]')!.focus();
     });
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('选择打开应用');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('播放视频');
     await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      dialog!.querySelector<HTMLElement>('[data-preview-focus-guard="start"]')!.focus();
     });
     expect(document.activeElement).toBe(closeButton);
 
@@ -1003,7 +1003,7 @@ describe('mounted-media import workspace', () => {
     });
     await emit(completeEvent());
 
-    const card = document.querySelector<HTMLElement>('[data-file-id="A/clip.MP4"]');
+    const card = document.querySelector<HTMLElement>('[data-file-id="A/sub/stem.JPG"]');
     await act(async () => {
       card?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     });
@@ -1039,8 +1039,9 @@ describe('mounted-media import workspace', () => {
     });
     expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(0deg)');
     await rotateClockwise();
-    await click(document.querySelector<HTMLButtonElement>('[aria-label="下一项"]')!);
-    expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(0deg)');
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="上一项"]')!);
+    expect(document.querySelector('.compare-preview__media')).toBeNull();
+    expect(document.querySelector('[aria-label="播放视频"]')).not.toBeNull();
   });
 
   test('quick preview remembers metadata visibility after closing and opening another file', async () => {

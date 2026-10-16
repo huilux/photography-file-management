@@ -6,8 +6,9 @@ import { MetadataInspector } from './MetadataInspector';
 import { OpenWithDialog } from './OpenWithDialog';
 import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
-import { fileWithMetadataInfo } from '../lib/metadata-file-info';
+import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
 import { zoomPreview } from '../lib/preview-shortcuts';
+import { VideoPreview } from './VideoPreview';
 
 const inspectorStorageKey = 'photography.preview.showInspector';
 const legacyImportInspectorStorageKey = 'photography.importPreview.showInspector';
@@ -82,7 +83,7 @@ export function PreviewPanel({
           dragOrigin.current ? 'is-dragging' : ''
         }`}
         onWheel={(event) => {
-          if (!event.deltaY) return;
+          if (file.kind === 'video' || !event.deltaY) return;
           event.preventDefault();
           onViewChange((current) => ({
             ...current,
@@ -90,7 +91,7 @@ export function PreviewPanel({
           }));
         }}
         onPointerDown={(event) => {
-          if (event.button !== 0) return;
+          if (file.kind === 'video' || event.button !== 0) return;
           event.currentTarget.setPointerCapture(event.pointerId);
           dragOrigin.current = { x: event.clientX, y: event.clientY };
           event.currentTarget.classList.add('is-dragging');
@@ -117,7 +118,7 @@ export function PreviewPanel({
           dragOrigin.current = null;
           event.currentTarget.classList.remove('is-dragging');
         }}
-        onDoubleClick={() =>
+        onDoubleClick={() => file.kind !== 'video' &&
           onViewChange((current) => ({
             ...current,
             scale: 1,
@@ -126,7 +127,7 @@ export function PreviewPanel({
           }))
         }
       >
-        <div
+        {file.kind === 'video' ? <VideoPreview key={fileReadKey(file)} file={file} /> : <div
           className={`compare-preview__media compare-preview__media--${view.mode} ${quarterTurn ? 'is-quarter-turn' : ''}`}
           style={{
             transform: quarterTurn
@@ -135,10 +136,10 @@ export function PreviewPanel({
           }}
         >
           <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={2048} alt={file.name} retryable />
-        </div>
-        <span className="compare-preview__zoom-readout">
+        </div>}
+        {file.kind !== 'video' ? <span className="compare-preview__zoom-readout">
           {view.mode === 'fit' ? '适应' : '100% 预览'} · {Math.round(view.scale * 100)}%{view.rotation ? ` · ${view.rotation}°` : ''}
-        </span>
+        </span> : null}
       </div>
       <div className="compare-preview__caption">
         {toolbar ?? <div>

@@ -1,0 +1,11 @@
+# 实施计划
+
+- `VideoPlaybackService` 维护最多 16 个随机临时 URL，以 O_RDONLY / O_NOFOLLOW / O_NONBLOCK 打开普通视频文件，核对计划外的显示身份及 ctime；支持 GET、HEAD 和单段 Range。返回 `FileHandle` 的流并在取消/释放时关闭，避免把大视频通过 IPC 复制到内存。
+- 独立 `video-playback-ipc` 校验当前窗口主框架及输入；预加载只暴露打开视频和释放地址，不提供任意协议请求、文件内容读取或通用 IPC。
+- 使用 `photo-video` 自定义协议的 secure / standard / stream 能力，不跳过 CSP。HTML 只为 media-src 增加这一协议。页面导航、崩溃、关闭释放地址，同时使仍在打开的请求失效。遵循 [ADR-0005](../../adr/0005-electron-desktop-runtime.md) 的沙箱和窄化桥接边界。
+- 只允许当前窗口主框架请求全屏，其他浏览器权限（含相机、麦克风）保持拒绝。
+- `VideoPreview` 明确点击后获取地址，原生 video 控件负责播放、进度、音量及全屏。加载、异常、重试可见；原生解码能力依平台而定，不能播放时保留系统应用入口，不添加自动转码。
+- 共享画布对视频绕开图片变换；元数据观察改变实际文件描述时重建播放器并回到未播放状态。快速预览使用首尾焦点哨兵，在浏览器原生 Tab 遍历之后环回，避免抢走原生媒体控件内部的 Tab。
+- 真实 Electron 使用独立配置与临时 H.264/AAC MP4 和损坏视频验证播放、跳转、键盘、退出及文件只读；类型检查和全量测试作为提交门禁。
+
+实现依据：[Electron protocol](https://www.electronjs.org/docs/latest/api/protocol)，使用 `protocol.handle` 与流式媒体 scheme 注册。

@@ -39,6 +39,8 @@ const api: PhotographyApi = {
   getThumbnail: (path, size = 480, regenerate = false) =>
     ipcRenderer.invoke(IPC.mediaThumbnail, { path, size, regenerate }),
   getMetadata: (path) => ipcRenderer.invoke(IPC.mediaMetadata, { path }),
+  openVideo: (request) => ipcRenderer.invoke(IPC.videoOpen, request),
+  releaseVideo: (url) => ipcRenderer.invoke(IPC.videoRelease, url),
   detectExtensions: (request) => ipcRenderer.invoke(IPC.extensionsDetect, request),
   scanSourceFolders: (request) =>
     ipcRenderer.invoke(IPC.classificationScanSourceFolders, request),

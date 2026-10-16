@@ -47,6 +47,12 @@ export function FilePreviewDialog({
     onMetadataRead?.(metadata);
   };
   const canPreview = ['image', 'raw', 'video'].includes(file.kind);
+  const focusBoundary = (last: boolean) => {
+    const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, video[controls], [tabindex]:not([tabindex="-1"]):not([data-preview-focus-guard])',
+    ) ?? [])];
+    (last ? controls.at(-1) : controls[0])?.focus();
+  };
 
   useEffect(() => {
     setChooseApplication(false);
@@ -56,22 +62,10 @@ export function FilePreviewDialog({
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       if (document.querySelector('.open-with-overlay') || modifiedShortcut(event)) return;
-      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+      if (event.key === 'Escape' && !document.fullscreenElement) { event.preventDefault(); onClose(); }
       if (!ownsPreviewKeys(event.target)) {
         if (event.key === 'ArrowLeft') { event.preventDefault(); onMove(-1); }
         if (event.key === 'ArrowRight') { event.preventDefault(); onMove(1); }
-      }
-      if (event.key === 'Tab' && dialogRef.current) {
-        const controls = [...dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',
-        )];
-        if (controls.length === 0) return;
-        const current = controls.indexOf(document.activeElement as HTMLElement);
-        const next = event.shiftKey
-          ? current <= 0 ? controls.length - 1 : current - 1
-          : current < 0 || current === controls.length - 1 ? 0 : current + 1;
-        event.preventDefault();
-        controls[next].focus();
       }
     };
     window.addEventListener('keydown', handleKey);
@@ -136,6 +130,7 @@ export function FilePreviewDialog({
   </div>;
 
   return <div ref={dialogRef} className={`file-preview-dialog ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览">
+    <span tabIndex={0} aria-hidden="true" data-preview-focus-guard="start" onFocus={() => focusBoundary(true)} />
     <div className="file-preview-dialog__body">
       {canPreview ? (
         <SingleFilePreview key={file.path} file={file} compact toolbarInfo={<>{navigation}{identity}{toolbarAction}</>} onClose={onClose} onMetadataRead={receiveMetadata} />
@@ -155,5 +150,6 @@ export function FilePreviewDialog({
       )}
     </div>
     {footer}
+    <span tabIndex={0} aria-hidden="true" data-preview-focus-guard="end" onFocus={() => focusBoundary(false)} />
   </div>;
 }

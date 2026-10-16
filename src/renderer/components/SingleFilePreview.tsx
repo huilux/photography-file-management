@@ -29,7 +29,7 @@ export function SingleFilePreview({
   }));
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (document.querySelector('.open-with-overlay') || modifiedShortcut(event) || ownsPreviewKeys(event.target)) return;
+      if (file.kind === 'video' || document.querySelector('.open-with-overlay') || modifiedShortcut(event) || ownsPreviewKeys(event.target)) return;
       if (['0', '1', '+', '=', '-'].includes(event.key) || (compact && event.key.toLowerCase() === 'r')) event.preventDefault();
       if (event.key === '0') setView((current) => ({ ...initialCompareView('fit'), rotation: current.rotation }));
       if (event.key === '1') setView((current) => ({ ...initialCompareView('actual'), rotation: current.rotation }));
@@ -39,7 +39,7 @@ export function SingleFilePreview({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [compact]);
+  }, [compact, file.kind]);
   const zoomControls = <div className="single-file-preview__zoom-controls">
     <Button tone="quiet" title="快捷键 0" onClick={() => setView((current) => ({ ...initialCompareView('fit'), rotation: current.rotation }))}><Maximize2 size={16} />适应窗口</Button>
       <Button tone="quiet" title="预览图的原始尺寸（快捷键 1）" onClick={() => setView((current) => ({ ...initialCompareView('actual'), rotation: current.rotation }))}>100%</Button>
@@ -51,7 +51,7 @@ export function SingleFilePreview({
     </> : null}
   </div>;
   return <section className={`single-file-preview ${compact ? 'single-file-preview--compact' : ''}`} aria-label="文件预览">
-    {!compact ? <div className="single-file-preview__tools">
+    {!compact && file.kind !== 'video' ? <div className="single-file-preview__tools">
       {zoomControls}
       <span>滚轮缩放 · 拖动平移 · 双击重置</span>
     </div> : null}
@@ -63,7 +63,7 @@ export function SingleFilePreview({
       view={view}
       onViewChange={setView}
       compact={compact}
-      toolbar={compact ? <>{toolbarInfo}{zoomControls}</> : undefined}
+      toolbar={compact ? <>{toolbarInfo}{file.kind !== 'video' ? zoomControls : null}</> : undefined}
       onClose={onClose}
     />
   </section>;

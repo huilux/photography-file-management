@@ -37,6 +37,7 @@ import { Thumbnail } from '../components/Thumbnail';
 import { MetadataInspector } from '../components/MetadataInspector';
 import { useFileMetadata } from '../lib/use-file-metadata';
 import { fileReadKey } from '../lib/metadata-file-info';
+import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
 import { PreviewPanel, initialCompareView, type CompareView } from '../components/PreviewPanel';
 import { DirectoryExtensions } from '../components/DirectoryExtensions';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
@@ -389,8 +390,9 @@ function ComparePreview({
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (document.querySelector('.open-with-overlay')) return;
-      if (event.key === 'Escape') onClose();
+      if (document.querySelector('.open-with-overlay') || modifiedShortcut(event)) return;
+      if (event.key === 'Escape' && !document.fullscreenElement) onClose();
+      if (ownsPreviewKeys(event.target)) return;
       if (event.key === '0') {
         setViews({
           A: initialCompareView('fit'),

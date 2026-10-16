@@ -50,7 +50,8 @@ test('紧凑预览缩放、旋转、切换和文件操作针对当前文件', as
   await click('顺时针旋转 90°');
   expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(90deg)');
   await click('下一项');
-  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+  expect(document.querySelector('.compare-preview__zoom-readout')).toBeNull();
+  expect(document.querySelector('[aria-label="播放视频"]')).not.toBeNull();
   expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('/media/1.jpg');
   await click('显示元数据');
   expect(document.querySelector('details')?.textContent).toContain('Camera');
