@@ -6990,3 +6990,4 @@ button.diff-file:hover {
 .video-preview__prompt p { margin: 0; color: var(--red); font-size: 0.82rem; line-height: 1.5; }
 .video-preview__prompt small { color: var(--text-soft); font-size: 0.72rem; line-height: 1.5; }
 [data-preview-focus-guard] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.video-preview__loading { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; max-width: calc(100% - 32px); padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
