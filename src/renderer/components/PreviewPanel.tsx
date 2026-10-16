@@ -7,6 +7,7 @@ import { OpenWithDialog } from './OpenWithDialog';
 import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
 import { fileWithMetadataInfo } from '../lib/metadata-file-info';
+import { zoomPreview } from '../lib/preview-shortcuts';
 
 const inspectorStorageKey = 'photography.preview.showInspector';
 const legacyImportInspectorStorageKey = 'photography.importPreview.showInspector';
@@ -81,11 +82,11 @@ export function PreviewPanel({
           dragOrigin.current ? 'is-dragging' : ''
         }`}
         onWheel={(event) => {
+          if (!event.deltaY) return;
           event.preventDefault();
-          const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
           onViewChange((current) => ({
             ...current,
-            scale: Math.min(8, Math.max(0.25, current.scale * factor)),
+            scale: zoomPreview(current.scale, event.deltaY < 0 ? 1 : -1),
           }));
         }}
         onPointerDown={(event) => {

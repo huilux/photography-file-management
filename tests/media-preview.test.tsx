@@ -60,6 +60,42 @@ test('紧凑预览缩放、旋转、切换和文件操作针对当前文件', as
   expect(document.body.textContent).toContain('无法打开');
 });
 
+test('水平滚动不改变图片缩放，垂直滚动继续缩放', async () => {
+  const canvas = document.querySelector('.compare-preview__canvas')!;
+  await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaX: 80, deltaY: 0, bubbles: true })));
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+  await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true })));
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
+});
+
+test('图片可用按钮和加减键缩放，达到边界时禁用对应按钮', async () => {
+  await click('放大');
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
+  await click('缩小');
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' })));
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '-' })));
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+  for (let i = 0; i < 30; i++) await click('放大');
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="放大"]')?.disabled).toBe(true);
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('800%');
+  for (let i = 0; i < 40; i++) await click('缩小');
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="缩小"]')?.disabled).toBe(true);
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('25%');
+});
+
+test('组合键及正在编辑的控件不会旋转图片、缩放或切换素材', async () => {
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', ctrlKey: true })));
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', metaKey: true })));
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true })));
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(0deg)');
+  expect(document.querySelector('.file-preview__identity code')?.textContent).toBe(files[0].path);
+  const input = document.createElement('input'); document.querySelector('.file-preview-dialog')!.append(input);
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+  expect(document.querySelector('.file-preview__identity code')?.textContent).toBe(files[0].path);
+});
+
 test('复制路径给出成功反馈，切换文件后恢复按钮状态', async () => {
   await click('复制路径');
   expect(document.querySelector('button[aria-label="已复制路径"]')).not.toBeNull();

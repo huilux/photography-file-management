@@ -7,6 +7,7 @@ import { OpenWithDialog } from './OpenWithDialog';
 import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
 import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
+import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
 
 /** The single-file preview shell shared by import, browsing, and duplicate results. */
 export function FilePreviewDialog({
@@ -54,10 +55,12 @@ export function FilePreviewDialog({
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (document.querySelector('.open-with-overlay')) return;
-      if (event.key === 'Escape') onClose();
-      if (event.key === 'ArrowLeft') onMove(-1);
-      if (event.key === 'ArrowRight') onMove(1);
+      if (document.querySelector('.open-with-overlay') || modifiedShortcut(event)) return;
+      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+      if (!ownsPreviewKeys(event.target)) {
+        if (event.key === 'ArrowLeft') { event.preventDefault(); onMove(-1); }
+        if (event.key === 'ArrowRight') { event.preventDefault(); onMove(1); }
+      }
       if (event.key === 'Tab' && dialogRef.current) {
         const controls = [...dialogRef.current.querySelectorAll<HTMLElement>(
           'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',

@@ -940,7 +940,7 @@ describe('mounted-media import workspace', () => {
     expect(nextButton?.disabled).toBe(false);
     expect([...dialog!.querySelectorAll<HTMLButtonElement>('.compare-preview__caption button')]
       .map((item) => item.getAttribute('aria-label') ?? item.textContent?.trim())).toEqual([
-      '上一项', '下一项', '适应窗口', '100%', '逆时针旋转 90°', '顺时针旋转 90°', '显示元数据',
+      '上一项', '下一项', '适应窗口', '100%', '缩小', '放大', '逆时针旋转 90°', '顺时针旋转 90°', '显示元数据',
       '在文件管理器中显示', '复制路径', '用默认应用打开', '选择打开应用', '关闭快速预览',
     ]);
     expect(dialog?.querySelector('aside[aria-label="元数据"]')).toBeNull();

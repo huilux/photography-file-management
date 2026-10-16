@@ -1,8 +1,9 @@
-import { Maximize2, RotateCcw, RotateCw } from 'lucide-react';
+import { Maximize2, RotateCcw, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
 import { useFileMetadata } from '../lib/use-file-metadata';
 import { fileReadKey } from '../lib/metadata-file-info';
+import { modifiedShortcut, ownsPreviewKeys, zoomPreview } from '../lib/preview-shortcuts';
 import { PreviewPanel, initialCompareView } from './PreviewPanel';
 import { Button, IconButton } from './Ui';
 
@@ -28,9 +29,12 @@ export function SingleFilePreview({
   }));
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (document.querySelector('.open-with-overlay') || (event.target instanceof HTMLElement && event.target.matches('input, select, textarea'))) return;
+      if (document.querySelector('.open-with-overlay') || modifiedShortcut(event) || ownsPreviewKeys(event.target)) return;
+      if (['0', '1', '+', '=', '-'].includes(event.key) || (compact && event.key.toLowerCase() === 'r')) event.preventDefault();
       if (event.key === '0') setView((current) => ({ ...initialCompareView('fit'), rotation: current.rotation }));
       if (event.key === '1') setView((current) => ({ ...initialCompareView('actual'), rotation: current.rotation }));
+      if (event.key === '+' || event.key === '=') setView((current) => ({ ...current, scale: zoomPreview(current.scale, 1) }));
+      if (event.key === '-') setView((current) => ({ ...current, scale: zoomPreview(current.scale, -1) }));
       if (compact && event.key.toLowerCase() === 'r') rotate(event.shiftKey ? -90 : 90);
     };
     window.addEventListener('keydown', handleKey);
@@ -38,7 +42,9 @@ export function SingleFilePreview({
   }, [compact]);
   const zoomControls = <div className="single-file-preview__zoom-controls">
     <Button tone="quiet" title="快捷键 0" onClick={() => setView((current) => ({ ...initialCompareView('fit'), rotation: current.rotation }))}><Maximize2 size={16} />适应窗口</Button>
-    <Button tone="quiet" title="快捷键 1" onClick={() => setView((current) => ({ ...initialCompareView('actual'), rotation: current.rotation }))}>100%</Button>
+      <Button tone="quiet" title="预览图的原始尺寸（快捷键 1）" onClick={() => setView((current) => ({ ...initialCompareView('actual'), rotation: current.rotation }))}>100%</Button>
+      <IconButton label="缩小" title="缩小（−）" disabled={view.scale <= 0.25} onClick={() => setView((current) => ({ ...current, scale: zoomPreview(current.scale, -1) }))}><ZoomOut size={17} /></IconButton>
+      <IconButton label="放大" title="放大（+）" disabled={view.scale >= 8} onClick={() => setView((current) => ({ ...current, scale: zoomPreview(current.scale, 1) }))}><ZoomIn size={17} /></IconButton>
     {compact ? <>
       <IconButton label="逆时针旋转 90°" title="逆时针旋转 90°（Shift+R）" onClick={() => rotate(-90)}><RotateCcw size={17} /></IconButton>
       <IconButton label="顺时针旋转 90°" title="顺时针旋转 90°（R）" onClick={() => rotate(90)}><RotateCw size={17} /></IconButton>
