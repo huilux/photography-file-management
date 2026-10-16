@@ -9,3 +9,5 @@
 - 真实 Electron 使用独立配置与临时 H.264/AAC MP4 和损坏视频验证播放、跳转、键盘、退出及文件只读；类型检查和全量测试作为提交门禁。
 
 实现依据：[Electron protocol](https://www.electronjs.org/docs/latest/api/protocol)，使用 `protocol.handle` 与流式媒体 scheme 注册。
+
+- `video-settings` 持久保存播放器音量、静音、倍速三个经过校验的标量；本地存储异常时使用会话内存。新媒体元素挂载时同步设置音量及默认播放速度，loadedmetadata 再应用最新选择；原生 volumechange/ratechange 更新偏好。临时视频地址、播放进度及文件身份不写入此存储。

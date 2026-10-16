@@ -1,8 +1,9 @@
 import { Play, RotateCcw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FileDescriptor } from '../../shared/contracts';
 import { fileReadKey } from '../lib/metadata-file-info';
 import { errorMessage } from '../lib/format';
+import { applyVideoSettings, rememberVideoSettings } from '../lib/video-settings';
 import { Thumbnail } from './Thumbnail';
 import { Button } from './Ui';
 
@@ -15,6 +16,10 @@ export function VideoPreview({ file }: { file: FileDescriptor }) {
   const [url, setUrl] = useState('');
   const [failure, setFailure] = useState('');
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const attachVideo = useCallback((video: HTMLVideoElement | null) => {
+    videoRef.current = video;
+    if (video) applyVideoSettings(video);
+  }, []);
   const retryRef = useRef<HTMLDivElement | null>(null);
   const revision = fileReadKey(file);
   useEffect(() => {
@@ -37,7 +42,10 @@ export function VideoPreview({ file }: { file: FileDescriptor }) {
   useEffect(() => { if (failure) retryRef.current?.querySelector('button')?.focus(); }, [failure]);
 
   return <div className="video-preview" aria-busy={requested && !url && !failure} onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
-    {playingUrl ? <video ref={videoRef} src={playingUrl} controls autoPlay playsInline preload="metadata" aria-label={`视频播放器：${file.name}`} tabIndex={0}
+    {playingUrl ? <video ref={attachVideo} src={playingUrl} controls autoPlay playsInline preload="metadata" aria-label={`视频播放器：${file.name}`} tabIndex={0}
+      onLoadedMetadata={(event) => applyVideoSettings(event.currentTarget)}
+      onVolumeChange={(event) => rememberVideoSettings(event.currentTarget)}
+      onRateChange={(event) => rememberVideoSettings(event.currentTarget)}
       onPlay={(event) => { for (const other of document.querySelectorAll('video')) if (other !== event.currentTarget) other.pause(); }}
       onError={(event) => {
         const code = event.currentTarget.error?.code;

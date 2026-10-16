@@ -82,3 +82,29 @@ test('starting a second comparison video pauses the other player', async () => {
   const [first, next] = document.querySelectorAll('video'); const pause = vi.spyOn(first, 'pause');
   await act(async () => next.dispatchEvent(new Event('play'))); expect(pause).toHaveBeenCalledOnce();
 });
+
+test('volume, mute and playback speed are restored before playing another video', async () => {
+  await mount(); await click('播放视频'); const first = document.querySelector('video')!;
+  await act(async () => { first.volume = 0.35; first.muted = true; first.playbackRate = 1.5; first.dispatchEvent(new Event('volumechange')); first.dispatchEvent(new Event('ratechange')); });
+  await click('下一项'); await click('上一项'); await click('播放视频'); const next = document.querySelector('video')!;
+  expect(next.volume).toBe(0.35); expect(next.muted).toBe(true); expect(next.playbackRate).toBe(1.5);
+  await act(async () => next.dispatchEvent(new Event('loadedmetadata')));
+  expect(next.volume).toBe(0.35); expect(next.muted).toBe(true); expect(next.playbackRate).toBe(1.5);
+});
+
+test('invalid stored playback values cannot break playback or set unsafe volume', async () => {
+  window.localStorage.setItem('photography.video.settings', '{"volume":8,"muted":"yes","playbackRate":99}');
+  await mount(); await click('播放视频'); const video = document.querySelector('video')!;
+  await act(async () => video.dispatchEvent(new Event('loadedmetadata')));
+  expect(video.volume).toBe(1); expect(video.muted).toBe(false); expect(video.playbackRate).toBe(1);
+});
+
+test('storage failures retain playback choices for the current session', async () => {
+  await mount(); await click('播放视频');
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('storage blocked'); });
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage blocked'); });
+  const video = document.querySelector('video')!;
+  await act(async () => { video.volume = 0.2; video.muted = true; video.dispatchEvent(new Event('volumechange')); });
+  await click('下一项'); await click('上一项'); await click('播放视频');
+  expect(document.querySelector('video')?.volume).toBe(0.2); expect(document.querySelector('video')?.muted).toBe(true);
+});
