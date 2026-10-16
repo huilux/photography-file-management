@@ -65,8 +65,45 @@ test('水平滚动不改变图片缩放，垂直滚动继续缩放', async () =>
   const canvas = document.querySelector('.compare-preview__canvas')!;
   await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaX: 80, deltaY: 0, bubbles: true })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
-  await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true })));
+  await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
+});
+
+test('滚轮围绕鼠标位置缩放并阻止默认滚动，触控板小位移不会突然放大 12%', async () => {
+  const canvas = document.querySelector<HTMLElement>('.compare-preview__canvas')!;
+  canvas.getBoundingClientRect = () => ({ x: 100, y: 50, left: 100, top: 50, width: 800, height: 600, right: 900, bottom: 650, toJSON() {} });
+  const wheel = new WheelEvent('wheel', { deltaY: -100, clientX: 700, clientY: 200, bubbles: true, cancelable: true });
+  await act(async () => canvas.dispatchEvent(wheel));
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('translate3d(-24');
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toMatch(/, 18(?:\.|px)/u);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '0' })));
+  await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true })));
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).not.toContain('scale(1.12)');
+});
+
+test('滚轮的行单位与像素单位等价，到达缩放边界后不继续漂移', async () => {
+  const canvas = document.querySelector('.compare-preview__canvas')!;
+  await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -6.25, deltaMode: 1, bubbles: true })));
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
+  for (let i = 0; i < 30; i++) await click('放大');
+  const before = document.querySelector('.compare-preview__media')?.getAttribute('style');
+  await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: 100, bubbles: true })));
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toBe(before);
+});
+
+test('失去指针捕获后停止拖动，不会继续跟随鼠标移动', async () => {
+  const canvas = document.querySelector<HTMLElement>('.compare-preview__canvas')!;
+  Object.assign(canvas, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+  const pointer = (type: string, x: number) => Object.assign(new Event(type, { bubbles: true }), { button: 0, pointerId: 1, clientX: x, clientY: 0 });
+  await act(async () => canvas.dispatchEvent(pointer('pointerdown', 10)));
+  expect(canvas.classList.contains('is-dragging')).toBe(true);
+  await act(async () => canvas.dispatchEvent(pointer('lostpointercapture', 10)));
+  expect(canvas.classList.contains('is-dragging')).toBe(false);
+  const before = document.querySelector('.compare-preview__media')?.getAttribute('style');
+  await act(async () => canvas.dispatchEvent(pointer('pointermove', 30)));
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toBe(before);
 });
 
 test('图片可用按钮和加减键缩放，达到边界时禁用对应按钮', async () => {

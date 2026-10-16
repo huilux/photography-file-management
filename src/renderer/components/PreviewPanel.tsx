@@ -1,5 +1,5 @@
 import { PanelRightOpen, X } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
 import { Thumbnail } from './Thumbnail';
 import { MetadataInspector } from './MetadataInspector';
@@ -7,7 +7,7 @@ import { OpenWithDialog } from './OpenWithDialog';
 import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
 import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
-import { zoomPreview } from '../lib/preview-shortcuts';
+import { scaleForWheel, zoomAtPoint } from '../lib/preview-zoom';
 import { VideoPreview } from './VideoPreview';
 
 const inspectorStorageKey = 'photography.preview.showInspector';
@@ -51,10 +51,30 @@ export function PreviewPanel({
 }) {
   const file = sourceFile ? fileWithMetadataInfo(sourceFile, metadata) : undefined;
   const dragOrigin = useRef<{ x: number; y: number } | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const viewChangeRef = useRef(onViewChange);
+  viewChangeRef.current = onViewChange;
   const [chooseApplication, setChooseApplication] = useState(false);
   const [openError, setOpenError] = useState('');
   const [showInspector, setShowInspector] = useState(() => initialInspectorVisibility(compact));
   const quarterTurn = view.rotation % 180 !== 0;
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    dragOrigin.current = null;
+    canvas?.classList.remove('is-dragging');
+    if (!canvas || file?.kind === 'video') return;
+    const wheel = (event: WheelEvent) => {
+      if (!event.deltaY || !Number.isFinite(event.deltaY) || (event.target instanceof Element && event.target.closest('button, input, select, textarea, a, summary'))) return;
+      event.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      viewChangeRef.current((current) => zoomAtPoint(current,
+        scaleForWheel(current.scale, event.deltaY, event.deltaMode, rect.height || window.innerHeight),
+        { x: event.clientX - rect.left - rect.width / 2, y: event.clientY - rect.top - rect.height / 2 }));
+    };
+    // React's delegated wheel listener is passive; a local listener can also stop browser page zoom.
+    canvas.addEventListener('wheel', wheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', wheel);
+  }, [file?.path, file?.kind]);
   const changeInspectorVisibility = (visible: boolean) => {
     setShowInspector(visible);
     if (!compact) return;
@@ -79,17 +99,10 @@ export function PreviewPanel({
   return (
     <div className={`compare-preview__panel ${!externalInspector && showInspector ? 'has-inspector' : ''} ${compact ? 'is-compact' : ''}`}>
       <div
+        ref={canvasRef}
         className={`compare-preview__canvas ${
           dragOrigin.current ? 'is-dragging' : ''
         }`}
-        onWheel={(event) => {
-          if (file.kind === 'video' || !event.deltaY) return;
-          event.preventDefault();
-          onViewChange((current) => ({
-            ...current,
-            scale: zoomPreview(current.scale, event.deltaY < 0 ? 1 : -1),
-          }));
-        }}
         onPointerDown={(event) => {
           if (file.kind === 'video' || event.button !== 0) return;
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -115,6 +128,10 @@ export function PreviewPanel({
           }
         }}
         onPointerCancel={(event) => {
+          dragOrigin.current = null;
+          event.currentTarget.classList.remove('is-dragging');
+        }}
+        onLostPointerCapture={(event) => {
           dragOrigin.current = null;
           event.currentTarget.classList.remove('is-dragging');
         }}
