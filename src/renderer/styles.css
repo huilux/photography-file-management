@@ -7031,3 +7031,7 @@ button.diff-file:hover {
 .audit-findings details { font-size: 12px; overflow-wrap: anywhere; color: var(--muted); }
 .audit-findings details code { display: block; }
 .audit-warning { color: var(--amber); }
+
+.photo-comparison__navigation { display: flex; align-items: center; gap: 4px; }
+.photo-comparison__current { white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+.photo-comparison__index { flex: none; padding: 2px 6px; border-radius: 4px; color: var(--text-soft); background: var(--surface-soft); font-size: 11px; white-space: nowrap; }

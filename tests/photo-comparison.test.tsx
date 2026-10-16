@@ -93,3 +93,32 @@ test('same-named photos expose source directories in the comparison instead of i
   expect([...document.querySelectorAll('.photo-comparison__identity small')].map(node => node.textContent)).toEqual(['/photos/first', '/photos/second']);
   expect([...document.querySelectorAll('.photo-comparison__identity')].map(node => node.getAttribute('title'))).toEqual(pair.map(file => file.path));
 });
+
+test('comparison arrows select the active photo, restore canvas focus and control independent rotation', async () => {
+  await compare();
+  expect(document.querySelector('.photo-comparison__current')?.textContent).toContain('1 / 4');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true })));
+  expect(document.querySelector('.photo-comparison__current')?.textContent).toContain('2 / 4');
+  expect(document.activeElement).toBe(document.querySelectorAll('.compare-preview__canvas')[1]);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', cancelable: true })));
+  expect(styles()[0]).toContain('rotate(0deg)'); expect(styles()[1]).toContain('rotate(90deg)');
+  await click('上一张对比照片'); expect(document.querySelector('.photo-comparison__current')?.textContent).toContain('1 / 4');
+});
+test('rapid arrow navigation clamps at the ends without losing repeated key events', async () => {
+  await compare();
+  await act(async () => { for (let i=0;i<8;i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true })); });
+  expect(document.querySelector('.photo-comparison__current')?.textContent).toContain('4 / 4');
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="下一张对比照片"]')?.disabled).toBe(true);
+  await act(async () => { for (let i=0;i<8;i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', cancelable: true })); });
+  expect(document.querySelector('.photo-comparison__current')?.textContent).toContain('1 / 4');
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="上一张对比照片"]')?.disabled).toBe(true);
+});
+test('active-photo shortcuts leave editing, modifiers and foreground dialogs alone', async () => {
+  await compare();
+  const input=document.querySelector('.photo-comparison')!.appendChild(document.createElement('input'));
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, cancelable: true })));
+  const overlay=document.body.appendChild(document.createElement('div')); overlay.className='open-with-overlay';
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true })));
+  expect(document.querySelector('.photo-comparison__current')?.textContent).toContain('1 / 4');
+});

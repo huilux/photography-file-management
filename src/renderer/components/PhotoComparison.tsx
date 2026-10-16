@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { FileDescriptor } from '../../shared/contracts';
 import { useFileMetadata } from '../lib/use-file-metadata';
 import { fileReadKey } from '../lib/metadata-file-info';
@@ -9,29 +9,37 @@ import { PreviewPanel, initialCompareView, type CompareView } from './PreviewPan
 import { ViewerDialog, isTopViewer } from './ViewerDialog';
 import { Button, IconButton } from './Ui';
 
-function ComparisonPane({ file, view, change }: { file: FileDescriptor; view: CompareView; change: (updater: (view: CompareView) => CompareView) => void }) {
+function ComparisonPane({ file, view, change, number, active }: { file: FileDescriptor; view: CompareView; number: number; active: boolean; change: (updater: (view: CompareView) => CompareView) => void }) {
   const { metadata, loading, retry } = useFileMetadata(file.path, undefined, fileReadKey(file));
-  return <PreviewPanel file={file} metadata={metadata} metadataLoading={loading} onRetryMetadata={retry} view={view} onViewChange={change} compact toolbar={<div className="photo-comparison__identity" title={file.path}><strong>{file.name}</strong><small>{file.path.slice(0, file.path.lastIndexOf('/')) || '/'}</small></div>} />;
+  return <PreviewPanel file={file} metadata={metadata} metadataLoading={loading} onRetryMetadata={retry} view={view} onViewChange={change} compact toolbar={<><span className="photo-comparison__index">{number}{active ? ' · 当前' : ''}</span><div className="photo-comparison__identity" title={file.path}><strong>{file.name}</strong><small>{file.path.slice(0, file.path.lastIndexOf('/')) || '/'}</small></div></>} />;
 }
 
 export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; onClose: () => void }) {
   const [views, setViews] = useState(() => files.map(() => initialCompareView()));
   const [active, setActive] = useState(0);
+  const activeRef = useRef(0);
   const [sync, setSync] = useState(true);
   const ref = useRef<HTMLDivElement>(null);
+  const activate = (index: number, focus = false) => {
+    const next = Math.max(0, Math.min(files.length - 1, index));
+    activeRef.current = next; setActive(next);
+    if (focus) ref.current?.children[next]?.querySelector<HTMLElement>('.compare-preview__canvas')?.focus();
+  };
   const change = (index: number, update: (current: CompareView) => CompareView, synchronize = sync) => setViews((current) => {
     const next = update(current[index]);
     return current.map((view, i) => i === index ? next : synchronize ? { ...next, rotation: view.rotation } : view);
   });
-  const reset = (mode: CompareView['mode']) => change(active, current => ({ ...initialCompareView(mode), rotation: current.rotation }));
-  const rotate = () => change(active, current => ({ ...current, rotation: ((current.rotation + 90) % 360) as CompareView['rotation'] }), false);
+  const reset = (mode: CompareView['mode']) => change(activeRef.current, current => ({ ...initialCompareView(mode), rotation: current.rotation }));
+  const rotate = () => change(activeRef.current, current => ({ ...current, rotation: ((current.rotation + 90) % 360) as CompareView['rotation'] }), false);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (modifiedShortcut(event) || ownsPreviewKeys(event.target) || !isTopViewer(ref.current?.closest('[role="dialog"]') as HTMLElement)) return;
-      if (event.key === '0') reset('fit');
+      if (event.key === 'ArrowLeft') activate(activeRef.current - 1, true);
+      else if (event.key === 'ArrowRight') activate(activeRef.current + 1, true);
+      else if (event.key === '0') reset('fit');
       else if (event.key === '1') reset('actual');
-      else if (event.key === '+' || event.key === '=') change(active, current => zoomAtPoint(current, zoomPreview(current.scale, 1)));
-      else if (event.key === '-') change(active, current => zoomAtPoint(current, zoomPreview(current.scale, -1)));
+      else if (event.key === '+' || event.key === '=') change(activeRef.current, current => zoomAtPoint(current, zoomPreview(current.scale, 1)));
+      else if (event.key === '-') change(activeRef.current, current => zoomAtPoint(current, zoomPreview(current.scale, -1)));
       else if (event.key.toLowerCase() === 'r') rotate();
       else return;
       event.preventDefault();
@@ -41,17 +49,22 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
   });
   if (files.length < 2 || files.length > 4) return null;
   return <ViewerDialog title="照片同步对比" onClose={onClose} className="photo-comparison" toolbar={<>
-    <Button tone="quiet" aria-pressed={sync} onClick={() => { if (!sync) change(active, current => current, true); setSync(value => !value); }}>{sync ? '同步缩放和平移：开' : '同步缩放和平移：关'}</Button>
+    <div className="photo-comparison__navigation" aria-label="选择当前对比照片">
+      <IconButton label="上一张对比照片" title="上一张对比照片（←）" disabled={active === 0} onClick={() => activate(activeRef.current - 1, true)}><ChevronLeft size={17} /></IconButton>
+      <span className="photo-comparison__current" aria-live="polite">当前 {active + 1} / {files.length}</span>
+      <IconButton label="下一张对比照片" title="下一张对比照片（→）" disabled={active === files.length - 1} onClick={() => activate(activeRef.current + 1, true)}><ChevronRight size={17} /></IconButton>
+    </div>
+    <Button tone="quiet" aria-pressed={sync} onClick={() => { if (!sync) change(activeRef.current, current => current, true); setSync(value => !value); }}>{sync ? '同步缩放和平移：开' : '同步缩放和平移：关'}</Button>
     <Button tone="quiet" onClick={() => reset('fit')}>适应窗口</Button>
     <Button tone="quiet" onClick={() => reset('actual')}>100%</Button>
-    <IconButton label="缩小对比照片" disabled={views[active].scale <= 0.25} onClick={() => change(active, current => zoomAtPoint(current, zoomPreview(current.scale, -1)))}><ZoomOut size={17} /></IconButton>
-    <IconButton label="放大对比照片" disabled={views[active].scale >= 8} onClick={() => change(active, current => zoomAtPoint(current, zoomPreview(current.scale, 1)))}><ZoomIn size={17} /></IconButton>
+    <IconButton label="缩小对比照片" disabled={views[active].scale <= 0.25} onClick={() => change(activeRef.current, current => zoomAtPoint(current, zoomPreview(current.scale, -1)))}><ZoomOut size={17} /></IconButton>
+    <IconButton label="放大对比照片" disabled={views[active].scale >= 8} onClick={() => change(activeRef.current, current => zoomAtPoint(current, zoomPreview(current.scale, 1)))}><ZoomIn size={17} /></IconButton>
     <IconButton label="旋转当前对比照片" onClick={rotate}><RotateCw size={17} /></IconButton>
   </>}>
-    <div className="photo-comparison__hint">{files.length} 张照片 · 点击画面选择当前照片 · 滚轮缩放、拖动平移 · 旋转仅作用于当前照片 · RAW 使用内嵌图</div>
+    <div className="photo-comparison__hint">{files.length} 张照片 · 点击画面或用 ← → 选择当前照片 · 滚轮缩放、拖动平移 · 旋转仅作用于当前照片 · RAW 使用内嵌图</div>
     <div ref={ref} className={`photo-comparison__grid ${files.length > 2 ? 'has-four-cells' : ''}`}>
-      {files.map((file, index) => <section key={fileReadKey(file)} className={`photo-comparison__cell ${index === active ? 'is-active' : ''}`} aria-label={`对比照片 ${index + 1}：${file.path}`} onPointerDownCapture={() => setActive(index)} onFocusCapture={() => setActive(index)}>
-        <ComparisonPane file={file} view={views[index]} change={updater => change(index, updater)} />
+      {files.map((file, index) => <section key={fileReadKey(file)} className={`photo-comparison__cell ${index === active ? 'is-active' : ''}`} aria-label={`对比照片 ${index + 1}：${file.path}`} onPointerDownCapture={() => activate(index)} onFocusCapture={() => activate(index)}>
+        <ComparisonPane file={file} number={index + 1} active={index === active} view={views[index]} change={updater => change(index, updater)} />
       </section>)}
     </div>
   </ViewerDialog>;
