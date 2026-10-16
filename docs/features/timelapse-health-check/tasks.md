@@ -1,0 +1,9 @@
+# 任务与验证
+
+- [x] 编号、配对、时间、曝光参数分析：[分析测试](../../../tests/timelapse-analysis.test.ts)。包含 P100/P101 数字前缀回绕和 frame_ 连续编号边界。
+- [x] 实时只读扫描、分块哈希、元数据失败/文件变化、并发与取消、大报告上限：[服务测试](../../../tests/timelapse-audit.test.ts)。
+- [x] 当前窗口与框架授权、范围边界、进度归属：[IPC 测试](../../../tests/timelapse-audit-ipc.test.ts)。
+- [x] 子进程取消信号及元数据观察：[元数据观察测试](../../../tests/metadata-file-observation.test.ts)。
+- [x] 文件夹顺序、参数失效、进度、停止失败恢复、迟到结果、分页和嵌套预览：[体检界面测试](../../../tests/timelapse-audit-dialog.test.tsx)。
+- [x] 类型检查与全量测试通过（75 文件 / 663 项），Linux x64 打包通过。Forge 生产构建验证真实 EXIF 五图：正常回绕、缺一帧、6 秒间隔、快门/ISO 变化及两文件内容候选；验证停止后重试、嵌套原图预览及焦点返回。六个查看样本与五个延时样本的 SHA-256、mtime、ctime、inode、mode 均未变化。
+- [x] 弹窗阻止后台目录/工作区快捷键：[导航测试](../../../tests/app-navigation.test.tsx)、[照片对比测试](../../../tests/photo-comparison.test.tsx)。快速重复开始请求不能遗留后台任务，取消显示正常状态。

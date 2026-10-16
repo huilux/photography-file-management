@@ -95,3 +95,14 @@ test('归类执行期间侧栏及快捷键保持在操作页，完成后恢复�
   await act(async () => browser.click());
   expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('素材浏览');
 });
+
+test('modal viewers prevent background workspace shortcuts until closed', async () => {
+  await act(async () => root.render(<App />));
+  const modal = document.body.appendChild(document.createElement('div'));
+  modal.setAttribute('role', 'dialog'); modal.setAttribute('aria-modal', 'true');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', altKey: true })));
+  expect(window.photography.updatePreferences).not.toHaveBeenCalled();
+  modal.remove();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', altKey: true })));
+  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('素材浏览');
+});

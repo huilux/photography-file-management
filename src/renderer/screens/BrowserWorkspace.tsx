@@ -42,6 +42,7 @@ import type {
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
 import { VirtualMediaGrid } from '../components/VirtualMediaGrid';
+import { TimelapseAuditDialog } from '../components/TimelapseAuditDialog';
 import { PhotoComparison } from '../components/PhotoComparison';
 import { MediaPreview } from '../components/MediaPreview';
 import { MetadataReadWarning } from '../components/MetadataReadWarning';
@@ -154,6 +155,7 @@ export function BrowserWorkspace({
   } | null>(null);
   const [thumbSize, setThumbSize] = useState(184);
   const [previewPath, setPreviewPath] = useState('');
+  const [showTimelapseAudit, setShowTimelapseAudit] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const [compareFiles, setCompareFiles] = useState<FileDescriptor[]>([]);
   const [comparing, setComparing] = useState(false);
@@ -385,7 +387,8 @@ export function BrowserWorkspace({
 
   useEffect(() => {
     const handleHistoryShortcut = (event: KeyboardEvent) => {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || previewPath) return;
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || previewPath
+        || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       const target = event.target;
       if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]')) return;
@@ -790,6 +793,7 @@ export function BrowserWorkspace({
       ) : null}
 
       <div className="browser-comparison-tools">
+        <Button tone="quiet" disabled={!listing || loading} onClick={() => setShowTimelapseAudit(true)}>延时素材体检</Button>
         <Button tone="quiet" aria-pressed={compareMode} onClick={() => setCompareMode(value => !value)}>{compareMode ? '结束挑选照片' : '挑选照片对比'}</Button>
         {compareMode || compareFiles.length ? <><span>已选 {compareFiles.length} / 4 · 可跨目录挑选</span>
           <Button tone="primary" disabled={compareFiles.length < 2} onClick={() => setComparing(true)}>开始对比</Button>
@@ -954,6 +958,7 @@ export function BrowserWorkspace({
         </aside>
       </div>
 
+      {showTimelapseAudit ? <TimelapseAuditDialog initialDirectory={listing?.directory ?? ''} onClose={() => setShowTimelapseAudit(false)} /> : null}
       {comparing ? <PhotoComparison files={compareFiles} onClose={() => setComparing(false)} /> : null}
       {previewPath ? (
         <MediaPreview

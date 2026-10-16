@@ -310,3 +310,9 @@ export function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
     result.error.issues.map((issue) => `${issue.path.join('.') || '参数'}：${issue.message}`).join('；'),
   );
 }
+
+export const timelapseAuditRequestSchema = z.object({
+  id: z.string().uuid(), folders: z.array(absolutePathSchema).min(1).max(32).refine(folders => new Set(folders).size === folders.length, '目录不能重复'),
+  expectedIntervalSeconds: z.number().min(0.001).max(86400).optional(), checkDuplicates: z.boolean(),
+}).strict();
+export const timelapseAuditIdSchema = z.string().uuid();

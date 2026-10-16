@@ -259,7 +259,8 @@ export function App() {
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented
+        || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       const index = Number(event.key) - 1;
       const target = navigation[index];
       if (!target) return;

@@ -615,6 +615,9 @@ export interface PhotographyApi {
   listDirectory(directory: string, sidecarExtensions: string[]): Promise<DirectoryListing>;
   getThumbnail(path: string, size?: number, regenerate?: boolean): Promise<ThumbnailResult>;
   getMetadata(path: string): Promise<MediaMetadata>;
+  auditTimelapse(request: TimelapseAuditRequest): Promise<TimelapseAuditReport>;
+  cancelTimelapseAudit(id: string): Promise<void>;
+  onTimelapseAuditProgress(listener: (progress: TimelapseAuditProgress) => void): () => void;
   openOriginal(request: VideoPlaybackRequest): Promise<string>;
   releaseOriginal(url: string): Promise<void>;
   openVideo(request: VideoPlaybackRequest): Promise<string>;
@@ -653,4 +656,14 @@ export interface PhotographyApi {
   onImportScanEvent(listener: (event: ImportScanEvent) => void): () => void;
   onImportProgress(listener: (progress: ImportProgress) => void): () => void;
   onClassificationProgress(listener: (progress: ClassificationProgress) => void): () => void;
+}
+
+export type TimelapseIssueCode = 'number-gap' | 'number-reset' | 'rollover' | 'time-order' | 'interval' | 'exposure' | 'white-balance' | 'missing-time' | 'metadata' | 'companion-mismatch' | 'duplicate-content' | 'unreadable' | 'empty-folder' | 'time-precision';
+export interface TimelapseIssue { code: TimelapseIssueCode; severity: 'info' | 'warning'; message: string; paths: string[] }
+export interface TimelapseAuditRequest { id: string; folders: string[]; expectedIntervalSeconds?: number; checkDuplicates: boolean }
+export interface TimelapseAuditProgress { id: string; phase: 'scan' | 'metadata' | 'hash' | 'verify'; completed: number; total: number }
+export interface TimelapseAuditReport {
+  id: string; folders: string[]; files: FileDescriptor[]; frames: number; captureTimes: number; exposureFrames: number; metadataFailures: number;
+  expectedIntervalSeconds: number | null; intervalSource: 'manual' | 'estimated' | 'unavailable'; duplicatesChecked: boolean; duplicateCandidates: number;
+  issues: TimelapseIssue[]; issueCounts: Partial<Record<TimelapseIssueCode, number>>; omittedIssues: number; completedAt: string;
 }

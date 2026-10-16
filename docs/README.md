@@ -18,6 +18,8 @@
 
 ## 已实现的后续功能
 
+- [延时素材体检](features/timelapse-health-check/spec.md)：按顺序检查跨目录编号、拍摄间隔、参数变化和可选重复内容。对应[计划](features/timelapse-health-check/plan.md)和[任务及测试](features/timelapse-health-check/tasks.md)。
+
 - [任意照片同步对比](features/arbitrary-photo-comparison/spec.md)：跨目录挑选 2～4 张照片，联动缩放和平移，可独立调整。对应[计划](features/arbitrary-photo-comparison/plan.md)和[任务及测试](features/arbitrary-photo-comparison/tasks.md)。
 
 - [原图 100% 查看](features/original-image-view/spec.md)：按需读取原照片像素，保留 RAW 内嵌预览标注及解码失败恢复。对应[计划](features/original-image-view/plan.md)和[任务及测试](features/original-image-view/tasks.md)。

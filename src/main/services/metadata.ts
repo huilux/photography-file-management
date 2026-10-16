@@ -104,10 +104,10 @@ export function imageSummary(parsed: Array<{ key: string; value: string }>, base
     return [...summary, ...base];
 }
 
-async function imageMetadata(filePath: string, base: MetadataField[]): Promise<MediaMetadata> {
+async function imageMetadata(filePath: string, base: MetadataField[], signal?: AbortSignal): Promise<MediaMetadata> {
   try {
     const { stdout } = await execFileAsync('/usr/bin/exiv2', ['-pa', filePath], {
-      encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 20_000,
+      encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 20_000, signal,
     });
     const parsed = parseExiv2(stdout);
     const summary = imageSummary(parsed, base);
@@ -144,6 +144,7 @@ function displayValue(value: unknown): string {
 async function videoMetadata(
   filePath: string,
   base: MetadataField[],
+  signal?: AbortSignal,
 ): Promise<MediaMetadata> {
   try {
     const { stdout } = await execFileAsync(
@@ -161,6 +162,7 @@ async function videoMetadata(
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,
         timeout: 20_000,
+        signal,
       },
     );
     const data = JSON.parse(stdout) as FfprobeResult;
@@ -229,15 +231,17 @@ async function videoMetadata(
   }
 }
 
-export async function getMediaMetadata(filePath: string): Promise<MediaMetadata> {
+export async function getMediaMetadata(filePath: string, signal?: AbortSignal): Promise<MediaMetadata> {
+  signal?.throwIfAborted();
   const stats = await assertRealFile(filePath);
   const base = baseFields(filePath, stats.size, stats.mtimeMs);
   const kind = mediaKindForExtension(extensionOf(path.basename(filePath)));
   let metadata: MediaMetadata;
-  if (kind === 'video') metadata = await videoMetadata(filePath, base);
-  else if (kind === 'image' || kind === 'raw') metadata = await imageMetadata(filePath, base);
+  if (kind === 'video') metadata = await videoMetadata(filePath, base, signal);
+  else if (kind === 'image' || kind === 'raw') metadata = await imageMetadata(filePath, base, signal);
   else metadata = { path: filePath, summary: base, fields: base, source: 'filesystem' };
 
+  signal?.throwIfAborted();
   let current;
   try { current = await assertRealFile(filePath); } catch (error) {
     throw new Error(`文件在元数据读取期间已不可用，请重新读取：${error instanceof Error ? error.message : String(error)}`);

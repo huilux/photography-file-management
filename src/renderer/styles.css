@@ -7010,3 +7010,22 @@ button.diff-file:hover {
 .photo-comparison__cell.is-active { border-color: var(--accent); }
 .photo-comparison__cell > .compare-preview__panel { height: 100%; }
 .photo-comparison__cell .compare-preview__caption > strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+
+.audit-readonly { color: var(--muted); font-size: 12px; }
+.timelapse-audit__scroll { flex: 1; min-height: 0; overflow: auto; padding: 20px 32px 40px; }
+.audit-setup, .audit-report { max-width: 1120px; margin: 0 auto 20px; }
+.audit-setup h2, .audit-report h2 { margin-block: 0 10px; font-size: 18px; }
+.audit-setup p, .audit-report small { color: var(--muted); }
+.audit-folders { padding-left: 25px; }
+.audit-folders li { padding: 6px; border-bottom: 1px solid var(--line); }
+.audit-folders code { display: inline-block; width: calc(100% - 135px); overflow: hidden; text-overflow: ellipsis; vertical-align: middle; white-space: nowrap; }
+.audit-actions, .audit-options, .audit-counts { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-block: 12px; }
+.audit-actions > input { min-width: 240px; flex: 1; }
+.audit-options label { display: flex; gap: 8px; align-items: center; }
+.audit-options input[type=number] { width: 130px; }
+.audit-findings { padding: 0; list-style: none; }
+.audit-findings > li { border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 14px; margin-block: 10px; }
+.audit-findings p { margin-block: 5px; }
+.audit-findings details { font-size: 12px; overflow-wrap: anywhere; color: var(--muted); }
+.audit-findings details code { display: block; }
+.audit-warning { color: var(--amber); }

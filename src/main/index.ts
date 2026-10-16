@@ -15,8 +15,9 @@ import { registerWindowUnloadGuard } from './window-unload-guard';
 import { VIDEO_SCHEME, VideoPlaybackService } from './services/video-playback';
 import { registerVideoPlayback, registerOriginalImage } from './video-playback-ipc';
 import { installViewerPermissions } from './viewer-permissions';
-
 import { ORIGINAL_SCHEME, OriginalImageService } from './services/original-image';
+import { TimelapseAuditService } from './services/timelapse-audit';
+import { registerTimelapseAudit } from './timelapse-audit-ipc';
 
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([VIDEO_SCHEME, ORIGINAL_SCHEME].map((scheme) => ({ scheme, privileges: { standard: true, secure: true, stream: true } })));
@@ -24,7 +25,8 @@ protocol.registerSchemesAsPrivileged([VIDEO_SCHEME, ORIGINAL_SCHEME].map((scheme
 let mainWindow: BrowserWindow | null = null;
 const videoPlayback = new VideoPlaybackService();
 const originalImages = new OriginalImageService();
-function clearMediaStreams() { videoPlayback.clear(); originalImages.clear(); }
+const timelapseAudit = new TimelapseAuditService();
+function clearViewerResources() { timelapseAudit.clear(); videoPlayback.clear(); originalImages.clear(); }
 
 export function installImportCloseGuard(
   window: BrowserWindow,
@@ -96,9 +98,9 @@ function createWindow(importService: ImportService, classification: Classificati
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
   mainWindow.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (isMainFrame && !isInPlace) clearMediaStreams();
+    if (isMainFrame && !isInPlace) clearViewerResources();
   });
-  mainWindow.webContents.on('render-process-gone', () => clearMediaStreams());
+  mainWindow.webContents.on('render-process-gone', () => clearViewerResources());
   installImportCloseGuard(mainWindow, importService);
   installClassificationCloseGuard(mainWindow, classification);
 
@@ -111,7 +113,7 @@ function createWindow(importService: ImportService, classification: Classificati
   }
 
   mainWindow.on('closed', () => {
-    clearMediaStreams();
+    clearViewerResources();
     mainWindow = null;
   });
 }
@@ -127,6 +129,7 @@ app.whenReady().then(() => {
   registerWindowUnloadGuard(fileOperationLock);
   registerVideoPlayback(() => mainWindow, videoPlayback);
   registerOriginalImage(() => mainWindow, originalImages);
+  registerTimelapseAudit(() => mainWindow, timelapseAudit);
   const thumbnailQueue = createThumbnailQueue(
     Math.max(2, Math.min(8, os.cpus().length - 1)),
   );

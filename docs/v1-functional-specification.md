@@ -313,3 +313,7 @@ V1 是一款仅在本地运行的 Linux 桌面应用，用于：
 - 归类时跨文件系统复制后删除。
 - 自动删除、自动覆盖或未经用户明确选择的改名。
 - Windows 和 macOS 的正式支持。
+
+## 后续只读查看与体检能力
+
+共享图片预览支持[普通照片原图 100%](features/original-image-view/spec.md)，RAW 保持明确的内嵌预览。素材浏览支持[跨目录任意照片同步对比](features/arbitrary-photo-comparison/spec.md)及[延时素材体检](features/timelapse-health-check/spec.md)。体检按用户指定的文件夹顺序只读检查编号、EXIF 时间、参数变化及可选内容哈希，不修改素材、归类计划或恢复记录。

@@ -72,6 +72,9 @@ test('selection persists across directories and a refresh removes changed observ
   await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
   await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!.click()); expect(document.querySelectorAll('.comparison-chip')).toHaveLength(2);
   await click('开始对比'); expect(document.querySelectorAll('.photo-comparison__cell')).toHaveLength(2);
+  const reads = vi.mocked(window.photography.listDirectory).mock.calls.length;
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true })));
+  expect(window.photography.listDirectory).toHaveBeenCalledTimes(reads);
   await click('关闭照片同步对比');
   vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({ directory: '/photos/child', parent: '/photos', files: [], directories: [], warnings: [] });
   await click('刷新当前目录'); expect(document.querySelectorAll('.comparison-chip')).toHaveLength(1); expect(document.querySelector('.photo-comparison')).toBeNull();

@@ -87,3 +87,14 @@ test('tool failure still returns current file properties while generic files nee
   expect(await getMediaMetadata(text)).toMatchObject({ source: 'filesystem', fileInfo: { size: 9 } });
   expect(tool.read).toHaveBeenCalledTimes(1);
 });
+
+test('an aborted metadata read forwards cancellation to the tool and does not return a fallback as success', async () => {
+  const filePath = await fixture(); const controller = new AbortController();
+  let entered!: () => void; const started = new Promise<void>(resolve => { entered = resolve; });
+  tool.read.mockImplementationOnce((_executable, _args, options) => new Promise((_resolve, reject) => {
+    expect(options.signal).toBe(controller.signal); entered();
+    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+  }));
+  const pending = getMediaMetadata(filePath, controller.signal); await started; controller.abort(new Error('cancel metadata'));
+  await expect(pending).rejects.toThrow('cancel metadata');
+});

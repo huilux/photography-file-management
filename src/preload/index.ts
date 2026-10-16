@@ -5,6 +5,7 @@ import type {
   ImportProgress,
   ImportScanEvent,
   PhotographyApi,
+  TimelapseAuditProgress,
 } from '../shared/contracts';
 import { IPC } from '../shared/ipc-channels';
 
@@ -39,6 +40,13 @@ const api: PhotographyApi = {
   getThumbnail: (path, size = 480, regenerate = false) =>
     ipcRenderer.invoke(IPC.mediaThumbnail, { path, size, regenerate }),
   getMetadata: (path) => ipcRenderer.invoke(IPC.mediaMetadata, { path }),
+  auditTimelapse: (request) => ipcRenderer.invoke(IPC.timelapseAudit, request),
+  cancelTimelapseAudit: (id) => ipcRenderer.invoke(IPC.timelapseCancel, id),
+  onTimelapseAuditProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: TimelapseAuditProgress) => listener(progress);
+    ipcRenderer.on(IPC.timelapseProgress, handler);
+    return () => ipcRenderer.removeListener(IPC.timelapseProgress, handler);
+  },
   openOriginal: (request) => ipcRenderer.invoke(IPC.originalOpen, request),
   releaseOriginal: (url) => ipcRenderer.invoke(IPC.originalRelease, url),
   openVideo: (request) => ipcRenderer.invoke(IPC.videoOpen, request),
