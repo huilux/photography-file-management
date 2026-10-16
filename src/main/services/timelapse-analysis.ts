@@ -43,13 +43,16 @@ export function analyzeTimelapse(observations: AuditObservation[], expected?: nu
     const usable = group.filter(item => item.metadata && !item.metadata.warning);
     const representative = usable.find(item => item.file.kind === 'image') ?? usable[0];
     const times = usable.map(item => auditCaptureTime(item.metadata)).filter((time): time is CaptureTime => time !== null);
-    const time = representative ? auditCaptureTime(representative.metadata) ?? times[0] ?? null : null;
+    const bestTime = times.sort((a, b) => a.precision - b.precision || Number(b.basis === 'absolute') - Number(a.basis === 'absolute'))[0] ?? null;
+    const conflictingTimes = bestTime !== null && times.some(other => other.basis === bestTime.basis
+      && Math.abs(other.ms - bestTime.ms) > Math.max(bestTime.precision, other.precision));
+    const time = conflictingTimes ? null : bestTime;
     const metadata = representative?.metadata;
     const exposure = ['快门', '光圈', 'ISO'].map(label => summary(metadata, label) ?? '');
     const whiteBalance = summary(metadata, '白平衡');
     const extensions = new Set(files.map(file => file.extension.toUpperCase()));
     if (extensions.size < files.length) emit('companion-mismatch', '同一主体具有重复格式，无法确定是否为同一帧。', files);
-    if (time && times.some(other => other.basis === time.basis && Math.abs(other.ms - time.ms) > Math.max(time.precision, other.precision))) emit('companion-mismatch', '同名 JPG/RAW 的拍摄时间不一致，请确认配对。', files);
+    if (conflictingTimes) emit('companion-mismatch', '同名 JPG/RAW 的拍摄时间不一致，请确认配对。', files);
     if (!time) emit('missing-time', '缺少可靠的 EXIF 拍摄时间，未使用修改时间替代。', files);
     const number = /^(.*?)(\d{4,})$/u.exec(files[0].stem);
     const counter = number && Number.isSafeInteger(Number(number[2])) ? { prefix: number[1].toLocaleLowerCase(), width: number[2].length, n: Number(number[2]) } : null;
@@ -83,7 +86,17 @@ export function analyzeTimelapse(observations: AuditObservation[], expected?: nu
         if (delta < 0) emit('time-order', '拍摄时间倒退，请检查文件夹顺序或相机时钟。', files);
         else if (delta === 0 && Math.max(a.time.precision, b.time.precision) >= 1000) {
           if (!imprecise) { emit('time-precision', '部分照片时间只有秒精度；同秒照片无法可靠判断间隔，不能据此认定重复帧。', files, 'info'); imprecise = true; }
-        } else if (interval !== null && (delta > interval * 1.5 || delta < interval * 0.5)) emit('interval', `相邻拍摄间隔 ${Number(delta.toFixed(4))} 秒，偏离参考 ${Number(interval.toFixed(4))} 秒。`, files);
+        } else if (interval !== null && (delta > interval * 1.5 || delta < interval * 0.5)) {
+          // EXIF quantization can straddle a second boundary during a subsecond shoot.
+          // Report an anomaly only when the full uncertainty window is outside tolerance.
+          const uncertainty = Math.max(a.time.precision, b.time.precision) / 1000;
+          if (delta - uncertainty > interval * 1.5 || delta + uncertainty < interval * 0.5) {
+            emit('interval', `相邻拍摄间隔 ${Number(delta.toFixed(4))} 秒，偏离参考 ${Number(interval.toFixed(4))} 秒。`, files);
+          } else if (!imprecise) {
+            emit('time-precision', `记录间隔 ${Number(delta.toFixed(4))} 秒，但时间精度不足，无法确认是否偏离参考 ${Number(interval.toFixed(4))} 秒。`, files, 'info');
+            imprecise = true;
+          }
+        }
       }
     }
     const changed = ['快门', '光圈', 'ISO'].filter((_, j) => a.exposure[j] && b.exposure[j] && a.exposure[j] !== b.exposure[j]);

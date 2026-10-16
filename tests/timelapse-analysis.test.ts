@@ -71,3 +71,32 @@ test('coarse equal-second timestamps disable automatic interval estimates', () =
   const items=[0,0,1,1,2,2,3].map((second,i)=>observation(`P${String(i).padStart(4,'0')}.JPG`, `2026:10:16 10:00:0${second}`));
   expect(analyzeTimelapse(items).expectedIntervalSeconds).toBeNull();
 });
+
+test('second-only timestamps crossing a second boundary cannot prove a subsecond interval anomaly', () => {
+  const result = analyzeTimelapse([observation('P1009000.JPG'), observation('P1009001.JPG', '2026:10:16 10:00:01')], 0.4);
+  expect(result.issues.some(issue => issue.code === 'interval')).toBe(false);
+  expect(result.issues.some(issue => issue.code === 'time-precision')).toBe(true);
+});
+test('a real long gap is still detected with second-only timestamps', () => {
+  expect(codes([observation('P1009000.JPG'), observation('P1009001.JPG', '2026:10:16 10:00:06')], 2)).toContain('interval');
+});
+test('available RAW subseconds take precedence over a coarse companion JPEG time', () => {
+  const a = observation('P1009000.JPG');
+  const rawA = observation('P1009000.RW2'); rawA.metadata = metadata('2026:10:16 10:00:00', { 'Exif.Photo.SubSecTimeOriginal': '900' });
+  const b = observation('P1009001.JPG', '2026:10:16 10:00:01');
+  const rawB = observation('P1009001.RW2', '2026:10:16 10:00:01'); rawB.metadata = metadata('2026:10:16 10:00:01', { 'Exif.Photo.SubSecTimeOriginal': '300' });
+  const result = analyzeTimelapse([a, rawA, b, rawB], 0.4);
+  expect(result.captureTimes).toBe(2); expect(result.issues).toEqual([]);
+});
+test('contradictory companion capture times cannot supply a trustworthy interval', () => {
+  const items = [observation('P1009000.JPG'), observation('P1009000.RW2', '2026:10:16 10:00:10'), observation('P1009001.JPG', '2026:10:16 10:00:20')];
+  const result = analyzeTimelapse(items, 2);
+  expect(result.captureTimes).toBe(1);
+  expect(result.issues.some(issue => issue.code === 'companion-mismatch')).toBe(true);
+  expect(result.issues.some(issue => issue.code === 'interval')).toBe(false);
+});
+test('subsecond EXIF still distinguishes a genuine interval anomaly precisely', () => {
+  const a = observation('P1009000.JPG'); a.metadata = metadata('2026:10:16 10:00:00.100');
+  const b = observation('P1009001.JPG'); b.metadata = metadata('2026:10:16 10:00:01.100');
+  expect(codes([a, b], 0.4)).toContain('interval');
+});
