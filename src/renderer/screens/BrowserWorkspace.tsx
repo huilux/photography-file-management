@@ -34,6 +34,7 @@ import {
 import type {
   AppPreferences,
   BrowserFile,
+  FileDescriptor,
   BrowserSortField,
   DirectoryListing,
   MediaMetadata,
@@ -41,11 +42,12 @@ import type {
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
 import { VirtualMediaGrid } from '../components/VirtualMediaGrid';
+import { PhotoComparison } from '../components/PhotoComparison';
 import { MediaPreview } from '../components/MediaPreview';
 import { MetadataReadWarning } from '../components/MetadataReadWarning';
 import { MetadataRefreshButton } from '../components/MetadataRefreshButton';
 import { metadataReadFailure, retainMetadataOnFailure } from '../lib/metadata-read-failure';
-import { fileWithMetadataInfo } from '../lib/metadata-file-info';
+import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
   errorMessage,
@@ -152,6 +154,32 @@ export function BrowserWorkspace({
   } | null>(null);
   const [thumbSize, setThumbSize] = useState(184);
   const [previewPath, setPreviewPath] = useState('');
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareFiles, setCompareFiles] = useState<FileDescriptor[]>([]);
+  const [comparing, setComparing] = useState(false);
+  const [compareNotice, setCompareNotice] = useState('');
+  useEffect(() => {
+    if (!listing) return;
+    // Keep selections across directories; a refreshed directory supersedes its old observations.
+    const current = compareFiles;
+    const next = current.flatMap(file => {
+      if (file.path.slice(0, file.path.lastIndexOf('/')) !== listing.directory.replace(/\/$/u, '')) return [file];
+      const fresh = listing.files.find(item => item.path === file.path && ['image', 'raw'].includes(item.kind));
+      return fresh ? [fresh] : [];
+    });
+    if (next.length !== current.length || next.some((file, i) => fileReadKey(file) !== fileReadKey(current[i]))) {
+      setComparing(false); setCompareNotice('目录已刷新，对比选择已按当前文件更新。'); setCompareFiles(next);
+    }
+  }, [listing]);
+  const toggleCompareFile = (file: FileDescriptor) => {
+    setSelectedPath(file.path);
+    if (!['image', 'raw'].includes(file.kind)) { setCompareNotice('请选择普通照片或 RAW 进行对比。'); return; }
+    setCompareNotice('');
+    if (compareFiles.length === 4 && !compareFiles.some(item => item.path === file.path)) setCompareNotice('最多对比 4 张，请先移除一张。');
+    setCompareFiles(current => current.some(item => item.path === file.path)
+      ? current.filter(item => item.path !== file.path)
+      : current.length < 4 ? [...current, file] : current);
+  };
   const [pathsExpanded, setPathsExpanded] = useState(false);
   const [treeWidth, setTreeWidth] = useState(178);
   const [layoutWidth, setLayoutWidth] = useState(1000);
@@ -761,6 +789,15 @@ export function BrowserWorkspace({
         </div></Notice>
       ) : null}
 
+      <div className="browser-comparison-tools">
+        <Button tone="quiet" aria-pressed={compareMode} onClick={() => setCompareMode(value => !value)}>{compareMode ? '结束挑选照片' : '挑选照片对比'}</Button>
+        {compareMode || compareFiles.length ? <><span>已选 {compareFiles.length} / 4 · 可跨目录挑选</span>
+          <Button tone="primary" disabled={compareFiles.length < 2} onClick={() => setComparing(true)}>开始对比</Button>
+          {compareFiles.length ? <Button tone="quiet" onClick={() => { setCompareFiles([]); setCompareNotice(''); }}>清空对比选择</Button> : null}
+          {compareFiles.map(file => <button className="comparison-chip" key={file.path} title={file.path} aria-label={`移除对比照片 ${file.name}`} onClick={() => setCompareFiles(current => current.filter(item => item.path !== file.path))}>{file.name}<X size={13} /></button>)}
+        </> : null}
+        {compareNotice ? <span role="status">{compareNotice}</span> : null}
+      </div>
       <div ref={layoutRef} className="browser-layout" style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}>
         <aside id="browser-folder-rail" className="folder-rail">
           <div className="folder-rail__heading">
@@ -845,17 +882,19 @@ export function BrowserWorkspace({
               renderFile={(file) => (
                 <button
                   key={file.path}
-                  className={`media-card ${selectedPath === file.path ? 'is-selected' : ''}`}
-                  onClick={() => setSelectedPath(file.path)}
-                  onDoubleClick={() => setPreviewPath(file.path)}
+                  className={`media-card ${selectedPath === file.path ? 'is-selected' : ''} ${compareFiles.some(item => item.path === file.path) ? 'is-compare-selected' : ''}`}
+                  aria-pressed={compareMode ? compareFiles.some(item => item.path === file.path) : undefined}
+                  onClick={() => compareMode ? toggleCompareFile(file) : setSelectedPath(file.path)}
+                  onDoubleClick={() => { if (!compareMode) setPreviewPath(file.path); }}
                   onKeyDown={(event) => {
                     if (event.key !== 'Enter') return;
                     event.preventDefault();
-                    setSelectedPath(file.path);
-                    setPreviewPath(file.path);
+                    if (compareMode) toggleCompareFile(file);
+                    else { setSelectedPath(file.path); setPreviewPath(file.path); }
                   }}
                 >
                   <div className="media-card__visual">
+                    {compareFiles.some(item => item.path === file.path) ? <span className="comparison-check" aria-hidden="true"><Check size={18} /></span> : null}
                     <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={Math.min(512, Math.ceil(thumbSize * 2))} alt={file.name} lazy root={gridRef} />
                     <span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span>
                     {file.sidecars.length > 0 ? (
@@ -915,6 +954,7 @@ export function BrowserWorkspace({
         </aside>
       </div>
 
+      {comparing ? <PhotoComparison files={compareFiles} onClose={() => setComparing(false)} /> : null}
       {previewPath ? (
         <MediaPreview
           files={visibleFiles}

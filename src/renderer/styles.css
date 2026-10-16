@@ -6993,3 +6993,20 @@ button.diff-file:hover {
 .video-preview__loading { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px; max-width: calc(100% - 32px); padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); }
 
 .original-image-loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+
+.browser-comparison-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+.browser-comparison-tools > span { font-size: 12px; color: var(--muted); }
+.comparison-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--line); background: var(--surface); border-radius: 5px; padding: 5px 8px; font-size: 12px; }
+.media-card.is-compare-selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+.comparison-check { position: absolute; right: 8px; top: 8px; z-index: 2; background: var(--accent); color: white; border-radius: 50%; display: grid; place-items: center; width: 25px; height: 25px; }
+.viewer-dialog { position: fixed; inset: 0; z-index: 100; background: var(--bg); display: flex; flex-direction: column; color: var(--text); }
+.viewer-dialog > [data-viewer-guard] { position: absolute; width: 1px; height: 1px; overflow: hidden; }
+.viewer-dialog__header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.viewer-dialog__header > strong { margin-right: auto; }
+.photo-comparison__hint { padding: 6px 14px; font-size: 12px; color: var(--muted); }
+.photo-comparison__grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 4px; padding: 4px; }
+.photo-comparison__grid.has-four-cells { grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.photo-comparison__cell { min-width: 0; min-height: 0; border: 2px solid transparent; }
+.photo-comparison__cell.is-active { border-color: var(--accent); }
+.photo-comparison__cell > .compare-preview__panel { height: 100%; }
+.photo-comparison__cell .compare-preview__caption > strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }

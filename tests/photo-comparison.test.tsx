@@ -1,0 +1,85 @@
+/** @vitest-environment jsdom */
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { PhotoComparison } from '../src/renderer/components/PhotoComparison';
+import { BrowserWorkspace } from '../src/renderer/screens/BrowserWorkspace';
+import type { AppPreferences, BrowserFile, PhotographyApi } from '../src/shared/contracts';
+let root: Root;
+const files: BrowserFile[] = Array.from({ length: 6 }, (_, i) => ({ path: `/photos/${i}.jpg`, name: `${i}.jpg`, stem: String(i), extension: 'JPG', kind: i === 5 ? 'video' : 'image', size: 10, mtimeMs: 1, ctimeMs: 2, sidecars: [], identity: { size: 10, mtimeMs: 1, ino: i, dev: 1 } }));
+const preferences = { browser: { root: '/photos', sortField: 'name', sortDirection: 'asc' }, sidecarExtensions: [] } as unknown as AppPreferences;
+const onClose = vi.fn();
+async function click(label: string) { await act(async () => { const b=[...document.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === label); expect(b).toBeTruthy(); b!.focus(); b!.click(); }); }
+const styles = () => [...document.querySelectorAll('.compare-preview__media')].map(e => e.getAttribute('style'));
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} }, IntersectionObserver: class { observe() {} disconnect() {} } });
+  window.localStorage.clear(); onClose.mockClear();
+  window.photography = {
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, directories: [{ path: '/photos/child', name: 'child' }], warnings: [] }),
+    getMetadata: vi.fn().mockImplementation(async path => ({ path, summary: [], fields: [], source: 'filesystem' })), getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, source: 'unavailable' }),
+    updatePreferences: vi.fn().mockResolvedValue(preferences), openOriginal: vi.fn().mockImplementation(async req => `photo-original://image/${req.identity.ino}`), releaseOriginal: vi.fn().mockResolvedValue(undefined),
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+});
+afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
+async function compare() { await act(async () => root.render(<PhotoComparison files={files.slice(0, 4)} onClose={onClose} />)); }
+test('four arbitrary photos zoom and drag together, with independent rotation', async () => {
+  await compare(); expect(document.querySelectorAll('.compare-preview__panel')).toHaveLength(4);
+  const canvas = document.querySelector<HTMLElement>('.compare-preview__canvas')!;
+  Object.assign(canvas, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+  await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })));
+  expect(new Set(styles()).size).toBe(1); expect(styles()[0]).toContain('scale(1.12)');
+  const pointer = (type: string, x: number) => Object.assign(new Event(type, { bubbles: true }), { button: 0, pointerId: 1, clientX: x, clientY: 0 });
+  await act(async () => { canvas.dispatchEvent(pointer('pointerdown', 10)); canvas.dispatchEvent(pointer('pointermove', 40)); canvas.dispatchEvent(pointer('pointerup', 40)); });
+  expect(new Set(styles()).size).toBe(1); expect(styles()[0]).toContain('30px');
+  await click('旋转当前对比照片'); expect(styles()[0]).toContain('rotate(90deg)'); expect(styles()[1]).toContain('rotate(0deg)');
+});
+test('independent adjustment uses active panel; enabling sync copies its view preserving rotations', async () => {
+  await compare(); await click('同步缩放和平移：开');
+  const second = document.querySelectorAll('.photo-comparison__cell')[1];
+  await act(async () => second.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  await click('放大对比照片'); expect(styles()[0]).toContain('scale(1)'); expect(styles()[1]).toContain('scale(1.12)');
+  await click('同步缩放和平移：关'); expect(new Set(styles()).size).toBe(1);
+  await click('100%'); expect(window.photography.openOriginal).toHaveBeenCalledTimes(4);
+  await click('适应窗口'); expect(window.photography.releaseOriginal).toHaveBeenCalledTimes(4);
+});
+test('dialog isolates background, restores opener, and does not steal modified or editing shortcuts', async () => {
+  const opener=document.body.appendChild(document.createElement('button')); opener.focus(); await compare();
+  expect(opener.inert).toBe(true);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', ctrlKey: true })));
+  expect(window.photography.openOriginal).not.toHaveBeenCalled();
+  const input=document.querySelector('.viewer-dialog')!.appendChild(document.createElement('input'));
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true })));
+  expect(window.photography.openOriginal).not.toHaveBeenCalled();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))); expect(onClose).toHaveBeenCalledOnce();
+  await act(async () => root.unmount()); expect(opener.inert).toBe(false); expect(document.activeElement).toBe(opener);
+  root=createRoot(document.body.appendChild(document.createElement('div')));
+});
+test('browser selection requires 2 photos, limits to 4, excludes video and opens compare', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await click('挑选照片对比'); expect([...document.querySelectorAll('button')].find(b => b.textContent === '开始对比')!.disabled).toBe(true);
+  const cards=[...document.querySelectorAll<HTMLButtonElement>('.media-card')];
+  for (const card of cards) await act(async () => card.click());
+  expect(document.querySelectorAll('.comparison-chip')).toHaveLength(4); expect(document.body.textContent).toContain('普通照片或 RAW');
+  await click('开始对比'); expect(document.querySelectorAll('.photo-comparison__cell')).toHaveLength(4);
+  await click('关闭照片同步对比'); await click('清空对比选择'); expect(document.querySelectorAll('.comparison-chip')).toHaveLength(0);
+});
+test('selection persists across directories and a refresh removes changed observations safely', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await click('挑选照片对比'); await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!.click());
+  const child={ ...files[1], path: '/photos/child/b.jpg', name: 'b.jpg' };
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({ directory: '/photos/child', parent: '/photos', files: [child], directories: [], warnings: [] });
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!.click()); expect(document.querySelectorAll('.comparison-chip')).toHaveLength(2);
+  await click('开始对比'); expect(document.querySelectorAll('.photo-comparison__cell')).toHaveLength(2);
+  await click('关闭照片同步对比');
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({ directory: '/photos/child', parent: '/photos', files: [], directories: [], warnings: [] });
+  await click('刷新当前目录'); expect(document.querySelectorAll('.comparison-chip')).toHaveLength(1); expect(document.querySelector('.photo-comparison')).toBeNull();
+});
+
+test('rapid selection events retain all choices without exceeding four', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await click('挑选照片对比');
+  await act(async () => { for (const card of document.querySelectorAll<HTMLButtonElement>('.media-card')) card.click(); });
+  expect(document.querySelectorAll('.comparison-chip')).toHaveLength(4);
+});

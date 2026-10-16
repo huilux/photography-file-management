@@ -18,6 +18,8 @@
 
 ## 已实现的后续功能
 
+- [任意照片同步对比](features/arbitrary-photo-comparison/spec.md)：跨目录挑选 2～4 张照片，联动缩放和平移，可独立调整。对应[计划](features/arbitrary-photo-comparison/plan.md)和[任务及测试](features/arbitrary-photo-comparison/tasks.md)。
+
 - [原图 100% 查看](features/original-image-view/spec.md)：按需读取原照片像素，保留 RAW 内嵌预览标注及解码失败恢复。对应[计划](features/original-image-view/plan.md)和[任务及测试](features/original-image-view/tasks.md)。
 
 - [实时工作区导航与结果有效性](features/live-workspace-navigation/spec.md)：素材浏览的路径、历史、刷新及后台重排后的预览选择，以及对账和归类的旧结果失效。对应[计划](features/live-workspace-navigation/plan.md)和[任务及测试](features/live-workspace-navigation/tasks.md)。
