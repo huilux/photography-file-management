@@ -100,3 +100,44 @@ test('subsecond EXIF still distinguishes a genuine interval anomaly precisely', 
   const b = observation('P1009001.JPG'); b.metadata = metadata('2026:10:16 10:00:01.100');
   expect(codes([a, b], 0.4)).toContain('interval');
 });
+
+test('trusted RAW companion fills missing JPEG exposure fields and preserves real parameter changes', () => {
+  const a = observation('P1009000.JPG'); a.metadata!.summary = [];
+  const rawA = observation('P1009000.RW2');
+  const b = observation('P1009001.JPG', '2026:10:16 10:00:02'); b.metadata!.summary = [];
+  const rawB = observation('P1009001.RW2', '2026:10:16 10:00:02', '/photos/PANA450', { ISO: '200' });
+  const result = analyzeTimelapse([a, rawA, b, rawB], 2);
+  expect(result.exposureFrames).toBe(2); expect(result.issues.map(issue => issue.code)).toEqual(['exposure']);
+  expect(result.issues[0].message).toContain('ISO 100 → 200');
+});
+test('conflicting companion parameters are reported and cannot produce trusted exposure comparisons', () => {
+  const a = observation('P1009000.JPG');
+  const raw = observation('P1009000.RW2', '2026:10:16 10:00:00', '/photos/PANA450', { ISO: '200' });
+  const b = observation('P1009001.JPG', '2026:10:16 10:00:02');
+  const result = analyzeTimelapse([a, raw, b], 2);
+  expect(result.exposureFrames).toBe(1);
+  expect(result.issues.some(issue => issue.code === 'companion-mismatch' && issue.message.includes('ISO'))).toBe(true);
+  expect(result.issues.some(issue => issue.code === 'exposure')).toBe(false);
+});
+test('equivalent shutter, aperture and ISO spellings are not exposure changes', () => {
+  const a = observation('P1009000.JPG');
+  const b = observation('P1009001.JPG', '2026:10:16 10:00:02', '/photos/PANA450', { '快门': '0.01 s', '光圈': 'f/4.0', ISO: '100.0', '白平衡': 'auto' });
+  expect(analyzeTimelapse([a, b], 2).issues).toEqual([]);
+});
+test('untrusted companion metadata never fills missing exposure fields', () => {
+  const a = observation('P1009000.JPG'); a.metadata!.summary = [];
+  const raw = observation('P1009000.RW2'); raw.metadata!.warning = 'incomplete EXIF';
+  expect(analyzeTimelapse([a, raw]).exposureFrames).toBe(0);
+});
+test('capture-time contradictions prevent merging exposure fields from potentially different frames', () => {
+  const a = observation('P1009000.JPG');
+  const raw = observation('P1009000.RW2', '2026:10:16 10:00:10');
+  expect(analyzeTimelapse([a, raw]).exposureFrames).toBe(0);
+});
+
+test('ambiguous duplicate formats do not provide trusted frame time or exposure', () => {
+  const a = observation('P1009000.JPG'); const duplicate = observation('p1009000.jpg');
+  const result = analyzeTimelapse([a, duplicate]);
+  expect(result.captureTimes).toBe(0); expect(result.exposureFrames).toBe(0);
+  expect(result.issues.some(issue => issue.code === 'companion-mismatch')).toBe(true);
+});

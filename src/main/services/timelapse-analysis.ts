@@ -6,6 +6,22 @@ interface CaptureTime { ms: number; precision: number; basis: 'absolute' | 'loca
 const value = (metadata: MediaMetadata | undefined, label: string) => metadata?.fields.find(field => field.label === label)?.value;
 const summary = (metadata: MediaMetadata | undefined, label: string) => metadata?.summary.find(field => field.label === label)?.value;
 
+/** Compare common EXIF display forms without treating equivalent fractions as changed settings. */
+function parameterKey(label: string, value: string): string {
+  const text = value.trim().toLowerCase().replace(/\s+/gu, ' ');
+  let numeric = text.replace(/\s/gu, '');
+  if (label === '快门') numeric = numeric.replace(/s$/u, '');
+  else if (label === '光圈') numeric = numeric.replace(/^f\/?/u, '');
+  else if (label === 'ISO') numeric = numeric.replace(/^iso/u, '');
+  else return `text:${text}`;
+  if (/^\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?$/u.test(numeric)) {
+    const [numerator, denominator = 1] = numeric.split('/').map(Number);
+    const result = numerator / denominator;
+    if (Number.isFinite(result) && result > 0) return `number:${result.toPrecision(12)}`;
+  }
+  return `text:${text}`;
+}
+
 /** EXIF wall time, never host-timezone parsing or filesystem mtime. */
 export function auditCaptureTime(metadata?: MediaMetadata): CaptureTime | null {
   if (!metadata || metadata.warning) return null;
@@ -41,17 +57,26 @@ export function analyzeTimelapse(observations: AuditObservation[], expected?: nu
   const frames = [...groups.values()].map(group => {
     const files = group.map(item => item.file);
     const usable = group.filter(item => item.metadata && !item.metadata.warning);
-    const representative = usable.find(item => item.file.kind === 'image') ?? usable[0];
     const times = usable.map(item => auditCaptureTime(item.metadata)).filter((time): time is CaptureTime => time !== null);
     const bestTime = times.sort((a, b) => a.precision - b.precision || Number(b.basis === 'absolute') - Number(a.basis === 'absolute'))[0] ?? null;
     const conflictingTimes = bestTime !== null && times.some(other => other.basis === bestTime.basis
       && Math.abs(other.ms - bestTime.ms) > Math.max(bestTime.precision, other.precision));
-    const time = conflictingTimes ? null : bestTime;
-    const metadata = representative?.metadata;
-    const exposure = ['快门', '光圈', 'ISO'].map(label => summary(metadata, label) ?? '');
-    const whiteBalance = summary(metadata, '白平衡');
     const extensions = new Set(files.map(file => file.extension.toUpperCase()));
-    if (extensions.size < files.length) emit('companion-mismatch', '同一主体具有重复格式，无法确定是否为同一帧。', files);
+    const ambiguous = extensions.size < files.length;
+    const time = conflictingTimes || ambiguous ? null : bestTime;
+    const conflictingParameters: string[] = [];
+    const parameter = (label: string): string | undefined => {
+      if (conflictingTimes || ambiguous) return undefined;
+      const values = usable.map(item => summary(item.metadata, label)?.trim()).filter((text): text is string => Boolean(text));
+      if (new Set(values.map(text => parameterKey(label, text))).size > 1) {
+        conflictingParameters.push(label); return undefined;
+      }
+      return values[0];
+    };
+    const exposure = ['快门', '光圈', 'ISO'].map(label => parameter(label) ?? '');
+    const whiteBalance = parameter('白平衡');
+    if (conflictingParameters.length) emit('companion-mismatch', `同名 JPG/RAW 的${conflictingParameters.join('、')}不一致，这些参数未用于前后比较。`, files);
+    if (ambiguous) emit('companion-mismatch', '同一主体具有重复格式，无法确定是否为同一帧。', files);
     if (conflictingTimes) emit('companion-mismatch', '同名 JPG/RAW 的拍摄时间不一致，请确认配对。', files);
     if (!time) emit('missing-time', '缺少可靠的 EXIF 拍摄时间，未使用修改时间替代。', files);
     const number = /^(.*?)(\d{4,})$/u.exec(files[0].stem);
@@ -99,9 +124,9 @@ export function analyzeTimelapse(observations: AuditObservation[], expected?: nu
         }
       }
     }
-    const changed = ['快门', '光圈', 'ISO'].filter((_, j) => a.exposure[j] && b.exposure[j] && a.exposure[j] !== b.exposure[j]);
+    const changed = ['快门', '光圈', 'ISO'].filter((_, j) => a.exposure[j] && b.exposure[j] && parameterKey(['快门', '光圈', 'ISO'][j], a.exposure[j]) !== parameterKey(['快门', '光圈', 'ISO'][j], b.exposure[j]));
     if (changed.length) emit('exposure', `曝光参数变化：${changed.map(label => { const j=['快门','光圈','ISO'].indexOf(label); return `${label} ${a.exposure[j]} → ${b.exposure[j]}`; }).join('，')}。这不等同于已检测到亮度闪烁。`, files);
-    if (a.whiteBalance && b.whiteBalance && a.whiteBalance !== b.whiteBalance) emit('white-balance', `白平衡设置变化：${a.whiteBalance} → ${b.whiteBalance}。`, files);
+    if (a.whiteBalance && b.whiteBalance && parameterKey('白平衡', a.whiteBalance) !== parameterKey('白平衡', b.whiteBalance)) emit('white-balance', `白平衡设置变化：${a.whiteBalance} → ${b.whiteBalance}。`, files);
   }
   return { frames: frames.length, captureTimes: frames.filter(frame => frame.time).length, exposureFrames: frames.filter(frame => frame.exposure.every(Boolean)).length,
     expectedIntervalSeconds: interval, intervalSource: expected !== undefined ? 'manual' as const : median !== null ? 'estimated' as const : 'unavailable' as const, issues };
