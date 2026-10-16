@@ -101,6 +101,9 @@ export function PreviewPanel({
     <div className={`compare-preview__panel ${!externalInspector && showInspector ? 'has-inspector' : ''} ${compact ? 'is-compact' : ''}`}>
       <div
         ref={canvasRef}
+        tabIndex={-1}
+        role="group"
+        aria-label={`预览画布：${file.name}`}
         className={`compare-preview__canvas ${
           dragOrigin.current ? 'is-dragging' : ''
         }`}
@@ -153,7 +156,7 @@ export function PreviewPanel({
               : `translate3d(${view.offsetX}px, ${view.offsetY}px, 0) rotate(${view.rotation}deg) scale(${view.scale})`,
           }}
         >
-          {view.mode === 'actual' && file.kind === 'image' ? <OriginalImage key={fileReadKey(file)} file={file} /> : <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={2048} alt={file.name} retryable />}
+          {view.mode === 'actual' && file.kind === 'image' ? <OriginalImage key={fileReadKey(file)} file={file} onReturnToFit={() => { canvasRef.current?.focus(); onViewChange(current => ({ ...initialCompareView('fit'), rotation: current.rotation })); }} /> : <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={2048} alt={file.name} retryable />}
         </div>}
         {file.kind !== 'video' ? <span className="compare-preview__zoom-readout">
           {view.mode === 'fit' ? '适应' : file.kind === 'raw' ? 'RAW 内嵌预览' : '原图'} · {Math.round(view.scale * 100)}%{view.rotation ? ` · ${view.rotation}°` : ''}

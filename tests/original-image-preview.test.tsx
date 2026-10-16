@@ -46,3 +46,40 @@ test('changed observation revokes the old original and requests the new file ide
   await act(async () => root.render(<SingleFilePreview file={changed} />));
   expect(window.photography.releaseOriginal).toHaveBeenCalledWith(url); expect(window.photography.openOriginal).toHaveBeenLastCalledWith({ path: changed.path, identity: changed.identity, ctimeMs: 6 });
 });
+
+test('pending original reads can return to fit immediately and release late grants', async () => {
+  let finish!: (url: string) => void;
+  vi.mocked(window.photography.openOriginal).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click('100%');
+  await act(async () => { const control = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '返回适应预览')!; control.focus(); control.click(); });
+  expect(document.activeElement).toBe(document.querySelector('.compare-preview__canvas'));
+  expect(document.querySelector('.compare-preview__zoom-readout')!.textContent).toContain('适应');
+  await act(async () => finish(url)); expect(window.photography.releaseOriginal).toHaveBeenCalledWith(url);
+  expect(document.querySelector(`img[src="${url}"]`)).toBeNull();
+});
+test('keyboard retry keeps focus on a loading recovery control and then the decoded photo', async () => {
+  vi.mocked(window.photography.openOriginal).mockRejectedValueOnce(new Error('file temporarily busy'));
+  await click('100%');
+  const retry = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试原图')!;
+  let finish!: (url: string) => void;
+  vi.mocked(window.photography.openOriginal).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => { retry.focus(); retry.click(); });
+  expect(document.activeElement?.textContent).toBe('返回适应预览');
+  await act(async () => finish(url)); const img = document.querySelector<HTMLImageElement>(`img[src="${url}"]`)!;
+  await act(async () => img.dispatchEvent(new Event('load'))); expect(document.activeElement).toBe(img);
+});
+test('a second failure returns keyboard focus to retry and image loading never steals focus from another control', async () => {
+  vi.mocked(window.photography.openOriginal).mockRejectedValueOnce(new Error('busy'));
+  await click('100%');
+  let fail!: (error: Error) => void;
+  vi.mocked(window.photography.openOriginal).mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  let retry = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试原图')!;
+  await act(async () => { retry.focus(); retry.click(); });
+  await act(async () => fail(new Error('busy again')));
+  retry = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试原图')!;
+  expect(document.activeElement).toBe(retry);
+  await act(async () => retry.click());
+  const zoom = document.querySelector<HTMLButtonElement>('button[aria-label="放大"]')!; zoom.focus();
+  await act(async () => document.querySelector<HTMLImageElement>(`img[src="${url}"]`)!.dispatchEvent(new Event('load')));
+  expect(document.activeElement).toBe(zoom);
+});
