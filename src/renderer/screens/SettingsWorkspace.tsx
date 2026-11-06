@@ -12,8 +12,9 @@ import { Button, Notice } from '../components/Ui';
 import { errorMessage, parseExtensionInput } from '../lib/format';
 import { ClassificationDefaultsSettings } from '../components/ClassificationDefaultsSettings';
 import { CacheSettings } from '../components/CacheSettings';
+import { EnvironmentDiagnosticsSettings } from '../components/EnvironmentDiagnosticsSettings';
 
-type SettingsModule = 'classification' | 'sidecars' | 'cache';
+type SettingsModule = 'classification' | 'sidecars' | 'cache' | 'environment';
 
 export function SettingsWorkspace({
   preferences,
@@ -92,11 +93,15 @@ export function SettingsWorkspace({
           <button type="button" aria-pressed={activeModule === 'cache'} onClick={() => showModule('cache')}>
             <strong>预览缓存</strong><span>磁盘用量与缓存清理</span>
           </button>
+          <button type="button" aria-pressed={activeModule === 'environment'} onClick={() => showModule('environment')}>
+            <strong>环境诊断</strong><span>媒体工具状态与处理提示</span>
+          </button>
         </nav>
         <p>目录对账和重复检查的后缀范围，可在各自工作区调整。</p>
       </aside>
       <section className="settings-main" aria-label="设置内容">
         {activeModule === 'cache' ? <CacheSettings /> : null}
+        {activeModule === 'environment' ? <EnvironmentDiagnosticsSettings /> : null}
         <div className="settings-module" hidden={activeModule !== 'classification'}>
           <header className="settings-module__heading">
             <span className="eyebrow">导入归类</span><h2>归类方式</h2>

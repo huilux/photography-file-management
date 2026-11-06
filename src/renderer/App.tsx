@@ -82,8 +82,8 @@ const navigation: Array<{
   {
     id: 'settings',
     label: '设置',
-    hint: '规则与预览缓存',
-    description: '配置归类与附属规则，管理预览缓存。',
+    hint: '规则、缓存与诊断',
+    description: '配置归类与附属规则，管理预览缓存并诊断媒体工具。',
     shortcut: 'Alt 6',
     icon: Settings,
   },

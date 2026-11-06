@@ -41,6 +41,7 @@ const api: PhotographyApi = {
     ipcRenderer.invoke(IPC.mediaThumbnail, { path, size, regenerate }),
   getThumbnailCacheSummary: () => ipcRenderer.invoke(IPC.thumbnailCacheSummary),
   clearThumbnailCache: () => ipcRenderer.invoke(IPC.thumbnailCacheClear),
+  getEnvironmentDiagnostics: () => ipcRenderer.invoke(IPC.environmentDiagnostics),
   getMetadata: (path) => ipcRenderer.invoke(IPC.mediaMetadata, { path }),
   auditTimelapse: (request) => ipcRenderer.invoke(IPC.timelapseAudit, request),
   cancelTimelapseAudit: (id) => ipcRenderer.invoke(IPC.timelapseCancel, id),

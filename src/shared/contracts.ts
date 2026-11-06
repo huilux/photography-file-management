@@ -609,6 +609,19 @@ export interface ThumbnailCacheSummary {
   limitBytes: number;
 }
 
+export interface MediaToolDiagnostic {
+  name: 'exiv2' | 'ffmpeg' | 'ffprobe';
+  path: string;
+  status: 'available' | 'missing' | 'error';
+  version?: string;
+  message?: string;
+}
+
+export interface EnvironmentDiagnostics {
+  checkedAt: string;
+  tools: MediaToolDiagnostic[];
+}
+
 export interface PhotographyApi {
   onWindowUnloadBlocked(listener: () => void): () => void;
   getPreferences(): Promise<AppPreferences>;
@@ -622,6 +635,7 @@ export interface PhotographyApi {
   getThumbnail(path: string, size?: number, regenerate?: boolean): Promise<ThumbnailResult>;
   getThumbnailCacheSummary(): Promise<ThumbnailCacheSummary>;
   clearThumbnailCache(): Promise<ThumbnailCacheSummary>;
+  getEnvironmentDiagnostics(): Promise<EnvironmentDiagnostics>;
   getMetadata(path: string): Promise<MediaMetadata>;
   auditTimelapse(request: TimelapseAuditRequest): Promise<TimelapseAuditReport>;
   cancelTimelapseAudit(id: string): Promise<void>;

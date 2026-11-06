@@ -15,6 +15,7 @@ import { DesktopApplications } from './services/open-with';
 import { extensionOf } from '../shared/media-formats';
 import type { ThumbnailService } from './services/thumbnail';
 import type { ThumbnailCache } from './services/thumbnail-cache';
+import { getEnvironmentDiagnostics } from './services/environment-diagnostics';
 import {
   browserListSchema,
   classificationPlanRequestSchema,
@@ -66,6 +67,12 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.thumbnailCacheClear, (event, raw: unknown) => {
     assertMaintenanceRequest(event, raw);
     return services.thumbnailCache.clear();
+  });
+  let diagnosticTask: ReturnType<typeof getEnvironmentDiagnostics> | null = null;
+  ipcMain.handle(IPC.environmentDiagnostics, (event, raw: unknown) => {
+    assertMaintenanceRequest(event, raw);
+    diagnosticTask ??= getEnvironmentDiagnostics().finally(() => { diagnosticTask = null; });
+    return diagnosticTask;
   });
   const pendingClassificationStarts = new Set<() => void>();
   const afterClassificationPreflight = async (

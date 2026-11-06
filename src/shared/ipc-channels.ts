@@ -12,6 +12,7 @@ export const IPC = {
   mediaThumbnail: 'media:thumbnail',
   thumbnailCacheSummary: 'media:thumbnail-cache-summary',
   thumbnailCacheClear: 'media:thumbnail-cache-clear',
+  environmentDiagnostics: 'system:environment-diagnostics',
   mediaMetadata: 'media:metadata',
   timelapseAudit: 'timelapse:audit',
   timelapseCancel: 'timelapse:cancel',

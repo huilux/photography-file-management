@@ -36,7 +36,7 @@ test('maintenance IPC is restricted to the current main frame and accepts no cal
     importer: { setScanListener: vi.fn(), setProgressListener: vi.fn() },
     thumbnailCache: { getSummary, clear },
   } as never);
-  for (const channel of [IPC.thumbnailCacheSummary, IPC.thumbnailCacheClear]) {
+  for (const channel of [IPC.thumbnailCacheSummary, IPC.thumbnailCacheClear, IPC.environmentDiagnostics]) {
     const invoke = handlers.get(channel)!;
     expect(() => invoke({ ...event, senderFrame: {} })).toThrow('主窗口');
     expect(() => invoke({ ...event, sender: {} })).toThrow('主窗口');

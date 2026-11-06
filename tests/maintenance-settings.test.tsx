@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, test, vi } from 'vitest';
 import { SettingsWorkspace } from '../src/renderer/screens/SettingsWorkspace';
 import { DEFAULT_PREFERENCES } from '../src/main/services/preferences';
-import type { PhotographyApi } from '../src/shared/contracts';
+import type { EnvironmentDiagnostics, PhotographyApi } from '../src/shared/contracts';
 
 let root: Root | undefined;
 afterEach(async () => {
@@ -54,4 +54,31 @@ test('cache read and clear errors stay visible and can be retried without losing
   await click('导入归类');
   expect(document.querySelector<HTMLInputElement>('.classification-cleanup-option input')?.checked).toBe(false);
   expect(document.querySelector('.settings-unsaved')?.textContent).toBe('未保存');
+});
+
+test('diagnostics show per-tool impact, allow retry, and reject late results from an unmounted module', async () => {
+  const diagnostics: EnvironmentDiagnostics = {
+    checkedAt: '2026-11-06T01:00:00.000Z', tools: [
+      { name: 'exiv2', path: '/usr/bin/exiv2', status: 'missing', message: '未找到程序，请通过系统包管理器安装。' },
+      { name: 'ffmpeg', path: '/usr/bin/ffmpeg', status: 'available', version: 'ffmpeg version 7.1' },
+      { name: 'ffprobe', path: '/usr/bin/ffprobe', status: 'error', message: '检查失败或超时' },
+    ],
+  };
+  let finish!: (value: EnvironmentDiagnostics) => void;
+  const getEnvironmentDiagnostics = vi.fn().mockRejectedValueOnce(new Error('诊断读取失败'))
+    .mockResolvedValueOnce(diagnostics).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await render({ getEnvironmentDiagnostics, getThumbnailCacheSummary: vi.fn().mockResolvedValue({ bytes: 0, files: 0, limitBytes: 1024 }) });
+  expect(getEnvironmentDiagnostics).not.toHaveBeenCalled();
+  await click('环境诊断');
+  expect(document.body.textContent).toContain('诊断读取失败');
+  await click('重新检查环境');
+  expect(document.querySelectorAll('.diagnostic-tools>li')).toHaveLength(3);
+  expect(document.querySelector('.diagnostic-tools')?.textContent).toContain('RAW 内嵌预览');
+  expect(document.querySelector('.diagnostic-tools')?.textContent).toContain('ffmpeg version 7.1');
+  expect(document.querySelectorAll('.diagnostic-tool__status')[0].textContent).toBe('未安装');
+  await click('重新检查环境');
+  await click('预览缓存');
+  await act(async () => finish(diagnostics));
+  expect(document.querySelector('.diagnostic-tools')).toBeNull();
+  expect(document.querySelector('[aria-label="预览缓存管理"]')).not.toBeNull();
 });

@@ -16,6 +16,15 @@
 .maintenance-facts dd {margin:4px 0 0;font-size:20px;font-weight:600;overflow-wrap:anywhere;}
 .maintenance-actions {display:flex;align-items:center;flex-wrap:wrap;gap:12px;}
 .maintenance-actions>span {color:var(--text-soft);}
+.diagnostic-tools {display:grid;gap:16px;margin:0;padding:0;list-style:none;}
+.diagnostic-tools>li {min-width:0;padding:16px 0;border-bottom:1px solid var(--line);}
+.diagnostic-tool__heading {display:flex;align-items:center;gap:16px;margin-bottom:8px;}
+.diagnostic-tool__heading h3,.diagnostic-tools p {margin:0 0 8px;}
+.diagnostic-tool__heading h3 {margin:0;}
+.diagnostic-tools code,.diagnostic-tool__version {overflow-wrap:anywhere;}
+.diagnostic-tools code {display:block;margin-bottom:8px;color:var(--muted);}
+.diagnostic-tool__status.is-available {color:var(--green);}
+.diagnostic-tool__status.is-missing,.diagnostic-tool__status.is-error {color:var(--amber);}
 .duplicate-pagination {position:sticky;top:0;z-index:2;display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:12px;padding:12px 0;background:var(--bg);border-bottom:1px solid var(--line);}
 .duplicate-pagination>small {flex-basis:100%;color:var(--muted);}
 .duplicates-results {overflow:clip;}
