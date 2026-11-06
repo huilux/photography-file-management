@@ -42,6 +42,17 @@ def inspect(name):
  check(f'{name} axe 明确违规为零',audit['counts']['violations']==0)
 def manifest(directory):return {str(p.relative_to(directory)):(hashlib.sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in directory.rglob('*') if p.is_file()}
 
+# Hold one read across a real renderer reload, then admit the new frame's scan.
+native('hold-reads',fixture='duplicates')
+js("""(()=>{window.scanObserved=false;photography.onDuplicateScanProgress(()=>{window.scanObserved=true});photography.scanDuplicates({scanId:crypto.randomUUID(),root:%s,extensions:['JPG'],includeHidden:false}).catch(()=>undefined);return true})()"""%json.dumps(str(paths['duplicates'])))
+waitfor('window.scanObserved===true');cli('reload');waitfor("!!document.querySelector('.sidebar')")
+js("""(()=>{window.restartedScan='pending';photography.scanDuplicates({scanId:crypto.randomUUID(),root:%s,extensions:['JPG'],includeHidden:false}).then(()=>{window.restartedScan='done'},e=>{window.restartedScan=e.message});return true})()"""%json.dumps(str(paths['duplicates'])))
+check('新窗口等待旧扫描读取退出',js("window.restartedScan==='pending'"));native('release-reads');waitfor("window.restartedScan!=='pending'")
+check('重载后查重扫描可重新开始',js("window.restartedScan==='done'"))
+metadata_sample=str(next(paths['import-source'].rglob('*.JPG')))
+metadata_cancel=js("""(async()=>{const a=crypto.randomUUID(),b=crypto.randomUUID();const first=photography.getMetadata(%s,a).then(()=>false,()=>true);const second=photography.getMetadata(%s,b);await photography.cancelMetadata(a);return {cancelled:await first,path:(await second).path}})()"""%(json.dumps(metadata_sample),json.dumps(metadata_sample)))
+check('取消一个元数据消费者不打断另一个读取',metadata_cancel['cancelled'] and metadata_cancel['path']==metadata_sample)
+
 cli('press','Alt+1');choose('reconcile-a','[aria-label="选择目录 A"]');choose('reconcile-b','[aria-label="选择目录 B"]')
 js("[...document.querySelectorAll('[aria-label*=\"参与\"]')].filter(e=>e.getAttribute('aria-pressed')!=='true').forEach(e=>e.click());true")
 click('开始对账');waitfor("document.querySelectorAll('.diff-row').length===3")
