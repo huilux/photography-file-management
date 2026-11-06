@@ -66,7 +66,7 @@ function checkedSidecars(file: DuplicateFile, ownership: SidecarOwnership): void
 }
 
 export class DuplicateService {
-  private active: { scanId: string; controller: AbortController } | null = null;
+  private active: { scanId: string; controller: AbortController; signal: AbortSignal; done: Promise<void> } | null = null;
   private prepared: { scanId: string; result: DuplicateScanResult; sidecarExtensions: string[] } | null = null;
   private trashing = false;
 
@@ -75,16 +75,22 @@ export class DuplicateService {
   async scan(
     request: DuplicateScanStartRequest,
     onProgress?: (progress: DuplicateScanProgress) => void,
+    signal?: AbortSignal,
   ): Promise<DuplicateScanResult> {
+    if (this.active?.signal.aborted) await this.active.done;
+    signal?.throwIfAborted();
     if (this.active || this.trashing) throw new Error('已有重复检查操作正在运行');
     const controller = new AbortController();
     this.prepared = null;
-    this.active = { scanId: request.scanId, controller };
+    const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    let finished!: () => void;
+    const active = { scanId: request.scanId, controller, signal: combined, done: new Promise<void>(resolve => { finished = resolve; }) };
+    this.active = active;
     let lastProgressAt = 0;
     let lastStage: DuplicateScanProgress['stage'] | null = null;
     try {
-      const result = await scanDuplicates(request, controller.signal, (progress) => {
-        if (!onProgress || controller.signal.aborted) return;
+      const result = await scanDuplicates(request, combined, (progress) => {
+        if (!onProgress || combined.aborted) return;
         const now = Date.now();
         if (progress.stage !== lastStage || now - lastProgressAt >= 100
           || progress.total !== null && progress.completed === progress.total) {
@@ -93,7 +99,7 @@ export class DuplicateService {
           lastStage = progress.stage;
         }
       });
-      controller.signal.throwIfAborted();
+      combined.throwIfAborted();
       this.prepared = {
         scanId: request.scanId,
         result,
@@ -101,12 +107,14 @@ export class DuplicateService {
       };
       return result;
     } finally {
-      if (this.active?.scanId === request.scanId) this.active = null;
+      if (this.active === active) this.active = null;
+      finished();
     }
   }
 
   cancel(scanId: string): void {
     if (this.active?.scanId === scanId) this.active.controller.abort();
+    if (this.prepared?.scanId === scanId) this.prepared = null;
   }
 
   async trash(
@@ -232,7 +240,7 @@ export class DuplicateService {
             : [];
         }),
       };
-      this.prepared = { ...prepared, result };
+      if (this.prepared === prepared) this.prepared = { ...prepared, result };
       return { trashedPaths, trashedSidecarPaths, failures, result, ...(task?.signal.aborted ? { stopped: true } : {}) };
     } finally {
       this.trashing = false;

@@ -1,3 +1,4 @@
+import { registerDuplicateScan } from './duplicate-scan-ipc';
 import { createCleanupTasks } from './cleanup-ipc';
 import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { unlink } from 'node:fs/promises';
@@ -24,8 +25,6 @@ import {
   classificationPlanRequestSchema,
   detectExtensionsSchema,
   directoryChoiceSchema,
-  duplicateScanSchema,
-  duplicateScanCancelSchema,
   duplicateTrashSchema,
   importPlanRequestSchema,
   importPlanIdSchema,
@@ -244,19 +243,7 @@ export function registerIpcHandlers(
     const request = parseOrThrow(scanSourceFoldersSchema, raw);
     return preparations.run(event, request.taskId, task => scanSourceFolders(request, task));
   });
-  ipcMain.handle(IPC.duplicatesScan, async (_event, raw: unknown) => {
-    const request = parseOrThrow(duplicateScanSchema, raw);
-    return services.duplicates.scan(request, (progress) => {
-      const window = getWindow();
-      if (window && !window.isDestroyed()) {
-        window.webContents.send(IPC.duplicatesScanProgress, progress);
-      }
-    });
-  });
-  ipcMain.handle(IPC.duplicatesScanCancel, async (_event, raw: unknown) => {
-    const scanId = parseOrThrow(duplicateScanCancelSchema, raw);
-    services.duplicates.cancel(scanId);
-  });
+  registerDuplicateScan(getWindow, services.duplicates);
   ipcMain.handle(IPC.duplicatesTrash, async (event, raw: unknown) => {
     const request = parseOrThrow(duplicateTrashSchema, raw);
     const move = async (filePath: string) => {

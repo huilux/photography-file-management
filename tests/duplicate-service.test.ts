@@ -177,3 +177,11 @@ test('a real trash error is retained when stop arrives during the failed system 
   expect(result.stopped).toBe(true); expect(result.failures).toEqual([{ path: f.files[1], reason: '回收站不可写' }]);
   expect(result.trashedPaths).toEqual([]); expect(await fs.readdir(f.root)).toHaveLength(3);
 });
+
+
+test('window invalidation during cleanup cannot republish the old scan authorization', async () => {
+  const f = await fixture(3);
+  const result = await f.service.trash({ scanId: f.scanId, paths: [f.files[1]] }, async p => { await f.move(p); f.service.cancel(f.scanId); });
+  expect(result.trashedPaths).toEqual([f.files[1]]);
+  await expect(f.service.trash({ scanId: f.scanId, paths: [f.files[2]] }, f.move)).rejects.toThrow('失效');
+});
