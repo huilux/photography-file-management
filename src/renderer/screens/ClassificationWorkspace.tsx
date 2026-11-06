@@ -9,7 +9,7 @@ import { useClassificationViewport } from '../lib/useClassificationViewport';
 import { TaskReportAction } from '../components/TaskReportDialog';
 import { ClassificationPurposeEditor, type PurposeEditorDraft } from '../components/ClassificationPurposeEditor';
 import { WorkflowStepper, type WorkflowStep } from '../components/WorkflowStepper';
-import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, resolveClassificationPurpose } from '../../shared/classification-purpose';
+import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, createClassificationPurposeResolver } from '../../shared/classification-purpose';
 import type { ClassificationExclusion, ClassificationPurpose, TimeLapseGroup } from '../../shared/contracts';
 import {
   AlertTriangle,
@@ -349,6 +349,8 @@ export function ClassificationWorkspace({
   const [timeLapseLayout, setTimeLapseLayout] = useState<TimeLapseGroup['layout']>(rememberedViewOptions.timeLapseLayout ?? preferences.classification?.timeLapseLayout ?? 'preserve');
   const localCaptureTimeCache = useRef(new Map<string, CaptureTime | null>());
   const purposeConfig = preferences.classification?.purposeConfig ?? DEFAULT_PURPOSE_CONFIG;
+  const purposeResolver = useMemo(() => createClassificationPurposeResolver(root, assignments, purposeConfig), [root, assignments, purposeConfig]);
+  const groupById = useMemo(() => new Map(timeLapseGroups.map(group => [group.id, group])), [timeLapseGroups]);
   const [rules, setRules] = useDraftField(draft, setDraft, 'rules');
   const [keepEmptySourceFolders, setKeepEmptySourceFolders] = useDraftField(draft, setDraft, 'keepEmptySourceFolders');
   const [suggestionMessage, setSuggestionMessage] = useState('');
@@ -649,10 +651,9 @@ export function ClassificationWorkspace({
     const addDirectory = (directory: string, extensions: ExtensionCount[]) => {
       const excluded = classificationExcludedExtensions(directory, exclusions);
       const record = (purpose: ClassificationPurpose, groupId: string | undefined, extension: string, amount: number) => add(excluded.has(extension) ? 'skip' : purpose, groupId, extension, amount);
-      const base = resolveClassificationPurpose(root, directory, undefined, assignments, purposeConfig);
+      const base = purposeResolver.resolve(directory);
       for (const item of extensions) record(base.purpose, base.timeLapseGroupId, item.extension, item.count);
-      for (const assignment of assignments) {
-        if (assignment.scope !== 'file' || assignment.path.slice(0, assignment.path.lastIndexOf('/')) !== directory) continue;
+      for (const assignment of purposeResolver.fileAssignmentsByDirectory.get(directory) ?? []) {
         const name = assignment.path.split('/').at(-1)!;
         const extension = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLocaleUpperCase('en-US') : '（无后缀）';
         record(base.purpose, base.timeLapseGroupId, extension, -1);
@@ -670,7 +671,7 @@ export function ClassificationWorkspace({
         .sort((a, b) => extensionCollator.compare(a.extension, b.extension));
       return { purpose, extensions, count: extensions.reduce((sum, item) => sum + item.count, 0) };
     }) };
-  }, [rootExtensions, selectedFolders, nodeByPath, preferences.sidecarExtensions, root, assignments, purposeConfig, includeRootFiles, exclusions]);
+  }, [rootExtensions, selectedFolders, nodeByPath, preferences.sidecarExtensions, root, purposeResolver, includeRootFiles, exclusions]);
   const incompleteScanWarnings = scanWarnings.filter(isIncompleteScanWarning);
   const available = sourceSummary.categories[0].extensions.filter((item) => item.extension !== '（无后缀）');
 
@@ -712,16 +713,15 @@ export function ClassificationWorkspace({
   );
 
   function renderPurpose(folderPath: string) {
-    const role = resolveClassificationPurpose(root, folderPath, undefined, assignments, purposeConfig);
-    const label = role.purpose === 'timelapse' ? `延时 · ${timeLapseGroups.find((group) => group.id === role.timeLapseGroupId)?.name ?? '未指定'}` : PURPOSE_LABELS[role.purpose];
+    const role = purposeResolver.resolve(folderPath);
+    const label = role.purpose === 'timelapse' ? `延时 · ${groupById.get(role.timeLapseGroupId!)?.name ?? '未指定'}` : PURPOSE_LABELS[role.purpose];
     const overrides = new Map<string, { purpose: ClassificationPurpose; label: string; count: number }>();
-    for (const item of assignments) {
-      if (item.scope !== 'file' || item.path.slice(0, item.path.lastIndexOf('/')) !== folderPath) continue;
+    for (const item of purposeResolver.fileAssignmentsByDirectory.get(folderPath) ?? []) {
       const key = `${item.purpose}:${item.timeLapseGroupId ?? ''}`;
       const entry = overrides.get(key);
       if (entry) entry.count += 1;
       else overrides.set(key, { purpose: item.purpose, count: 1, label: item.purpose === 'timelapse'
-        ? `延时 · ${timeLapseGroups.find((group) => group.id === item.timeLapseGroupId)?.name ?? '未指定'}` : PURPOSE_LABELS[item.purpose] });
+        ? `延时 · ${groupById.get(item.timeLapseGroupId!)?.name ?? '未指定'}` : PURPOSE_LABELS[item.purpose] });
     }
     const description = [`目录默认：${label}`, ...[...overrides.values()].map((item) => `单独设置：${item.label} · ${item.count} 个文件`)];
     return <button type="button" className="purpose-badge" aria-label={`编辑 ${folderPath === root ? '素材目录' : folderPath.split('/').at(-1)} 的用途`} aria-pressed={activeFolder === folderPath} title={`${description.join('；')}；${role.reason}；点击编辑用途与文件`} onClick={() => setActiveFolder(folderPath)}>
@@ -738,8 +738,9 @@ export function ClassificationWorkspace({
       const existing = groups.get(key);
       if (existing) existing.push(move); else groups.set(key, [move]);
     }
+    const numberedGroups = new Set(timeLapseGroups.filter(group => group.sequenceNaming).map(group => group.id));
     for (const moves of groups.values()) {
-      if (moves.some((move) => move.timeLapseGroupId && timeLapseGroups.some((group) => group.id === move.timeLapseGroupId && group.sequenceNaming))) {
+      if (moves.some((move) => move.timeLapseGroupId && numberedGroups.has(move.timeLapseGroupId))) {
         moves.sort((a, b) => extensionCollator.compare(a.target, b.target));
       }
     }
@@ -851,7 +852,7 @@ export function ClassificationWorkspace({
                   />
                 </div>
               </div>
-              <ClassificationPurposeEditor session={{ value: draft.purposeEditor?.directory === activeFolder ? draft.purposeEditor.form : null, set: setPurposeEditor }} key={activeFolder} root={root} directory={activeFolder || root} selectedFolders={selectedFolders}
+              <ClassificationPurposeEditor purposeResolver={purposeResolver} session={{ value: draft.purposeEditor?.directory === activeFolder ? draft.purposeEditor.form : null, set: setPurposeEditor }} key={activeFolder} root={root} directory={activeFolder || root} selectedFolders={selectedFolders}
                 includeRootFiles={includeRootFiles} exclusions={exclusions}
                 initialSortField={fileSortField} initialSortDirection={fileSortDirection} initialTimeLapseLayout={timeLapseLayout}
                 captureTimeCache={captureTimeCache ?? localCaptureTimeCache.current}

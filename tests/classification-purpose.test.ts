@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { ClassificationService } from '../src/main/services/classification';
 import { classificationPlanRequestSchema, preferencesPatchSchema } from '../src/main/validation';
-import { DEFAULT_PURPOSE_CONFIG, matchesProxyFolder, resolveClassificationPurpose } from '../src/shared/classification-purpose';
+import { DEFAULT_PURPOSE_CONFIG, matchesProxyFolder, createClassificationPurposeResolver } from '../src/shared/classification-purpose';
 import type { ClassificationAssignment, ClassificationPlanRequest } from '../src/shared/contracts';
 
 let base: string; let root: string; let service: ClassificationService;
@@ -32,10 +32,10 @@ test('file override beats folder override and automatic proxy inheritance', () =
     { path: '/media/DCIM/Proxy', scope: 'folder', purpose: 'skip' },
     { path: `${dir}/one.MP4`, scope: 'file', purpose: 'timelapse', timeLapseGroupId: 'shoot' },
   ];
-  expect(resolveClassificationPurpose('/media', dir, undefined, [], DEFAULT_PURPOSE_CONFIG).base).toBe('/media/DCIM/Proxy');
-  expect(resolveClassificationPurpose('/media', dir, undefined, assignments.slice(0, 1), DEFAULT_PURPOSE_CONFIG).purpose).toBe('ordinary');
-  expect(resolveClassificationPurpose('/media', dir, undefined, assignments, DEFAULT_PURPOSE_CONFIG).purpose).toBe('skip');
-  expect(resolveClassificationPurpose('/media', dir, `${dir}/one.MP4`, assignments, DEFAULT_PURPOSE_CONFIG).timeLapseGroupId).toBe('shoot');
+  expect(createClassificationPurposeResolver('/media', [], DEFAULT_PURPOSE_CONFIG).resolve(dir).base).toBe('/media/DCIM/Proxy');
+  expect(createClassificationPurposeResolver('/media', assignments.slice(0, 1), DEFAULT_PURPOSE_CONFIG).resolve(dir).purpose).toBe('ordinary');
+  expect(createClassificationPurposeResolver('/media', assignments, DEFAULT_PURPOSE_CONFIG).resolve(dir).purpose).toBe('skip');
+  expect(createClassificationPurposeResolver('/media', assignments, DEFAULT_PURPOSE_CONFIG).resolve(dir, `${dir}/one.MP4`).timeLapseGroupId).toBe('shoot');
 });
 
 test('ordinary, multi-folder timelapse and proxy files route separately with sidecars; cleanup and undo restore all', async () => {

@@ -5,7 +5,7 @@ import { requestMetadata } from '../lib/metadata-request';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { BrowserFile, ClassificationExclusion, ClassificationAssignment, ClassificationFileSortField, ClassificationPurpose, ClassificationPurposeConfig, SortDirection, TimeLapseGroup } from '../../shared/contracts';
-import { classificationExcludedExtensions, PURPOSE_LABELS, resolveClassificationPurpose, validateTimeLapseGroups, withinFolder } from '../../shared/classification-purpose';
+import { classificationExcludedExtensions, PURPOSE_LABELS, createClassificationPurposeResolver, type ClassificationPurposeResolver, validateTimeLapseGroups, withinFolder } from '../../shared/classification-purpose';
 import { Button, IconButton, Notice, Spinner } from './Ui';
 import { Thumbnail } from './Thumbnail';
 import { FilePreviewDialog } from './FilePreviewDialog';
@@ -32,20 +32,23 @@ export interface PurposeEditorDraft {
   sequenceNaming: boolean; sourceOrder: string[]; layout: TimeLapseGroup['layout']; editingGroup: string | null;
 }
 
-export function ClassificationPurposeEditor({ root, directory, selectedFolders, sidecarExtensions, assignments, groups, config, onAssignments, onGroups, includeRootFiles = true, exclusions = [], initialSortField = 'name', initialSortDirection = 'desc', initialTimeLapseLayout = 'preserve', onSortFieldChange, onSortDirectionChange, onTimeLapseLayoutChange, captureTimeCache, session }: {
+export function ClassificationPurposeEditor({ root, directory, selectedFolders, sidecarExtensions, assignments, groups, config, onAssignments, onGroups, includeRootFiles = true, exclusions = [], initialSortField = 'name', initialSortDirection = 'desc', initialTimeLapseLayout = 'preserve', onSortFieldChange, onSortDirectionChange, onTimeLapseLayoutChange, captureTimeCache, session, purposeResolver: suppliedResolver }: {
   includeRootFiles?: boolean; exclusions?: ClassificationExclusion[];
   initialSortField?: ClassificationFileSortField; initialSortDirection?: SortDirection; initialTimeLapseLayout?: TimeLapseGroup['layout'];
   onSortFieldChange?: (value: ClassificationFileSortField) => void;
   onSortDirectionChange?: (value: SortDirection) => void;
   onTimeLapseLayoutChange?: (value: TimeLapseGroup['layout']) => void;
   captureTimeCache?: Map<string, CaptureTime | null>;
+  purposeResolver?: ClassificationPurposeResolver;
   session?: DraftSession<PurposeEditorDraft>;
   root: string; directory: string; selectedFolders: Set<string>; sidecarExtensions: string[];
   assignments: ClassificationAssignment[]; groups: TimeLapseGroup[]; config: ClassificationPurposeConfig;
   onAssignments: (next: ClassificationAssignment[]) => void; onGroups: (next: TimeLapseGroup[]) => void;
 }) {
+  const purposeResolver = useMemo(() => suppliedResolver ?? createClassificationPurposeResolver(root, assignments, config), [suppliedResolver, root, assignments, config]);
+  const groupById = useMemo(() => new Map(groups.map(group => [group.id, group])), [groups]);
   const [form, setForm] = useWorkspaceDraft<PurposeEditorDraft>(() => {
-    const role = resolveClassificationPurpose(root, directory, undefined, assignments, config);
+    const role = purposeResolver.resolve(directory);
     return { scope: 'folder', choice: role.purpose === 'timelapse' ? `group:${role.timeLapseGroupId}` : role.purpose,
       name: '', splitFormats: true, sequenceNaming: false, sourceOrder: [], layout: initialTimeLapseLayout, editingGroup: null };
   }, session);
@@ -79,7 +82,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   const captureBusy = useRef(false);
   const [page, setPage] = useState(0);
   const [preview, setPreview] = useState<string | null>(null);
-  const current = resolveClassificationPurpose(root, directory, undefined, assignments, config);
+  const current = purposeResolver.resolve(directory);
   const inScope = directory === root ? includeRootFiles : selectedFolders.has(directory);
   const effectiveExclusions = useMemo(() => classificationExcludedExtensions(directory, exclusions), [directory, exclusions]);
   const editorRef = useRef<HTMLElement | null>(null);
@@ -233,7 +236,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
     setChoice(`group:${group.id}`); setEditingGroup(null); setName(''); setLayout(initialTimeLapseLayout); setSplitFormats(true); setSequenceNaming(false); setSourceOrder([]); setError('');
   }
   function editGroup(group: TimeLapseGroup) {
-    const candidates = [...new Set(assignments.filter((item) => item.timeLapseGroupId === group.id)
+    const candidates = [...new Set((purposeResolver.assignmentsByGroup.get(group.id) ?? [])
       .map((item) => item.scope === 'file' ? item.path.slice(0, item.path.lastIndexOf('/')) : item.path))];
     const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
     setSourceOrder([
@@ -268,7 +271,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   const previewIndex = ordered.findIndex((file) => file.path === preview);
   return <aside ref={editorRef} className="classification-purpose-editor" aria-label="素材用途编辑">
     <header><span className="eyebrow">用途与分组</span><h2>{directory === root ? '素材目录根层' : directory.split('/').at(-1)}</h2>
-      <code>{directory}</code><p><strong>{current.purpose === 'timelapse' ? `延时 · ${groups.find((item) => item.id === current.timeLapseGroupId)?.name}` : PURPOSE_LABELS[current.purpose]}</strong> · {current.reason}</p>
+      <code>{directory}</code><p><strong>{current.purpose === 'timelapse' ? `延时 · ${groupById.get(current.timeLapseGroupId!)?.name}` : PURPOSE_LABELS[current.purpose]}</strong> · {current.reason}</p>
     </header>
     {!inScope ? <Notice>{scope === 'files' ? '此目录尚未勾选，请先在左侧勾选，才能应用单个文件的用途。' : '此目录尚未勾选，用途可以预先设置，勾选后才会参与归类。'}</Notice> : null}
     <details open={showFiles} onToggle={(event) => setShowFiles(event.currentTarget.open)} className="purpose-files">
@@ -293,11 +296,11 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
         </Notice></div> : null}
         {sort === 'capture' ? <small>有时区的时间先按实际时刻排序；未知时区另组按相机时间排序，缺失时间排末尾。</small> : null}
         <div className="purpose-file-grid">{ordered.slice(page * 60, page * 60 + 60).map((file) => {
-          const role = resolveClassificationPurpose(root, directory, file.path, assignments, config);
+          const role = purposeResolver.resolve(directory, file.path);
           return <div className={`purpose-file-card ${chosen.has(file.path) ? 'is-selected' : ''}`} key={file.path}>
             <button type="button" aria-label={`预览 ${file.name}`} onClick={() => setPreview(file.path)}><Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={160} lazy /><span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span></button>
             <label><input type="checkbox" aria-label={`选择文件 ${file.name}`} checked={selectedFiles.includes(file.path)} disabled={effectiveExclusions.has(file.extension)} onClick={(event) => { toggleFile(file.path, event.shiftKey); }} onChange={() => {}} /><span title={file.path}>{file.name}</span></label>
-            <small title={effectiveExclusions.has(file.extension) ? '后缀已排除，保持原位' : role.reason}>{effectiveExclusions.has(file.extension) ? '已排除' : role.purpose === 'timelapse' ? groups.find((item) => item.id === role.timeLapseGroupId)?.name : PURPOSE_LABELS[role.purpose]}</small>
+            <small title={effectiveExclusions.has(file.extension) ? '后缀已排除，保持原位' : role.reason}>{effectiveExclusions.has(file.extension) ? '已排除' : role.purpose === 'timelapse' ? groupById.get(role.timeLapseGroupId!)?.name : PURPOSE_LABELS[role.purpose]}</small>
             {sort === 'capture' ? <small title={captureErrors[file.path]}>{!captureReady ? '读取拍摄时间中' : captureErrors[file.path] ? `拍摄时间读取失败${times[file.path] == null ? '' : ` · ${formatCaptureTime(times[file.path]!)}`}` : times[file.path] == null ? '无拍摄时间' : formatCaptureTime(times[file.path]!)}</small> : null}
           </div>;
         })}</div>
@@ -337,16 +340,19 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
     {error ? <Notice tone="danger">{error}</Notice> : null}
     {message ? <Notice tone="success">{message}</Notice> : null}
     {effectiveExclusions.size ? <Notice>全局排除：{[...effectiveExclusions].join('、')}。这些文件保持原位，排除后缀可在设置中修改。</Notice> : null}
-    {groups.length > 0 ? <div className="timelapse-group-list"><h3>本次延时组</h3>{groups.map((group) => <div key={group.id}>
+    {groups.length > 0 ? <div className="timelapse-group-list"><h3>本次延时组</h3>{groups.map((group) => {
+      const sources = purposeResolver.assignmentsByGroup.get(group.id) ?? [];
+      const fileCount = sources.filter(item => item.scope === 'file').length;
+      return <div key={group.id}>
       <div><strong>{group.name}</strong><small>{config.timeLapseTarget}/{group.name} · {group.layout === 'flat' ? '合并同层' : '保留结构'}{group.splitFormats ? ' · JPG / RAW 分目录' : ''}{group.sequenceNaming ? ' · 连续编号' : ''}</small>
-        <details><summary>查看组来源 · {assignments.filter((item) => item.timeLapseGroupId === group.id && item.scope !== 'file').length} 个目录，{assignments.filter((item) => item.timeLapseGroupId === group.id && item.scope === 'file').length} 个单独文件</summary>
+        <details><summary>查看组来源 · {sources.length - fileCount} 个目录，{fileCount} 个单独文件</summary>
           <small>仅勾选范围内的素材会归入本组；子目录或文件可以另设用途。</small>
-          {assignments.filter((item) => item.timeLapseGroupId === group.id).slice(0, 20).map((item) => <code key={`${item.scope}:${item.path}`}>{item.scope === 'folder' ? '目录及子目录' : item.scope === 'directory' ? '仅本层' : '文件'} · {item.path.slice(root.length + 1) || '素材目录根层'}</code>)}
-          {assignments.filter((item) => item.timeLapseGroupId === group.id).length > 20 ? <small>其余来源请在计划中查看。</small> : null}
+          {sources.slice(0, 20).map((item) => <code key={`${item.scope}:${item.path}`}>{item.scope === 'folder' ? '目录及子目录' : item.scope === 'directory' ? '仅本层' : '文件'} · {item.path.slice(root.length + 1) || '素材目录根层'}</code>)}
+          {sources.length > 20 ? <small>其余来源请在计划中查看。</small> : null}
         </details></div>
       <Button tone="quiet" onClick={() => editGroup(group)}>编辑</Button>
       <Button tone="quiet" onClick={() => { onGroups(groups.filter((item) => item.id !== group.id)); onAssignments(assignments.filter((item) => item.timeLapseGroupId !== group.id)); setChoice('ordinary'); setEditingGroup(null); setMessage('已移除分组，相关素材恢复继承或自动用途。'); }}>移除</Button>
-    </div>)}</div> : null}
+    </div>; })}</div> : null}
     {previewIndex >= 0 ? <FilePreviewDialog file={ordered[previewIndex]} index={previewIndex} total={ordered.length} onClose={() => setPreview(null)} onMove={(amount) => setPreview(ordered[Math.max(0, Math.min(ordered.length - 1, previewIndex + amount))].path)} /> : null}
   </aside>;
 }

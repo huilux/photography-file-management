@@ -393,3 +393,18 @@ test('ordinary and proxy file overrides remain visible under a timelapse directo
     expect.objectContaining({ path: '/media/mixed/2.JPG', purpose: 'proxy', scope: 'file' }),
   ] }));
 });
+
+test('10,000 single-file purpose marks update source and directory summaries without mounting the whole list', async () => {
+  const many = Array.from({ length: 10000 }, (_, index) => file(index));
+  vi.mocked(window.photography.scanSourceFolders).mockResolvedValue({ root: '/media', rootExtensions: [], warnings: [],
+    topLevelFolders: [{ path: '/media/mixed', name: 'mixed', fileCount: many.length, extensions: [{ extension: 'JPG', count: many.length }], children: [] }] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', parent: '/media', files: many, warnings: [], directories: [] });
+  await act(async () => root.render(<ClassificationWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} initialRoot="/media" />));
+  await click(document.querySelector('[aria-label="选择 mixed 及子文件夹"]')!);
+  await click(document.querySelector('[aria-label="编辑 mixed 的用途"]')!);
+  await click(button('全选本层文件')); await change(select('素材用途'), 'skip'); await click(button('应用到所选 10000 个文件'));
+  expect(document.querySelector('[aria-label="暂不处理统计"]')?.textContent).toContain('10000 个文件');
+  expect(document.querySelector('[aria-label="普通素材统计"]')?.textContent).toContain('0 个文件');
+  expect(document.querySelector('[aria-label="编辑 mixed 的用途"]')?.textContent).toContain('单独 暂不处理 · 10000');
+  expect(document.querySelectorAll('.purpose-file-card')).toHaveLength(60);
+});

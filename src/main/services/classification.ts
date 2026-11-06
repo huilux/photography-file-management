@@ -8,7 +8,7 @@ import type { Stats } from 'node:fs';
 import { constants } from 'node:fs';
 import { z } from 'zod';
 import { validateClassificationFolder as validateFolderName } from '../../shared/classification-rules';
-import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, resolveClassificationPurpose, validatePurposeConfig, validateTimeLapseGroups } from '../../shared/classification-purpose';
+import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, createClassificationPurposeResolver, validatePurposeConfig, validateTimeLapseGroups } from '../../shared/classification-purpose';
 import type { TaskReportStore } from './task-reports';
 import type {
   ClassificationExecutionResult,
@@ -240,6 +240,8 @@ export class ClassificationService {
     const config = request.purposeConfig ?? DEFAULT_PURPOSE_CONFIG;
     const groups = request.timeLapseGroups ?? [];
     const assignments = request.assignments ?? [];
+    const purposeResolver = createClassificationPurposeResolver(request.root, assignments, config);
+    const groupById = new Map(groups.map(group => [group.id, group]));
     const configError = validatePurposeConfig(config) || validateTimeLapseGroups(groups);
     if (configError) issues.push(issue('blocking', 'invalid-rule', configError));
     for (const group of groups) {
@@ -255,7 +257,7 @@ export class ClassificationService {
     for (const assignment of assignments) {
       const key = `${assignment.scope}:${assignment.path}`;
       if (!isWithin(request.root, assignment.path) || assignmentKeys.has(key)
-        || (assignment.purpose === 'timelapse' && !groups.some((group) => group.id === assignment.timeLapseGroupId))) {
+        || (assignment.purpose === 'timelapse' && !groupById.has(assignment.timeLapseGroupId!))) {
         issues.push(issue('blocking', 'invalid-rule', '用途指定冲突、超出素材目录或缺少延时组', assignment.path));
       }
       assignmentKeys.add(key);
@@ -351,9 +353,9 @@ export class ClassificationService {
       task.signal.throwIfAborted();
       const directory = path.dirname(media.path);
       if (excludedIn(directory).has(media.extension)) return null;
-      const resolved = resolveClassificationPurpose(request.root, directory, media.path, assignments, config);
+      const resolved = purposeResolver.resolve(directory, media.path);
       const purposeLabel = resolved.purpose === 'timelapse'
-        ? `延时 · ${groups.find((group) => group.id === resolved.timeLapseGroupId)?.name ?? '未指定组'}`
+        ? `延时 · ${groupById.get(resolved.timeLapseGroupId!)?.name ?? '未指定组'}`
         : PURPOSE_LABELS[resolved.purpose];
       if (resolved.purpose === 'skip') return null;
       if (resolved.purpose === 'ordinary') {
@@ -366,7 +368,7 @@ export class ClassificationService {
       if (resolved.purpose === 'proxy') {
         targetFolder = path.join(request.root, config.proxyTarget, path.relative(resolved.base, directory));
       } else {
-        const group = groups.find((item) => item.id === resolved.timeLapseGroupId);
+        const group = groupById.get(resolved.timeLapseGroupId!);
         if (!group) return null;
         const groupFolder = path.join(request.root, config.timeLapseTarget, group.name);
         if (!checkedGroups.has(group.id)) {
@@ -432,7 +434,7 @@ export class ClassificationService {
       sourceFolders,
       includeRootFiles: request.includeRootFiles ?? true,
       exclusions,
-      cleanupSourceFolders: sourceFolders.filter((folder) => resolveClassificationPurpose(request.root, folder, undefined, assignments, config).purpose !== 'skip'),
+      cleanupSourceFolders: sourceFolders.filter((folder) => purposeResolver.resolve(folder).purpose !== 'skip'),
       keepEmptySourceFolders: request.keepEmptySourceFolders ?? true,
       foldersToCreate: [...new Set(foldersToCreate)].sort((a, b) => a.split(path.sep).length - b.split(path.sep).length),
       moves,
