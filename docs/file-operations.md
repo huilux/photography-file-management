@@ -54,6 +54,10 @@
 
 [ClassificationService](../src/main/services/classification.ts) 使用同盘 rename。每次移动前先持久保存 `currentMoveId`，完成后加入已完成列表；因此恢复可识别“移动发生、完成检查点尚未保存”的窗口。尚未开始的文件不能因外部编辑被误判为本任务已移动。
 
+[ClassificationRecoveryStore](../src/main/services/classification-recovery.ts) 将完整计划快照与高频状态分开：`classification-recovery.json` 为 v2 小检查点，引用 `classification-journal/` 内 UUID 命名的计划快照和追加状态日志。移动、目录列表采用追加/截短增量，先同步日志，再原子替换并同步检查点；只重放检查点确认的连续事件前缀，忽略未确认尾部。每条事件核对代次与顺序，重建后仍按完整恢复格式验证路径、身份、移动意图及提交状态。单个记录文件上限 256 MiB，拒绝链接和特殊文件。
+
+回滚每次启动或重试先以新 UUID 写完整快照，不复用一次写入失败的代次；旧代次保留到恢复标记安全清除。回滚开始检查实际位置后，只重设一次待返回集合，逐项返回只记录尾部收缩，已经确认返回的项不再因之后的外部编辑进入恢复候选。继续读取旧 v1 单文件记录；旧撤销格式不变。恢复或提交安全收尾完成后先持久清除检查点，再尽力清理固定命名的私有日志；清理日志不涉及素材。详细取舍见 [ADR-0012](adr/0012-incremental-classification-recovery.md)。
+
 | 阶段 | 出错或停止后的行为 |
 | --- | --- |
 | 执行前检查 | 零移动；不创建新目录/恢复记录，不替换原撤销记录 |

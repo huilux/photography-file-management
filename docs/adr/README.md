@@ -15,3 +15,4 @@ ADR 记录决策原因与代价，当前行为以[功能规格](../functional-sp
 | [0009](0009-classification-purpose-groups.md) | 按用途分流与延时拍摄组 | 已接受，包含显式连续编号扩展 |
 | [0010](0010-optional-full-import-verification.md) | 导入可选的发布前完整内容校验 | 已接受 |
 | [0011](0011-local-task-reports.md) | 有界的本地导入与归类任务报告 | 已接受 |
+| [0012](0012-incremental-classification-recovery.md) | 归类计划快照与增量恢复日志 | 已接受 |

@@ -22,7 +22,7 @@
 | 浏览和扫描 | `browser.ts`、`scan.ts`、`filesystem.ts` | 即时读取；不跟随符号链接 |
 | 目录对账 | `reconcile.ts` | 只对当前计划授权的单侧或冲突文件提供清理 |
 | 素材导入 | `import-service.ts`、`import-scanner.ts`、`import-plan.ts`、`import-executor.ts`、`import-recovery.ts` | 只读来源、无覆盖复制；中断保留成功副本 |
-| 导入归类 | `classification.ts`、`sidecars.ts` | 同盘移动，日志、回滚和最近一次撤销 |
+| 导入归类 | `classification.ts`、`classification-recovery.ts`、`sidecars.ts` | 同盘移动，日志、回滚和最近一次撤销 |
 | 重复文件 | `duplicate-service.ts`、`duplicates.ts` | 分阶段内容比较；清理前与保留副本重新逐块比较 |
 | 元数据和缩略图 | `metadata.ts`、`thumbnail*.ts` | 外部工具读取、有限并发、按文件观察失效的可重建缓存 |
 | 原图和视频 | `original-image.ts`、`video-playback.ts`、`read-only-media.ts` | 按需签发只读临时地址，关闭查看后释放 |
@@ -126,7 +126,8 @@
 | `preferences.json` | 用户规则、路径及工作区偏好 | 持久设置；损坏时先备份再恢复默认值 |
 | `task-reports/` | 最近 10 份导入与归类结果快照 | 可查看/导出的历史报告，非恢复依据 |
 | `thumbnail-cache/` | 版本化的图片、RAW 内嵌图及视频海报缓存 | 可重建技术缓存 |
-| `classification-recovery.json` | 未完成归类或撤销的安全状态 | 待恢复时必须保留 |
+| `classification-recovery.json` | 归类/撤销恢复检查点（兼容旧单文件记录） | 待恢复时必须保留 |
+| `classification-journal/` | 检查点引用的计划快照与追加状态日志 | 与归类恢复检查点一并保留 |
 | `classification-undo.json` | 最近一次成功归类的撤销依据 | 不构成长期操作历史 |
 | `import-recovery-plan.json`、`import-recovery-checkpoint.json`、`import-recovery-folders.jsonl` | 未完成复制的计划、检查点和目录依据 | 用于确认并清理本任务半成品 |
 

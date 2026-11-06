@@ -28,6 +28,7 @@ npm test
 | 归类用途与编号 | 手动文件/目录/代理优先级、全局排除、延时跨目录、独立后缀序列、显式来源顺序、附属改名、跨重启撤销及原字节/mtime/权限不变。 | [classification-purpose](../tests/classification-purpose.test.ts)、[classification-purpose-ui](../tests/classification-purpose-ui.test.tsx) |
 | 归类路径和外部改动 | 多层目标、空目录清理及重建、旧记录兼容、重复目标；全量检查后目标抢占、未移动文件被编辑、路径替换均不继承旧授权。 | [classification-nested](../tests/classification-nested.test.ts)、[classification-live-changes](../tests/classification-live-changes.test.ts) |
 | 归类恢复与完成边界 | rename 后未记完成、回滚后未记返回、移动意图、损坏/矛盾记录；committed 前失败回滚，之后只补齐撤销与安全收尾。 | [classification-recovery](../tests/classification-recovery.test.ts)、[classification-finalization](../tests/classification-finalization.test.ts) |
+| 归类增量日志 | 旧格式兼容、移动意图与重建服务后恢复、回滚已返回项排除、确认前缀/损坏/代次校验、检查点发布前后失败、目录意图撤回、链接/特殊文件/大小限制；2,000 项计划与目录变化只写一次计划、检查点有界、总序列化写量受限。 | [classification-journal](../tests/classification-journal.test.ts) |
 | 执行前停止 | 等待 IPC 只读检查时立即取消，迟到成功/拒绝均不启动；撤销准备阻止并发替换，停止不建目录或安全记录，后续新任务可用。 | [classification-start-stop](../tests/classification-start-stop.test.ts) |
 | 归类页面和排序 | 来源/计划乱序失效、确认键盘、失败停止可重试、来源视口与主要操作；60 项分页、Shift 按当前顺序连续选择、失败时间单独重试及 ctime 失效。 | [classification-workspace](../tests/classification-workspace.test.tsx)、[classification-viewport](../tests/classification-viewport.test.tsx)、[classification-capture-time](../tests/classification-capture-time.test.tsx) |
 | 对账与清理 | 大小写无关主体、命名冲突与差异；主进程计划授权、已配对禁删、扫描不完整不授权、附属跟随、执行前归属变化/新增/缺失/读取不完整、批次歧义保留、部分失败、全局互斥及删除方式校验。 | [services](../tests/services.test.ts)、[reconcile-ipc](../tests/reconcile-ipc.test.ts)、[reconcile-delete](../tests/reconcile-delete.test.ts) |
