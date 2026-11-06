@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -188,4 +189,31 @@ describe('reconcile IPC plan gate', () => {
     expect(services.classification.clearPreparedPlans).toHaveBeenCalledTimes(1);
     expect(services.reconcile.clearPreparedPlans).toHaveBeenCalledTimes(1);
   });
+});
+
+
+test('tracked reconciliation IPC validates task ownership and wires progress, cancellation and invalidation', async () => {
+  const sender = Object.assign(new EventEmitter(), { mainFrame: {}, send: vi.fn() });
+  const event = { sender, senderFrame: sender.mainFrame };
+  const services = makeServices();
+  let release!: () => void;
+  let signal!: AbortSignal;
+  services.reconcile.reconcile = vi.fn(async (_request, context) => {
+    signal = context.signal;
+    context.report({ stage: 'checking', completed: 1, total: 2 });
+    await new Promise<void>(resolve => { release = resolve; });
+    return { planId: 'late' };
+  }) as never;
+  registerIpcHandlers(() => ({ webContents: sender, isDestroyed: () => false }) as never, services as never);
+  const request = { taskId: '11111111-1111-4111-8111-111111111111', directoryA: '/a', directoryB: '/b', extensionsA: ['JPG'], extensionsB: ['RAW'], sidecarExtensions: [] };
+  const run = electronMocks.handlers.get(IPC.reconcileRun)!;
+  await expect(run({ ...event, senderFrame: {} }, request)).rejects.toThrow('主窗口');
+  const result = run(event, request);
+  expect(sender.send).toHaveBeenCalledWith(IPC.preparationProgress, expect.objectContaining({ taskId: request.taskId, completed: 1 }));
+  electronMocks.handlers.get(IPC.preparationCancel)!(event, request.taskId);
+  expect(signal.aborted).toBe(true);
+  release(); await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+  expect(() => electronMocks.handlers.get(IPC.reconcileInvalidate)!({ ...event, senderFrame: {} })).toThrow('主窗口');
+  electronMocks.handlers.get(IPC.reconcileInvalidate)!(event);
+  expect(services.reconcile.clearPreparedPlans).toHaveBeenCalled();
 });

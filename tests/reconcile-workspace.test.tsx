@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ReconcileWorkspace } from '../src/renderer/screens/ReconcileWorkspace';
 import * as formatting from '../src/renderer/lib/format';
-import type { AppPreferences, PhotographyApi, ReconcileDeleteResult, ReconcileResult } from '../src/shared/contracts';
+import type { AppPreferences, PhotographyApi, PreparationProgress, ReconcileDeleteResult, ReconcileResult } from '../src/shared/contracts';
 
 const preferences: AppPreferences = {
   lastWorkspace: 'reconcile',
@@ -21,6 +21,7 @@ const result: ReconcileResult = {
   }] }], summary: { onlyA: 1, onlyB: 0, matched: 0, conflicts: 0 },
 };
 let root: Root;
+const preparationListeners = new Set<(progress: PreparationProgress) => void>();
 const deleteFiles = vi.fn();
 function button(text: string) {
   const found = [...document.querySelectorAll('button')].find((element) => element.textContent?.trim() === text);
@@ -31,9 +32,13 @@ async function click(element: HTMLElement) { await act(async () => element.click
 function radio(mode: string) { return document.querySelector<HTMLInputElement>(`input[value="${mode}"]`)!; }
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IntersectionObserver: class { observe() {} disconnect() {} } });
+  preparationListeners.clear();
   deleteFiles.mockReset().mockResolvedValue({ deletedPaths: ['/a/ONLY.JPG'], failures: [] });
   window.photography = {
     reconcile: vi.fn().mockResolvedValue(result),
+    cancelPreparation: vi.fn().mockResolvedValue(undefined),
+    invalidateReconcile: vi.fn().mockResolvedValue(undefined),
+    onPreparationProgress: vi.fn(listener => { preparationListeners.add(listener); return () => { preparationListeners.delete(listener); }; }),
     chooseDirectory: vi.fn().mockResolvedValue(null),
     updatePreferences: vi.fn().mockResolvedValue(preferences),
     reconcileDelete: deleteFiles,
@@ -564,4 +569,23 @@ test('对账结果不为视口外卡片提交缩略图任务', async () => {
   }] });
   await click(button('开始对账'));
   expect(window.photography.getThumbnail).not.toHaveBeenCalled();
+});
+
+
+test('对账主扫描显示当前进度，可取消与重试，迟到结果不能恢复清理授权', async () => {
+  let finish!: (value: ReconcileResult) => void;
+  vi.mocked(window.photography.reconcile).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(button('开始对账'));
+  const request = vi.mocked(window.photography.reconcile).mock.calls.at(-1)![0];
+  await act(async () => preparationListeners.forEach(listener => listener({ taskId: request.taskId!, stage: 'checking', completed: 32, total: 100, currentPath: '/a/32.JPG' })));
+  expect(document.querySelector('.preparation-status')?.textContent).toContain('32 / 100');
+  expect(document.querySelector('.preparation-status')?.textContent).toContain('/a/32.JPG');
+  await click(button('取消对账'));
+  expect(window.photography.cancelPreparation).toHaveBeenCalledWith(request.taskId);
+  expect(window.photography.invalidateReconcile).toHaveBeenCalled();
+  await act(async () => finish(result));
+  expect(document.querySelector('.reconcile-results')).toBeNull();
+  await click(button('开始对账'));
+  expect(document.querySelector('.reconcile-results')).not.toBeNull();
+  expect(document.querySelector('.preparation-status')).toBeNull();
 });

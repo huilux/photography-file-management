@@ -110,6 +110,7 @@ export const directoryChoiceSchema = z.object({
 
 export const reconcileRequestSchema = z
   .object({
+    taskId: z.string().uuid().optional(),
     directoryA: absolutePathSchema,
     directoryB: absolutePathSchema,
     extensionsA: nonEmptyExtensionListSchema,

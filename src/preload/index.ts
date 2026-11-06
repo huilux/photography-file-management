@@ -35,6 +35,7 @@ const api: PhotographyApi = {
   chooseDirectory: (title, defaultPath) =>
     ipcRenderer.invoke(IPC.directoryChoose, { title, defaultPath }),
   reconcile: (request) => ipcRenderer.invoke(IPC.reconcileRun, request),
+  invalidateReconcile: () => ipcRenderer.invoke(IPC.reconcileInvalidate),
   reconcileDelete: (request) => invokeFileOperation(IPC.reconcileDelete, request),
   listDirectory: (directory, sidecarExtensions) =>
     ipcRenderer.invoke(IPC.browserList, { directory, sidecarExtensions }),

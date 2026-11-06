@@ -185,9 +185,14 @@ export function registerIpcHandlers(
     };
   });
 
-  ipcMain.handle(IPC.reconcileRun, async (_event, raw: unknown) =>
-    services.reconcile.reconcile(parseOrThrow(reconcileRequestSchema, raw)),
-  );
+  ipcMain.handle(IPC.reconcileRun, (event, raw: unknown) => {
+    const request = parseOrThrow(reconcileRequestSchema, raw);
+    return preparations.run(event, request.taskId, task => task ? services.reconcile.reconcile(request, task) : services.reconcile.reconcile(request));
+  });
+  ipcMain.handle(IPC.reconcileInvalidate, (event, raw: unknown) => {
+    assertMaintenanceRequest(event, raw);
+    services.reconcile.clearPreparedPlans();
+  });
   ipcMain.handle(IPC.reconcileDelete, async (_event, raw: unknown) => {
     const request = parseOrThrow(reconcileDeleteRequestSchema, raw);
     return services.reconcile.delete(request, async (filePath) => {

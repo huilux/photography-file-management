@@ -65,6 +65,7 @@ export async function readDirectFiles(
   directory: string,
   sidecarExtensions: readonly string[] = DEFAULT_SIDECAR_EXTENSIONS,
   signal?: AbortSignal,
+  onProgress?: (completed: number, total: number, currentPath?: string) => void,
 ): Promise<{ files: FileDescriptor[]; warnings: ScanWarning[] }> {
   signal?.throwIfAborted();
   await assertRealDirectory(directory);
@@ -72,6 +73,7 @@ export async function readDirectFiles(
   const entries = await fs.readdir(directory, { withFileTypes: true });
   const files: FileDescriptor[] = [];
   const warnings: ScanWarning[] = [];
+  onProgress?.(0, entries.length, directory);
 
   for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
     signal?.throwIfAborted();
@@ -94,6 +96,8 @@ export async function readDirectFiles(
         });
       }
     }));
+    onProgress?.(Math.min(start + FILE_STAT_BATCH_SIZE, entries.length), entries.length,
+      path.join(directory, entries[Math.min(start + FILE_STAT_BATCH_SIZE, entries.length) - 1].name));
   }
 
   signal?.throwIfAborted();

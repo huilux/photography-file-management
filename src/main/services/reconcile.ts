@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
 import path from 'node:path';
 import type {
   FileDescriptor,
@@ -22,6 +23,7 @@ import {
 } from './filesystem';
 import { FileOperationLock } from './file-operation-lock';
 import { matchSidecars, type SidecarOwnership } from './sidecars';
+import type { PreparationContext } from './preparation';
 
 interface PreparedReconcilePlan {
   sidecarExtensions: string[];
@@ -111,6 +113,7 @@ function resultFromFiles(
 
 export class ReconcileService {
   private readonly preparedPlans = new Map<string, PreparedReconcilePlan>();
+  private scanController: AbortController | null = null;
 
   constructor(
     private readonly operationLock: FileOperationLock = new FileOperationLock(),
@@ -118,50 +121,76 @@ export class ReconcileService {
   ) {}
 
   clearPreparedPlans(): void {
+    this.scanController?.abort();
     this.preparedPlans.clear();
   }
 
-  async reconcile(request: ReconcileRequest): Promise<ReconcileResult> {
-    this.preparedPlans.clear();
-    const [scanA, scanB] = await Promise.all([
-      this.readDirectory(request.directoryA, request.sidecarExtensions),
-      this.readDirectory(request.directoryB, request.sidecarExtensions),
-    ]);
-    const warnings = [...scanA.warnings, ...scanB.warnings];
-    if (warnings.length > 0) {
-      throw new Error(
-        `目录扫描不完整：${warnings
-          .map((warning) => `${warning.path}（${warning.reason}）`)
-          .join('；')}`,
+  async reconcile(request: ReconcileRequest, task?: PreparationContext): Promise<ReconcileResult> {
+    this.clearPreparedPlans();
+    const controller = new AbortController();
+    this.scanController = controller;
+    const signal = task ? AbortSignal.any([controller.signal, task.signal]) : controller.signal;
+    const scans: Array<{ completed: number; total: number } | undefined> = [];
+    const progress = (side: number) => (completed: number, total: number, currentPath?: string) => {
+      signal.throwIfAborted();
+      scans[side] = { completed, total };
+      task?.report({ stage: 'checking', completed: (scans[0]?.completed ?? 0) + (scans[1]?.completed ?? 0),
+        total: scans[0] && scans[1] ? scans[0].total + scans[1].total : null, currentPath });
+    };
+    try {
+      signal.throwIfAborted();
+      task?.report({ stage: 'listing', completed: 0, total: null, currentPath: request.directoryA });
+      const [scanA, scanB] = await Promise.all([
+        this.readDirectory(request.directoryA, request.sidecarExtensions, signal, progress(0)),
+        this.readDirectory(request.directoryB, request.sidecarExtensions, signal, progress(1)),
+      ]);
+      signal.throwIfAborted();
+      const warnings = [...scanA.warnings, ...scanB.warnings];
+      if (warnings.length > 0) {
+        throw new Error(
+          `目录扫描不完整：${warnings
+            .map((warning) => `${warning.path}（${warning.reason}）`)
+            .join('；')}`,
+        );
+      }
+      const filesA = scanA.files;
+      const filesB = scanB.files;
+      const planId = randomUUID();
+      const result = resultFromFiles(request, filesA, filesB, planId);
+      task?.report({ stage: 'finalizing', completed: 0, total: result.rows.length });
+      await setImmediate();
+      signal.throwIfAborted();
+      const ownershipA = matchSidecars(filesA, request.sidecarExtensions);
+      const ownershipB = matchSidecars(filesB, request.sidecarExtensions);
+      const files = new Map(
+        result.rows
+          .filter((row) => row.status !== 'matched')
+          .flatMap((row) => [...row.filesA, ...row.filesB])
+          .map((file) => {
+            const ownership = isDirectChild(request.directoryA, file.path) ? ownershipA : ownershipB;
+            return [
+              file.path,
+              {
+                file,
+                sidecars: ownership.attached.get(file.path) ?? [],
+                possibleSidecars: ownership.ambiguous.get(file.path) ?? [],
+              },
+            ] as const;
+          }),
       );
+      await setImmediate();
+      signal.throwIfAborted();
+      task?.report({ stage: 'finalizing', completed: result.rows.length, total: result.rows.length });
+      signal.throwIfAborted();
+      this.preparedPlans.set(planId, {
+        files,
+        sidecarExtensions: [...request.sidecarExtensions],
+      });
+      return result;
+    } finally {
+      controller.abort();
+      if (this.scanController === controller) this.scanController = null;
     }
-    const filesA = scanA.files;
-    const filesB = scanB.files;
-    const planId = randomUUID();
-    const result = resultFromFiles(request, filesA, filesB, planId);
-    const ownershipA = matchSidecars(filesA, request.sidecarExtensions);
-    const ownershipB = matchSidecars(filesB, request.sidecarExtensions);
-    const files = new Map(
-      result.rows
-        .filter((row) => row.status !== 'matched')
-        .flatMap((row) => [...row.filesA, ...row.filesB])
-        .map((file) => {
-          const ownership = isDirectChild(request.directoryA, file.path) ? ownershipA : ownershipB;
-          return [
-            file.path,
-            {
-              file,
-              sidecars: ownership.attached.get(file.path) ?? [],
-              possibleSidecars: ownership.ambiguous.get(file.path) ?? [],
-            },
-          ] as const;
-        }),
-    );
-    this.preparedPlans.set(planId, {
-      files,
-      sidecarExtensions: [...request.sidecarExtensions],
-    });
-    return result;
   }
 
   async delete(

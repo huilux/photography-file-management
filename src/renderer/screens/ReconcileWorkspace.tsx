@@ -42,6 +42,8 @@ import { fileReadKey } from '../lib/metadata-file-info';
 import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
 import { PreviewPanel, initialCompareView, type CompareView } from '../components/PreviewPanel';
 import { DirectoryExtensions } from '../components/DirectoryExtensions';
+import { PreparationStatus } from '../components/PreparationStatus';
+import { usePreparationTask } from '../lib/usePreparationTask';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
   errorMessage,
@@ -574,9 +576,12 @@ export function ReconcileWorkspace({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const reconcileGeneration = useRef(0);
+  const preparation = usePreparationTask();
 
   function invalidateReconcile() {
     reconcileGeneration.current += 1;
+    void preparation.cancel().catch(() => undefined);
+    void window.photography.invalidateReconcile?.().catch(() => undefined);
     setResult(null);
     setCheckedPaths(new Set());
     setPreviewRow(null);
@@ -585,6 +590,14 @@ export function ReconcileWorkspace({
     setLoading(false);
     setError('');
   }
+
+  useEffect(() => {
+    invalidateReconcile();
+    return () => {
+      reconcileGeneration.current += 1;
+      void window.photography.invalidateReconcile?.().catch(() => undefined);
+    };
+  }, [JSON.stringify(preferences.sidecarExtensions)]);
 
   async function choose(side: 'A' | 'B') {
     if (deleting) return;
@@ -708,6 +721,7 @@ export function ReconcileWorkspace({
       return;
     }
     const generation = ++reconcileGeneration.current;
+    const taskId = preparation.start();
     setLoading(true);
     setResult(null);
     setCheckedPaths(new Set());
@@ -716,13 +730,14 @@ export function ReconcileWorkspace({
     setDeletionNotice(null);
     try {
       const nextResult = await window.photography.reconcile({
+        taskId,
         directoryA,
         directoryB,
         extensionsA: nextA,
         extensionsB: nextB,
         sidecarExtensions: preferences.sidecarExtensions,
       });
-      if (generation !== reconcileGeneration.current) return;
+      if (generation !== reconcileGeneration.current || !preparation.isCurrent(taskId)) return;
       setResult(nextResult);
       setSetupExpanded(false);
       const firstDifference = nextResult.rows.find((row) => row.status !== 'matched');
@@ -746,6 +761,7 @@ export function ReconcileWorkspace({
       if (generation === reconcileGeneration.current) setError(errorMessage(caught));
     } finally {
       if (generation === reconcileGeneration.current) setLoading(false);
+      preparation.finish(taskId);
     }
   }
 
@@ -823,6 +839,8 @@ export function ReconcileWorkspace({
             onBusy={(busy) => setExtensionBusy((current) => ({ ...current, B: busy }))} />
         </div>
       </div>
+
+      {loading ? <PreparationStatus label="正在对账" progress={preparation.progress} cancelLabel="取消对账" onCancel={invalidateReconcile} /> : null}
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {deletionNotice && !error ? (

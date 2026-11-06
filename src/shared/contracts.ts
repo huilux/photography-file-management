@@ -49,6 +49,7 @@ export interface FileDescriptor {
 export type ReconcileStatus = 'matched' | 'only-a' | 'only-b' | 'conflict';
 
 export interface ReconcileRequest {
+  taskId?: string;
   directoryA: string;
   directoryB: string;
   extensionsA: string[];
@@ -685,6 +686,7 @@ export interface PhotographyApi {
   updatePreferences(patch: PreferencesPatch): Promise<AppPreferences>;
   chooseDirectory(title: string, defaultPath?: string): Promise<DirectoryChoice | null>;
   reconcile(request: ReconcileRequest): Promise<ReconcileResult>;
+  invalidateReconcile(): Promise<void>;
   reconcileDelete(request: ReconcileDeleteRequest): Promise<ReconcileDeleteResult>;
   listDirectory(directory: string, sidecarExtensions: string[]): Promise<DirectoryListing>;
   cancelThumbnail(requestId: string): Promise<void>;

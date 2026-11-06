@@ -476,3 +476,53 @@ describe('ReconcileService deletion plans', () => {
     await expect(fs.readFile(sidecar, 'utf8')).resolves.toBe('after with different size');
   });
 });
+
+test.each(['invalidate', 'supersede'])('%s aborts an in-flight reconciliation before it can publish cleanup authorization', async change => {
+  const a = await makeTemporaryDirectory('late-a'), b = await makeTemporaryDirectory('late-b');
+  const photo = await writeFixture(a, 'ONLY.JPG');
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  const service = new ReconcileService(new FileOperationLock(), async (...args) => {
+    if (++reads <= 2) await gate;
+    return readDirectFiles(...args);
+  });
+  const request = { directoryA: a, directoryB: b, extensionsA: ['JPG'], extensionsB: ['RAW'], sidecarExtensions: [] };
+  const pending = service.reconcile(request);
+  const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  if (change === 'invalidate') service.clearPreparedPlans();
+  const current = change === 'supersede' ? await service.reconcile(request) : null;
+  release(); await rejected;
+  if (current) {
+    const calls: string[] = [];
+    await service.delete({ planId: current.planId, paths: [photo] }, async p => { calls.push(p); });
+    expect(calls).toEqual([photo]);
+  }
+  expect(await fs.readFile(photo, 'utf8')).toBe('ONLY.JPG');
+});
+
+test('reconciliation reports bounded directory progress and cancellation returns no partial plan', async () => {
+  const a = await makeTemporaryDirectory('cancel-a'), b = await makeTemporaryDirectory('cancel-b');
+  await Promise.all(Array.from({ length: 100 }, (_, index) => writeFixture(a, `${index}.JPG`)));
+  const service = new ReconcileService();
+  const request = { directoryA: a, directoryB: b, extensionsA: ['JPG'], extensionsB: ['RAW'], sidecarExtensions: [] };
+  const previous = await service.reconcile(request);
+  const controller = new AbortController(); let completed = 0;
+  await expect(service.reconcile(request, { signal: controller.signal, report: progress => {
+    if (progress.stage === 'checking' && progress.completed > 0) { completed = progress.completed; controller.abort(); }
+  } })).rejects.toMatchObject({ name: 'AbortError' });
+  expect(completed).toBeGreaterThan(0); expect(completed).toBeLessThanOrEqual(32);
+  await expect(service.delete({ planId: previous.planId, paths: [path.join(a, '0.JPG')] }, async () => { throw new Error('must not delete'); })).rejects.toThrow('失效');
+  expect((await fs.readdir(a)).length).toBe(100);
+  expect((await service.reconcile(request)).summary.onlyA).toBe(100);
+});
+
+test('cancellation at the final publication boundary prevents reconciliation authorization', async () => {
+  const a = await makeTemporaryDirectory('publish-a'), b = await makeTemporaryDirectory('publish-b');
+  await writeFixture(a, 'ONLY.JPG');
+  const controller = new AbortController();
+  await expect(new ReconcileService().reconcile({ directoryA: a, directoryB: b, extensionsA: ['JPG'], extensionsB: ['RAW'], sidecarExtensions: [] }, {
+    signal: controller.signal, report: progress => { if (progress.stage === 'finalizing' && progress.completed === progress.total) controller.abort(); },
+  })).rejects.toMatchObject({ name: 'AbortError' });
+  expect(await fs.readdir(a)).toEqual(['ONLY.JPG']);
+});
