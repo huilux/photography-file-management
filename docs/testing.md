@@ -21,6 +21,7 @@ npm test
 | 全局互斥与门禁 | 取锁后检查恢复；归类恢复先于导入；拒绝并发写和越过恢复页的 IPC。 | [file-operation-lock](../tests/file-operation-lock.test.ts)、[recovery-write-gate](../tests/recovery-write-gate.test.ts)、[import-ipc-gate](../tests/import-ipc-gate.test.ts) |
 | 导入扫描与句柄 | 普通文件、隐藏与符号链接、动态后缀、扫描取消；仅完整且当前的快照可生成计划，旧扫描与计划回包失效。 | [import-scanner](../tests/import-scanner.test.ts)、[import-contracts](../tests/import-contracts.test.ts)、[import-service](../tests/import-service.test.ts) |
 | 导入选择与图库 | 格式/子树/单文件独立三态、同主体不联动、分组虚拟行及预览不改变勾选。 | [import-selection](../tests/import-selection.test.ts)、[import-gallery](../tests/import-gallery.test.tsx) |
+| 准备任务进度与取消 | 归属/主框架导航/退出、失败后中止并行读取、目录批次停止、大文件比较按字节取消、取消计划不授权、取消重试及迟到进度/结果过滤。 | [preparation-tasks](../tests/preparation-tasks.test.ts)、[preparation-cancellation](../tests/preparation-cancellation.test.ts)、[preparation-ui](../tests/preparation-ui.test.tsx) |
 | 导入路径与计划 | 绝对路径、双向包含、路径逃逸、身份变化、空间/硬链接失败；仅同路径同大小目标哈希，冲突阻止全计划。 | [import-path-step](../tests/import-path-step.test.tsx)、[import-plan](../tests/import-plan.test.ts) |
 | 复制执行 | 字节与 mtime、来源不变、排他发布；执行前停止（含全跳过计划）、外部目标抢占、分块停止、写入及同步失败；完整校验空文件/多块读取、同大小损坏、来源保留 mtime 的修改、校验中停止。 | [import-executor](../tests/import-executor.test.ts) |
 | 导入恢复 | 半成品、已发布硬链接、丢失/替换目标、根或父目录变化、日志损坏；只清理有依据对象，成功副本保留，来源可离线。 | [import-recovery](../tests/import-recovery.test.ts) |

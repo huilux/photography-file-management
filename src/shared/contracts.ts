@@ -238,7 +238,18 @@ export type ImportScanEvent =
 
 export type ImportVerificationMode = 'size' | 'sha256';
 
+export interface PreparationProgress {
+  taskId: string;
+  stage: 'listing' | 'checking' | 'hashing' | 'finalizing';
+  completed: number;
+  total: number | null;
+  currentPath?: string;
+  bytesRead?: number;
+  totalBytes?: number;
+}
+
 export interface ImportPlanRequest {
+  taskId?: string;
   scanId: string;
   destinationRoot: string;
   selectedFileIds: string[];
@@ -323,6 +334,7 @@ export interface ImportRecoveryResult {
 }
 
 export interface DetectExtensionsRequest {
+  taskId?: string;
   root: string;
   recursive: boolean;
   includeHidden: boolean;
@@ -342,6 +354,7 @@ export interface SourceFolderNode {
 }
 
 export interface ScanSourceFoldersRequest {
+  taskId?: string;
   root: string;
   includeHidden?: boolean;
 }
@@ -449,6 +462,7 @@ export interface ClassificationExclusion {
 }
 
 export interface ClassificationPlanRequest {
+  taskId?: string;
   includeRootFiles?: boolean;
   exclusions?: ClassificationExclusion[];
   root: string;
@@ -688,6 +702,8 @@ export interface PhotographyApi {
   releaseOriginal(url: string): Promise<void>;
   openVideo(request: VideoPlaybackRequest): Promise<string>;
   releaseVideo(url: string): Promise<void>;
+  cancelPreparation(taskId: string): Promise<void>;
+  onPreparationProgress(listener: (progress: PreparationProgress) => void): () => void;
   detectExtensions(request: DetectExtensionsRequest): Promise<DetectExtensionsResult>;
   scanSourceFolders(request: ScanSourceFoldersRequest): Promise<ScanSourceFoldersResult>;
   scanDuplicates(request: DuplicateScanStartRequest): Promise<DuplicateScanResult>;

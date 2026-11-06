@@ -24,6 +24,8 @@ export const IPC = {
   originalRelease: 'original:release',
   videoOpen: 'video:open',
   videoRelease: 'video:release',
+  preparationCancel: 'preparation:cancel',
+  preparationProgress: 'preparation:progress',
   extensionsDetect: 'extensions:detect',
   classificationScanSourceFolders: 'classification:scan-source-folders',
   duplicatesScan: 'duplicates:scan',

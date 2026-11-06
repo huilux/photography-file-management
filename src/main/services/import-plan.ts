@@ -1,3 +1,4 @@
+import type { PreparationContext } from './preparation';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import type { Stats } from 'node:fs';
@@ -16,7 +17,8 @@ import { identitiesEqual, identityFromStats, isWithin, naturalCollator } from '.
 import type { ImportSourceSnapshot } from './import-scanner';
 
 export interface ImportPlanDependencies {
-  hashFile(filePath: string): Promise<string>;
+  preparation?: PreparationContext;
+  hashFile(filePath: string, signal?: AbortSignal, onBytes?: (bytes: number) => void): Promise<string>;
   freeBytes(directory: string): Promise<number>;
   probeHardLinks(directory: string): Promise<boolean>;
   now(): string;
@@ -61,9 +63,13 @@ const nodeValidationDependencies: ImportPlanValidationDependencies = {
   probeHardLinks,
 };
 
-export async function hashFile(filePath: string): Promise<string> {
+export async function hashFile(filePath: string, signal?: AbortSignal, onBytes?: (bytes: number) => void): Promise<string> {
+  signal?.throwIfAborted();
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk as Buffer);
+  for await (const chunk of createReadStream(filePath, { signal })) {
+    signal?.throwIfAborted(); hash.update(chunk as Buffer); onBytes?.(Buffer.byteLength(chunk));
+  }
+  signal?.throwIfAborted();
   return hash.digest('hex');
 }
 
@@ -156,15 +162,18 @@ async function selectedFileIsSafe(sourceRoot: string, file: ImportSourceFile): P
   }
 }
 
-async function plannedFolders(destinationRoot: string, entries: readonly ImportPlanEntry[]): Promise<string[]> {
+async function plannedFolders(destinationRoot: string, entries: readonly ImportPlanEntry[], signal?: AbortSignal): Promise<string[]> {
   const folders = new Set<string>();
   for (const entry of entries) {
+    signal?.throwIfAborted();
     if (entry.action !== 'copy') continue;
     let folder = path.dirname(entry.target);
     while (folder !== destinationRoot) {
+      signal?.throwIfAborted();
       try {
         await fs.lstat(folder);
       } catch (error) {
+        signal?.throwIfAborted();
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') folders.add(folder);
       }
       const parent = path.dirname(folder);
@@ -196,6 +205,8 @@ export async function buildImportPlan(
   overrides: Partial<ImportPlanDependencies> = {},
 ): Promise<ImportPlan> {
   const deps = { ...nodeDependencies, ...overrides };
+  const task = overrides.preparation;
+  task?.signal.throwIfAborted();
   const issues: ImportIssue[] = [];
   const entries: ImportPlanEntry[] = [];
   if (request.verification !== undefined && request.verification !== 'size' && request.verification !== 'sha256') {
@@ -232,7 +243,9 @@ export async function buildImportPlan(
   }
 
   const fileIds = Array.isArray(request.selectedFileIds) ? request.selectedFileIds : [];
-  for (const fileId of fileIds) {
+  for (const [index, fileId] of fileIds.entries()) {
+    task?.signal.throwIfAborted();
+    task?.report({ stage: 'checking', completed: index, total: fileIds.length, currentPath: fileId });
     if (!safeRelativePath(fileId)) {
       issues.push(issue('invalid-selection', '选择包含不安全的相对路径', String(fileId)));
       continue;
@@ -273,10 +286,14 @@ export async function buildImportPlan(
           action = 'conflict';
           issues.push(issue('target-conflict', '目标文件大小不同，不能覆盖', target));
         } else {
+          let bytesRead = 0;
+          const onBytes = (bytes: number) => task?.report({ stage: 'hashing', completed: index, total: fileIds.length, currentPath: source, bytesRead: bytesRead += bytes, totalBytes: sourceFileStats.size * 2 });
+          task?.report({ stage: 'hashing', completed: index, total: fileIds.length, currentPath: source, bytesRead: 0, totalBytes: sourceFileStats.size * 2 });
           const [sourceHash, targetHash] = await Promise.all([
-            deps.hashFile(source),
-            deps.hashFile(target),
+            deps.hashFile(source, task?.signal, onBytes),
+            deps.hashFile(target, task?.signal, onBytes),
           ]);
+          task?.signal.throwIfAborted();
           if (sourceHash === targetHash) {
             action = 'skip-identical';
           } else {
@@ -298,6 +315,8 @@ export async function buildImportPlan(
     });
   }
 
+  task?.signal.throwIfAborted();
+  task?.report({ stage: 'finalizing', completed: fileIds.length, total: fileIds.length });
   entries.sort((left, right) => naturalCollator.compare(left.relativePath, right.relativePath));
   const copyEntries = entries.filter((entry) => entry.action === 'copy');
   const copyBytes = copyEntries
@@ -306,6 +325,7 @@ export async function buildImportPlan(
     if (copyBytes > 0 && await deps.freeBytes(destinationRoot) < copyBytes) {
       issues.push(issue('insufficient-space', '目标文件系统可用空间不足', destinationRoot));
     }
+    task?.signal.throwIfAborted();
     if (!await deps.probeHardLinks(destinationRoot)) {
       issues.push(issue('hardlink-unsupported', '目标文件系统不支持所需的硬链接操作', destinationRoot));
     }
@@ -323,10 +343,11 @@ export async function buildImportPlan(
     createdAt: deps.now(),
     verification: request.verification ?? 'size',
     entries,
-    foldersToCreate: await plannedFolders(destinationRoot, entries),
+    foldersToCreate: await plannedFolders(destinationRoot, entries, task?.signal),
     issues,
     summary: summaryFor(entries, issues),
   });
+  task?.signal.throwIfAborted();
   if (sourceStats && finalDestinationStats) {
     rootIdentities.set(plan, {
       source: identityFromStats(sourceStats),

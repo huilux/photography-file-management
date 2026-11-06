@@ -1,3 +1,5 @@
+import { usePreparationTask } from '../lib/usePreparationTask';
+import { PreparationStatus } from '../components/PreparationStatus';
 import { useClassificationViewport } from '../lib/useClassificationViewport';
 import { TaskReportAction } from '../components/TaskReportDialog';
 import { ClassificationPurposeEditor } from '../components/ClassificationPurposeEditor';
@@ -304,6 +306,8 @@ export function ClassificationWorkspace({
   const [undo, setUndo] = useState<UndoSummary>({ available: false });
   const [progress, setProgress] = useState<ClassificationProgress | null>(null);
   const [execution, setExecution] = useState<ClassificationExecutionResult | null>(null);
+  const sourcePreparation = usePreparationTask();
+  const planPreparation = usePreparationTask();
   const [detecting, setDetecting] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [executing, setExecuting] = useState(false);
@@ -343,6 +347,8 @@ export function ClassificationWorkspace({
 
   const loadRoot = useCallback(async (directory: string) => {
     const generation = ++rootScanGeneration.current;
+    const taskId = sourcePreparation.start();
+    void planPreparation.cancel().catch(() => undefined);
     planGeneration.current += 1;
     setDetecting(true);
     setPlan(null);
@@ -352,10 +358,11 @@ export function ClassificationWorkspace({
     setError('');
     try {
       const scan = await window.photography.scanSourceFolders({
+        taskId,
         root: directory,
         includeHidden: false,
       });
-      if (generation !== rootScanGeneration.current) return;
+      if (!sourcePreparation.isCurrent(taskId) || generation !== rootScanGeneration.current) return;
       setRoot(directory);
       setActiveFolder(directory);
       setAssignments([]);
@@ -372,11 +379,12 @@ export function ClassificationWorkspace({
       setPlan(null);
       setStep(1);
     } catch (caught) {
-      if (generation === rootScanGeneration.current) setError(`无法读取所选素材目录：${errorMessage(caught)}`);
+      if (sourcePreparation.isCurrent(taskId) && generation === rootScanGeneration.current) setError(`无法读取所选素材目录：${errorMessage(caught)}`);
     } finally {
       if (generation === rootScanGeneration.current) setDetecting(false);
+      sourcePreparation.finish(taskId);
     }
-  }, []);
+  }, [sourcePreparation.start, sourcePreparation.isCurrent, sourcePreparation.finish, planPreparation.cancel]);
 
   useEffect(() => {
     let active = true;
@@ -436,12 +444,14 @@ export function ClassificationWorkspace({
 
   async function buildPlan(nextResolutions = resolutions) {
     const generation = ++planGeneration.current;
+    const taskId = planPreparation.start();
     setPlanning(true);
     setPlan(null);
     setStep(2);
     setError('');
     try {
       const next = await window.photography.createClassificationPlan({
+        taskId,
         root,
         rules,
         sidecarExtensions: preferences.sidecarExtensions,
@@ -450,13 +460,14 @@ export function ClassificationWorkspace({
         keepEmptySourceFolders,
         assignments, timeLapseGroups, purposeConfig, includeRootFiles, exclusions,
       });
-      if (generation !== planGeneration.current) return;
+      if (!planPreparation.isCurrent(taskId) || generation !== planGeneration.current) return;
       setPlan(next);
       setStep(3);
     } catch (caught) {
-      if (generation === planGeneration.current) setError(errorMessage(caught));
+      if (planPreparation.isCurrent(taskId) && generation === planGeneration.current) setError(errorMessage(caught));
     } finally {
       if (generation === planGeneration.current) setPlanning(false);
+      planPreparation.finish(taskId);
     }
   }
 
@@ -721,7 +732,10 @@ export function ClassificationWorkspace({
             <PathPicker label="素材目录" path={root} onChoose={() => void chooseRoot()} />
           ) : null}
           {detecting ? (
-            <div className="classification-detecting"><Spinner label="正在扫描来源结构" /></div>
+            <div className="classification-detecting"><PreparationStatus label="来源结构预扫描" progress={sourcePreparation.progress} onCancel={() => {
+              rootScanGeneration.current += 1; setDetecting(false);
+              void sourcePreparation.cancel().catch(cause => setError(errorMessage(cause)));
+            }} /></div>
           ) : root ? (
             <>
               <div ref={workbenchRef} className="classification-purpose-layout"><div className="source-selection">
@@ -814,7 +828,10 @@ export function ClassificationWorkspace({
       ) : null}
 
       {step === 2 && planning ? (
-        <div className="classification-stage classification-detecting"><Spinner label="生成移动计划，正在核对来源与目标" /></div>
+        <div className="classification-stage classification-detecting"><PreparationStatus label="生成移动计划" progress={planPreparation.progress} onCancel={() => {
+          planGeneration.current += 1; setPlanning(false);
+          void planPreparation.cancel().catch(cause => setError(errorMessage(cause)));
+        }} /></div>
       ) : step === 2 ? (
         <div className="classification-stage classification-rules-stage">
           <div className="stage-heading">

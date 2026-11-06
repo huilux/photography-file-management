@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   ClassificationProgress,
+  PreparationProgress,
   DuplicateScanProgress,
   ImportProgress,
   ImportScanEvent,
@@ -57,6 +58,12 @@ const api: PhotographyApi = {
   releaseOriginal: (url) => ipcRenderer.invoke(IPC.originalRelease, url),
   openVideo: (request) => ipcRenderer.invoke(IPC.videoOpen, request),
   releaseVideo: (url) => ipcRenderer.invoke(IPC.videoRelease, url),
+  cancelPreparation: (taskId) => ipcRenderer.invoke(IPC.preparationCancel, taskId),
+  onPreparationProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: PreparationProgress) => listener(progress);
+    ipcRenderer.on(IPC.preparationProgress, handler);
+    return () => ipcRenderer.removeListener(IPC.preparationProgress, handler);
+  },
   detectExtensions: (request) => ipcRenderer.invoke(IPC.extensionsDetect, request),
   scanSourceFolders: (request) =>
     ipcRenderer.invoke(IPC.classificationScanSourceFolders, request),

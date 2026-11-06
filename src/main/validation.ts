@@ -145,6 +145,7 @@ export const metadataRequestSchema = z.object({ path: absolutePathSchema }).stri
 
 export const detectExtensionsSchema = z
   .object({
+    taskId: z.string().uuid().optional(),
     root: absolutePathSchema,
     recursive: z.boolean(),
     includeHidden: z.boolean(),
@@ -176,6 +177,7 @@ export const duplicateTrashSchema = z.object({
 
 export const classificationPlanRequestSchema = z
   .object({
+    taskId: z.string().uuid().optional(),
     includeRootFiles: z.boolean().default(true),
     exclusions: z.array(z.object({ path: absolutePathSchema, extensions: extensionListSchema }).strict()).max(1024).optional(),
     root: absolutePathSchema,
@@ -199,6 +201,7 @@ export const classificationPlanRequestSchema = z
 
 export const scanSourceFoldersSchema = z
   .object({
+    taskId: z.string().uuid().optional(),
     root: absolutePathSchema,
     includeHidden: z.boolean().default(false),
   })
@@ -219,6 +222,7 @@ export const importScanStartSchema = z.object({
 export const importScanCancelSchema = z.string().uuid();
 
 export const importPlanRequestSchema = z.object({
+    taskId: z.string().uuid().optional(),
   scanId: z.string().uuid(),
   destinationRoot: absolutePathSchema,
   selectedFileIds: z.array(importFileIdSchema).min(1).max(20_000)

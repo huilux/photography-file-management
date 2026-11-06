@@ -1,3 +1,5 @@
+import { usePreparationTask } from '../lib/usePreparationTask';
+import { PreparationStatus } from '../components/PreparationStatus';
 import {
   AlertTriangle,
   Check,
@@ -110,6 +112,7 @@ export function DuplicatesWorkspace({
   const [sort, setSort] = useState<DuplicateSort>('waste');
   const [page, setPage] = useState(0);
   const paginationRef = useRef<HTMLElement>(null);
+  const preparation = usePreparationTask();
   const [detecting, setDetecting] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -165,6 +168,7 @@ export function DuplicatesWorkspace({
 
   async function detect(directory: string, hidden = includeHidden, preserveSelection = false) {
     const generation = ++detectGeneration.current;
+    const taskId = preparation.start();
     const preferredExtensions = preserveSelection
       ? selectedExtensions
       : preferences.duplicates.extensions;
@@ -175,11 +179,12 @@ export function DuplicatesWorkspace({
     setError('');
     try {
       const detection = await window.photography.detectExtensions({
+        taskId,
         root: directory,
         recursive: true,
         includeHidden: hidden,
       });
-      if (generation !== detectGeneration.current) return;
+      if (!preparation.isCurrent(taskId) || generation !== detectGeneration.current) return;
       setAvailable(detection.extensions.filter((item) => item.extension !== '（无后缀）'));
       setDetectionWarnings(detection.warnings);
       const availableSet = new Set(detection.extensions.map((item) => item.extension));
@@ -194,9 +199,10 @@ export function DuplicatesWorkspace({
               .map((item) => item.extension),
       );
     } catch (caught) {
-      if (generation === detectGeneration.current) setError(errorMessage(caught));
+      if (preparation.isCurrent(taskId) && generation === detectGeneration.current) setError(errorMessage(caught));
     } finally {
       if (generation === detectGeneration.current) setDetecting(false);
+      preparation.finish(taskId);
     }
   }
 
@@ -467,10 +473,14 @@ export function DuplicatesWorkspace({
           <div className="duplicates-extensions">
             <div className="duplicates-extensions__heading">
               <span className="field-label">参与后缀</span>
+              {root && !detecting ? <Button tone="quiet" disabled={scanning || trashing} onClick={() => void detect(root)}>重新统计后缀</Button> : null}
               {!detecting && available.length > 0 ? <small>已选 {selectedExtensions.length} / {available.length} 种</small> : null}
             </div>
             {detecting ? (
-              <Spinner label="统计后缀" />
+              <PreparationStatus label="后缀预扫描" progress={preparation.progress} onCancel={() => {
+                detectGeneration.current += 1; setDetecting(false);
+                void preparation.cancel().catch(cause => setError(errorMessage(cause)));
+              }} />
             ) : available.length > 0 ? (
               <div className="extension-checks">
                 {available.map((item) => (

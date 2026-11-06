@@ -1163,7 +1163,7 @@ describe('mounted-media import workspace', () => {
     await click(checkbox('选择文件 stem.JPG'));
     await click(button('检查复制计划'));
 
-    expect(api.createImportPlan).toHaveBeenCalledWith({
+    expect(api.createImportPlan).toHaveBeenCalledWith({ taskId: expect.any(String),
       scanId,
       destinationRoot: '/photos/2026-08-25-shoot',
       selectedFileIds: ['A/clip.MP4', 'A/sub/stem.RW2', 'A/sub/stem.JPG'],
@@ -1503,7 +1503,7 @@ describe('mounted-media import workspace', () => {
       await Promise.resolve();
     });
     expect(api.scanSourceFolders).toHaveBeenCalledTimes(1);
-    expect(api.scanSourceFolders).toHaveBeenCalledWith({
+    expect(api.scanSourceFolders).toHaveBeenCalledWith({ taskId: expect.any(String),
       root: '/photos/one-shot-handoff',
       includeHidden: false,
     });

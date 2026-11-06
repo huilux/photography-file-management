@@ -326,7 +326,7 @@ test('目录后缀以标签多选，对账完成自动收起设置', async () =>
   window.photography.chooseDirectory = vi.fn().mockResolvedValue({ path: '/new', name: 'new' });
   vi.mocked(window.photography.detectExtensions).mockResolvedValue({ extensions: [{ extension: 'JPG', count: 5 }, { extension: 'NEF', count: 2 }, { extension: 'XMP', count: 3 }], warnings: [] });
   await click(document.querySelector<HTMLButtonElement>('.reconcile-side .path-picker button')!);
-  expect(window.photography.detectExtensions).toHaveBeenCalledWith({ root: '/new', recursive: false, includeHidden: false });
+  expect(window.photography.detectExtensions).toHaveBeenCalledWith({ taskId: expect.any(String), root: '/new', recursive: false, includeHidden: false });
   const jpg = document.querySelector<HTMLButtonElement>('button[aria-label="目录 A 参与 JPG"]')!;
   const nef = document.querySelector<HTMLButtonElement>('button[aria-label="目录 A 参与 NEF"]')!;
   expect(jpg.getAttribute('aria-pressed')).toBe('true');

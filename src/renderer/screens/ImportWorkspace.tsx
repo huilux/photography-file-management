@@ -1,3 +1,5 @@
+import { usePreparationTask } from '../lib/usePreparationTask';
+import { PreparationStatus } from '../components/PreparationStatus';
 import { ArrowRight, ChevronDown, ChevronUp, HardDriveDownload } from 'lucide-react';
 import {
   useEffect,
@@ -138,6 +140,7 @@ export function ImportWorkspace({
   onExecutionStateChange: (executing: boolean) => void;
   onImportRecoveryChange: (summary: ImportRecoverySummary) => void;
 }) {
+  const preparation = usePreparationTask();
   const [state, dispatch] = useReducer(workspaceReducer, initialState);
   const [sourceRoot, setSourceRoot] = useState('');
   const [destinationRoot, setDestinationRoot] = useState('');
@@ -195,6 +198,7 @@ export function ImportWorkspace({
   }
 
   async function invalidateScope() {
+    void preparation.cancel().catch(() => undefined);
     planRequestRef.current += 1;
     const oldScanId = activeScanIdRef.current;
     activeScanIdRef.current = null;
@@ -281,21 +285,23 @@ export function ImportWorkspace({
     if (!activeScanIdRef.current || selected.size === 0) return;
     const requestId = ++planRequestRef.current;
     const requestedScanId = activeScanIdRef.current;
+    const taskId = preparation.start();
     dispatch({ type: 'phase', phase: 'planning' });
     try {
       const next = await window.photography.createImportPlan({
+        taskId,
         scanId: requestedScanId,
         destinationRoot,
         selectedFileIds: [...selected],
         verification,
       });
-      if (requestId !== planRequestRef.current || requestedScanId !== activeScanIdRef.current) return;
+      if (!preparation.isCurrent(taskId) || requestId !== planRequestRef.current || requestedScanId !== activeScanIdRef.current) return;
       setPlan(next);
       dispatch({ type: 'phase', phase: 'plan' });
     } catch (caught) {
-      if (requestId !== planRequestRef.current) return;
+      if (!preparation.isCurrent(taskId) || requestId !== planRequestRef.current) return;
       dispatch({ type: 'error', phase: 'selection', message: errorMessage(caught) });
-    }
+    } finally { preparation.finish(taskId); }
   }
 
   async function executePlan() {
@@ -453,7 +459,12 @@ export function ImportWorkspace({
 
       {state.phase === 'planning' ? (
         <div className="import-planning">
-          <Spinner label="正在检查无覆盖复制计划" />
+          <PreparationStatus label="复制计划检查" progress={preparation.progress} onCancel={() => {
+            planRequestRef.current += 1;
+            dispatch({ type: 'phase', phase: 'selection' });
+            void preparation.cancel().catch(cause => dispatch({ type: 'error', phase: 'selection', message: errorMessage(cause) }));
+            void window.photography.invalidateImportPlan().catch(() => undefined);
+          }} />
           <p>核对目标冲突、可写性和磁盘空间。</p>
         </div>
       ) : null}

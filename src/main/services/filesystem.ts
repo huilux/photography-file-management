@@ -64,13 +64,17 @@ export async function assertRealFile(filePath: string): Promise<Stats> {
 export async function readDirectFiles(
   directory: string,
   sidecarExtensions: readonly string[] = DEFAULT_SIDECAR_EXTENSIONS,
+  signal?: AbortSignal,
 ): Promise<{ files: FileDescriptor[]; warnings: ScanWarning[] }> {
+  signal?.throwIfAborted();
   await assertRealDirectory(directory);
+  signal?.throwIfAborted();
   const entries = await fs.readdir(directory, { withFileTypes: true });
   const files: FileDescriptor[] = [];
   const warnings: ScanWarning[] = [];
 
   for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
+    signal?.throwIfAborted();
     await Promise.all(entries.slice(start, start + FILE_STAT_BATCH_SIZE).map(async (entry) => {
       if (!entry.isFile()) {
         return;
@@ -78,10 +82,12 @@ export async function readDirectFiles(
       const filePath = path.join(directory, entry.name);
       try {
         const stats = await fs.lstat(filePath);
+        signal?.throwIfAborted();
         if (stats.isFile() && !stats.isSymbolicLink()) {
           files.push(descriptorFromStats(filePath, stats, sidecarExtensions));
         }
       } catch (error) {
+        signal?.throwIfAborted();
         warnings.push({
           path: filePath,
           reason: error instanceof Error ? error.message : String(error),
@@ -90,8 +96,10 @@ export async function readDirectFiles(
     }));
   }
 
+  signal?.throwIfAborted();
   files.sort((a, b) => naturalCollator.compare(a.name, b.name));
   warnings.sort((a, b) => naturalCollator.compare(a.path, b.path));
+  signal?.throwIfAborted();
   return { files, warnings };
 }
 

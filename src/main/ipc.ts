@@ -1,6 +1,7 @@
 import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { unlink } from 'node:fs/promises';
 import { z } from 'zod';
+import { createPreparationTasks } from './preparation-ipc';
 import { IPC } from '../shared/ipc-channels';
 import type { ClassificationExecutionResult, PreferencesPatch } from '../shared/contracts';
 import { listDirectory } from './services/browser';
@@ -55,6 +56,8 @@ export function registerIpcHandlers(
   getWindow: () => BrowserWindow | null,
   services: IpcServices,
 ): void {
+  const preparations = createPreparationTasks(getWindow);
+  ipcMain.handle(IPC.preparationCancel, (event, raw: unknown) => preparations.cancel(event, parseOrThrow(z.string().uuid(), raw)));
   const desktopApplications = new DesktopApplications();
   const assertMaintenanceRequest = (event: Electron.IpcMainInvokeEvent, raw: unknown) => {
     const window = getWindow();
@@ -220,12 +223,14 @@ export function registerIpcHandlers(
     const request = parseOrThrow(metadataRequestSchema, raw);
     return getMediaMetadata(request.path);
   });
-  ipcMain.handle(IPC.extensionsDetect, async (_event, raw: unknown) =>
-    detectExtensions(parseOrThrow(detectExtensionsSchema, raw)),
-  );
-  ipcMain.handle(IPC.classificationScanSourceFolders, async (_event, raw: unknown) =>
-    scanSourceFolders(parseOrThrow(scanSourceFoldersSchema, raw)),
-  );
+  ipcMain.handle(IPC.extensionsDetect, (event, raw: unknown) => {
+    const request = parseOrThrow(detectExtensionsSchema, raw);
+    return preparations.run(event, request.taskId, task => detectExtensions(request, task));
+  });
+  ipcMain.handle(IPC.classificationScanSourceFolders, (event, raw: unknown) => {
+    const request = parseOrThrow(scanSourceFoldersSchema, raw);
+    return preparations.run(event, request.taskId, task => scanSourceFolders(request, task));
+  });
   ipcMain.handle(IPC.duplicatesScan, async (_event, raw: unknown) => {
     const request = parseOrThrow(duplicateScanSchema, raw);
     return services.duplicates.scan(request, (progress) => {
@@ -265,9 +270,10 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.importPlanInvalidate, async () => {
     services.importer.invalidatePlan();
   });
-  ipcMain.handle(IPC.importPlan, async (_event, raw: unknown) =>
-    services.importer.createPlan(parseOrThrow(importPlanRequestSchema, raw)),
-  );
+  ipcMain.handle(IPC.importPlan, (event, raw: unknown) => {
+    const request = parseOrThrow(importPlanRequestSchema, raw);
+    return preparations.run(event, request.taskId, task => task ? services.importer.createPlan(request, task) : services.importer.createPlan(request));
+  });
   ipcMain.handle(IPC.importExecute, async (_event, raw: unknown) =>
     services.importer.executePlan(parseOrThrow(importPlanIdSchema, raw)),
   );
@@ -279,12 +285,16 @@ export function registerIpcHandlers(
   );
   ipcMain.handle(IPC.importRecoveryCleanup, async () => services.importer.recover());
   ipcMain.handle(IPC.importRecoveryDiscard, async () => services.importer.discardRecovery());
-  ipcMain.handle(IPC.classificationPlan, async (_event, raw: unknown) => {
+  ipcMain.handle(IPC.classificationPlan, (event, raw: unknown) => {
     const request = parseOrThrow(classificationPlanRequestSchema, raw);
-    const preferences = await services.preferences.get();
-    const excluded = preferences.classification?.excludedExtensions ?? [];
-    return services.classification.createPlan({ ...request,
-      exclusions: excluded.length ? [{ path: request.root, extensions: excluded }] : [],
+    return preparations.run(event, request.taskId, async task => {
+      const preferences = await services.preferences.get();
+      task?.signal.throwIfAborted();
+      const excluded = preferences.classification?.excludedExtensions ?? [];
+      const checked = { ...request,
+        exclusions: excluded.length ? [{ path: request.root, extensions: excluded }] : [],
+      };
+      return task ? services.classification.createPlan(checked, task) : services.classification.createPlan(checked);
     });
   });
   ipcMain.handle(IPC.classificationExecute, async (_event, raw: unknown) => {

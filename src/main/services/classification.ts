@@ -1,3 +1,5 @@
+import type { PreparationContext } from './preparation';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -171,6 +173,7 @@ export class ClassificationService {
   readonly recoveryPath: string;
   readonly undoPath: string;
   private readonly recovery: ClassificationRecoveryStore;
+  private planController: AbortController | null = null;
   private readonly preparedPlans = new Map<string, ClassificationPlan>();
   private running = false;
   private undoPreparing = false;
@@ -200,6 +203,8 @@ export class ClassificationService {
   }
 
   clearPreparedPlans(): void {
+    this.planController?.abort();
+    this.planController = null;
     this.preparedPlans.clear();
   }
 
@@ -215,7 +220,21 @@ export class ClassificationService {
     return { status: 'rolled-back', moved: 0, issues: [], message: `${operation === 'undo' ? '撤销' : '归类'}已停止，未移动任何文件` };
   }
 
-  async createPlan(request: ClassificationPlanRequest): Promise<ClassificationPlan> {
+  async createPlan(request: ClassificationPlanRequest, task?: PreparationContext): Promise<ClassificationPlan> {
+    this.clearPreparedPlans();
+    const controller = new AbortController();
+    this.planController = controller;
+    const context: PreparationContext = {
+      signal: task ? AbortSignal.any([task.signal, controller.signal]) : controller.signal,
+      report: task?.report ?? (() => undefined),
+    };
+    try { return await this.buildPlan(request, context); }
+    finally { controller.abort(); if (this.planController === controller) this.planController = null; }
+  }
+
+  private async buildPlan(request: ClassificationPlanRequest, task: PreparationContext): Promise<ClassificationPlan> {
+    task.signal.throwIfAborted();
+    task.report({ stage: 'checking', completed: 0, total: null, currentPath: request.root });
     const rootStats = await assertRealDirectory(request.root);
     const issues: ClassificationIssue[] = [];
     const exclusions = request.exclusions ?? [];
@@ -304,6 +323,7 @@ export class ClassificationService {
       request.sourceFolders ?? [],
       normalizedRules,
       issues,
+      task.signal,
     );
 
     const ruleByExtension = new Map<string, ClassificationRule>();
@@ -319,6 +339,7 @@ export class ClassificationService {
     const checkedFolders = new Map<string, { path: string; exists: boolean; usable: boolean }>();
 
     for (const rule of normalizedRules) {
+      task.signal.throwIfAborted();
       if (validateFolderName(rule.folderName)) {
         continue;
       }
@@ -336,6 +357,7 @@ export class ClassificationService {
     const specialFolders = new Map<string, boolean>();
     const checkedGroups = new Set<string>();
     const destination = async (media: FileDescriptor) => {
+      task.signal.throwIfAborted();
       const directory = path.dirname(media.path);
       if (excludedIn(directory).has(media.extension)) return null;
       const resolved = resolveClassificationPurpose(request.root, directory, media.path, assignments, config);
@@ -374,11 +396,15 @@ export class ClassificationService {
       return specialFolders.get(targetFolder) ? { path: targetFolder, purpose: resolved.purpose, purposeLabel, purposeReason: resolved.reason, timeLapseGroupId: resolved.timeLapseGroupId } : null;
     };
 
-    for (const directory of [...(request.includeRootFiles === false ? [] : [request.root]), ...sourceFolders]) {
+    const directories = [...(request.includeRootFiles === false ? [] : [request.root]), ...sourceFolders];
+    for (const [index, directory] of directories.entries()) {
+      task.signal.throwIfAborted();
+      task.report({ stage: 'checking', completed: index, total: directories.length, currentPath: directory });
       await this.collectSourcePlan(
         directory,
         {
           root: request.root,
+          task,
           sidecarSet,
           excludedExtensions: excludedIn(directory),
           sidecarResolutions: request.sidecarResolutions,
@@ -390,7 +416,9 @@ export class ClassificationService {
       );
     }
 
-    await this.numberTimeLapseMoves(request.root, groups, moves, issues);
+    task.signal.throwIfAborted();
+    task.report({ stage: 'finalizing', completed: 0, total: moves.length });
+    await this.numberTimeLapseMoves(request.root, groups, moves, issues, task.signal);
 
     const movesByTarget = new Map<string, ClassificationMove[]>();
     for (const move of moves) {
@@ -424,6 +452,7 @@ export class ClassificationService {
       ...partialPlan,
       summary: makeSummary(partialPlan),
     };
+    task.signal.throwIfAborted();
     this.preparedPlans.clear();
     this.preparedPlans.set(plan.id, plan);
     return plan;
@@ -435,6 +464,7 @@ export class ClassificationService {
     rawFolders: readonly string[],
     rules: readonly ClassificationRule[],
     issues: ClassificationIssue[],
+    signal?: AbortSignal,
   ): Promise<string[]> {
     const resolvedRoot = path.resolve(root);
     const candidates = new Set<string>();
@@ -457,6 +487,7 @@ export class ClassificationService {
 
     const valid: string[] = [];
     for (const folder of candidates) {
+      signal?.throwIfAborted();
       try {
         await assertSourceChain(resolvedRoot, folder);
         const stats = await assertRealDirectory(folder);
@@ -498,6 +529,7 @@ export class ClassificationService {
     groups: readonly TimeLapseGroup[],
     moves: ClassificationMove[],
     issues: ClassificationIssue[],
+    signal?: AbortSignal,
   ): Promise<void> {
     const numberedGroups = groups.filter((item) => item.sequenceNaming);
     if (numberedGroups.length === 0) return;
@@ -558,6 +590,7 @@ export class ClassificationService {
       }
     }
     for (const move of moves) {
+      signal?.throwIfAborted();
       if (move.timeLapseGroupId && numberedIds.has(move.timeLapseGroupId)
         && await pathExists(move.target)) {
         issues.push(issue('blocking', 'target-conflict', `连续编号目标已存在：${move.target}`, move.target));
@@ -569,6 +602,7 @@ export class ClassificationService {
     directory: string,
     params: {
       root: string;
+      task?: PreparationContext;
       sidecarSet: Set<string>;
       excludedExtensions: Set<string>;
       sidecarResolutions?: Record<string, string | null>;
@@ -581,10 +615,11 @@ export class ClassificationService {
     let allDirectFiles: FileDescriptor[];
     let readWarnings: ScanWarning[];
     try {
-      const result = await readDirectFiles(directory, [...params.sidecarSet]);
+      const result = await readDirectFiles(directory, [...params.sidecarSet], params.task?.signal);
       allDirectFiles = result.files;
       readWarnings = result.warnings;
     } catch (error) {
+      params.task?.signal.throwIfAborted();
       issues.push(
         issue(
           'blocking',
@@ -616,7 +651,10 @@ export class ClassificationService {
     const attached = new Map<string, FileDescriptor[]>();
     const handledSidecars = new Set<string>();
 
-    for (const sidecar of sidecars) {
+    for (const [index, sidecar] of sidecars.entries()) {
+      params.task?.signal.throwIfAborted();
+      if (params.task && index % 128 === 0) await yieldToEventLoop(undefined, { signal: params.task.signal });
+      params.task?.report({ stage: 'checking', completed: index, total: sidecars.length, currentPath: sidecar.path });
       const manual = params.sidecarResolutions?.[sidecar.path];
       if (manual === null) {
         handledSidecars.add(sidecar.path);
@@ -680,7 +718,10 @@ export class ClassificationService {
       }
     }
 
-    for (const media of mediaFiles) {
+    for (const [index, media] of mediaFiles.entries()) {
+      params.task?.signal.throwIfAborted();
+      if (params.task && index % 128 === 0) await yieldToEventLoop(undefined, { signal: params.task.signal });
+      params.task?.report({ stage: 'checking', completed: index, total: mediaFiles.length, currentPath: media.path });
       const mediaSidecars = attached.get(media.path) ?? [];
       const folder = await params.destination(media);
       if (!folder || folder.path === path.dirname(media.path)) {
@@ -722,7 +763,10 @@ export class ClassificationService {
       }
     }
 
-    for (const sidecar of sidecars) {
+    for (const [index, sidecar] of sidecars.entries()) {
+      params.task?.signal.throwIfAborted();
+      if (params.task && index % 128 === 0) await yieldToEventLoop(undefined, { signal: params.task.signal });
+      params.task?.report({ stage: 'checking', completed: index, total: sidecars.length, currentPath: sidecar.path });
       if (!handledSidecars.has(sidecar.path)) {
         staying.push(sidecar.path);
       } else if (![...attached.values()].flat().some((item) => item.path === sidecar.path)) {
