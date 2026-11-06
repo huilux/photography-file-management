@@ -16,6 +16,96 @@ const preferences: AppPreferences = {
 
 let root: Root | undefined;
 
+async function renderPagedResult(groupSizes: number[]) {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} unobserve() {} });
+  const groups = groupSizes.map((size, groupIndex) => {
+    const files: DuplicateFile[] = Array.from({ length: size }, (_, index) => ({
+      path: `/media/photos/group-${groupIndex}/${String(index).padStart(4, '0')}.jpg`,
+      name: `${String(index).padStart(4, '0')}.jpg`, stem: String(index), extension: 'JPG',
+      size: 100, mtimeMs: index + 1, kind: 'image',
+      identity: { size: 100, mtimeMs: index + 1, ino: index + 1, dev: 1 },
+      sidecars: [], possibleSidecars: [], sidecarCheckIncomplete: false,
+    }));
+    return { id: `group-${groupIndex}`, files, size: 100, wastedBytes: 100 * (size - 1) };
+  });
+  const result: DuplicateScanResult = { root: '/media/photos', scannedAt: '2026-11-06', scannedFiles: groupSizes.reduce((sum, value) => sum + value, 0), groups, warnings: [] };
+  const trashDuplicates = vi.fn().mockResolvedValue({ result: { ...result, groups: [] }, trashedPaths: [], trashedSidecarPaths: [], failures: [] });
+  window.photography = {
+    detectExtensions: vi.fn(async () => ({ extensions: [{ extension: 'JPG', count: result.scannedFiles }], warnings: [] })),
+    scanDuplicates: vi.fn(async () => result),
+    onDuplicateScanProgress: vi.fn(() => () => undefined),
+    updatePreferences: vi.fn(async () => preferences),
+    trashDuplicates,
+  } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+  await act(async () => root!.render(<DuplicatesWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => button('开始扫描').click());
+  return { result, trashDuplicates };
+}
+
+test('result pagination bounds file rows even within a huge group and keeps cross-page cleanup selections', async () => {
+  const { result, trashDuplicates } = await renderPagedResult([205]);
+  expect(document.querySelectorAll('.duplicate-paths__row')).toHaveLength(100);
+  expect(document.querySelector('.duplicate-pagination')?.textContent).toContain('第 1 / 3 页');
+  const select = async (path: string) => act(async () => document.querySelector<HTMLInputElement>(`[aria-label="选择清理 ${path}"]`)!.click());
+  await select(result.groups[0].files[0].path);
+  await act(async () => button('下一页重复结果').click());
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('查重结果分页');
+  await select(result.groups[0].files[100].path);
+  await act(async () => button('上一页重复结果').click());
+  expect(document.querySelector<HTMLInputElement>(`[aria-label="选择清理 ${result.groups[0].files[0].path}"]`)?.checked).toBe(true);
+  await act(async () => button('下一页重复结果').click());
+  await act(async () => button('下一页重复结果').click());
+  expect(document.querySelectorAll('.duplicate-paths__row')).toHaveLength(5);
+  expect(button('下一页重复结果').disabled).toBe(true);
+  await act(async () => button('移入回收站').click());
+  const confirmation = document.querySelector('[role="dialog"]')!;
+  expect(confirmation.textContent).toContain(result.groups[0].files[0].path);
+  expect(confirmation.textContent).toContain(result.groups[0].files[100].path);
+  expect(trashDuplicates).not.toHaveBeenCalled();
+  await act(async () => button('确认移入回收站').click());
+  expect(trashDuplicates).toHaveBeenCalledWith(expect.objectContaining({ paths: [result.groups[0].files[0].path, result.groups[0].files[100].path] }));
+  expect(document.querySelector('.duplicate-pagination')).toBeNull();
+});
+
+test('keep rules cover all pages, preserve a copy across page boundaries, and sorting resets pagination', async () => {
+  await renderPagedResult([205, 2]);
+  const rule = document.querySelector<HTMLSelectElement>('.duplicate-keep-rule select')
+    ?? [...document.querySelectorAll<HTMLSelectElement>('select')].find(select => [...select.options].some(option => option.value === 'oldest'))!;
+  await act(async () => { rule.value = 'oldest'; rule.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => button('勾选待清理副本').click());
+  expect(document.body.textContent).toContain('205 个待清理副本');
+  await act(async () => button('下一页重复结果').click());
+  expect([...document.querySelectorAll<HTMLInputElement>('.duplicate-paths input')].every(input => input.checked)).toBe(true);
+  await act(async () => button('上一页重复结果').click());
+  const keeper = document.querySelector<HTMLInputElement>('.duplicate-paths input')!;
+  expect(keeper.checked).toBe(false);
+  expect(keeper.disabled).toBe(true);
+  await act(async () => button('下一页重复结果').click());
+  const sort = [...document.querySelectorAll<HTMLSelectElement>('select')].find(select => [...select.options].some(option => option.value === 'waste'))!;
+  await act(async () => { sort.value = 'name'; sort.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(document.querySelector('.duplicate-pagination')?.textContent).toContain('第 1 / 3 页');
+  expect(document.querySelectorAll('.duplicate-paths__row')).toHaveLength(100);
+});
+
+test('cleanup on the last page clamps pagination when some duplicate groups remain', async () => {
+  const { result, trashDuplicates } = await renderPagedResult([100, 100, 2]);
+  trashDuplicates.mockResolvedValue({
+    result: { ...result, groups: result.groups.slice(0, 2) },
+    trashedPaths: [result.groups[2].files[0].path], trashedSidecarPaths: [], failures: [],
+  });
+  await act(async () => button('下一页重复结果').click());
+  await act(async () => button('下一页重复结果').click());
+  await act(async () => document.querySelector<HTMLInputElement>('.duplicate-paths input')!.click());
+  await act(async () => button('移入回收站').click());
+  await act(async () => button('确认移入回收站').click());
+  expect(document.querySelector('.duplicate-pagination')?.textContent).toContain('第 2 / 2 页');
+  expect(document.querySelectorAll('.duplicate-paths__row')).toHaveLength(100);
+  expect(button('下一页重复结果').disabled).toBe(true);
+  expect(button('上一页重复结果').disabled).toBe(false);
+});
+
 afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = undefined;

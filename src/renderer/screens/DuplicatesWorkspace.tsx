@@ -108,6 +108,8 @@ export function DuplicatesWorkspace({
   const [trashing, setTrashing] = useState(false);
   const [trashFailures, setTrashFailures] = useState<Array<{ path: string; reason: string }>>([]);
   const [sort, setSort] = useState<DuplicateSort>('waste');
+  const [page, setPage] = useState(0);
+  const paginationRef = useRef<HTMLElement>(null);
   const [detecting, setDetecting] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -152,6 +154,7 @@ export function DuplicatesWorkspace({
   }
 
   function clearResult() {
+    setPage(0);
     setResult(null);
     setResultScanId(null);
     setSelectedPaths(new Set());
@@ -403,6 +406,23 @@ export function DuplicatesWorkspace({
 
   const wasted = result?.groups.reduce((total, group) => total + group.wastedBytes, 0) ?? 0;
   const involved = result?.groups.reduce((total, group) => total + group.files.length, 0) ?? 0;
+  const pageSize = 100;
+  const pages = Math.max(1, Math.ceil(involved / pageSize));
+  const currentPage = Math.min(page, pages - 1);
+  const visibleGroups = useMemo(() => {
+    let offset = 0;
+    return groups.flatMap((group, index) => {
+      const start = Math.max(0, currentPage * pageSize - offset);
+      const end = Math.min(group.files.length, (currentPage + 1) * pageSize - offset);
+      offset += group.files.length;
+      return start < end ? [{ group, index, start, end }] : [];
+    });
+  }, [groups, currentPage]);
+  function changePage(next: number) {
+    setPage(next);
+    paginationRef.current?.parentElement?.scrollIntoView?.({ block: 'start' });
+    paginationRef.current?.focus({ preventScroll: true });
+  }
   const selectedFiles = result?.groups.flatMap((group) => group.files.filter((file) => selectedPaths.has(file.path))) ?? [];
   const selectedSidecars = selectedFiles.flatMap((file) => file.sidecars);
   const selectedBytes = selectedFiles.reduce((total, file) => total + file.size, 0)
@@ -539,7 +559,7 @@ export function DuplicatesWorkspace({
             <div><span>本次扫描文件</span><strong>{result.scannedFiles}</strong></div>
             <label>
               <span>排序</span>
-              <select value={sort} onChange={(event) => setSort(event.target.value as DuplicateSort)}>
+              <select value={sort} onChange={(event) => { setSort(event.target.value as DuplicateSort); setPage(0); }}>
                 <option value="waste">重复占用空间</option>
                 <option value="count">组内文件数</option>
                 <option value="name">文件名</option>
@@ -599,8 +619,17 @@ export function DuplicatesWorkspace({
             </div>
           ) : (
             <div className="duplicate-groups">
-              {groups.map((group, index) => {
+              <nav className="duplicate-pagination" aria-label="查重结果分页" ref={paginationRef} tabIndex={-1}>
+                <span aria-live="polite">第 {currentPage + 1} / {pages} 页 · 文件 {currentPage * pageSize + 1}–{Math.min((currentPage + 1) * pageSize, involved)} / {involved}</span>
+                <div className="maintenance-actions">
+                  <Button tone="quiet" disabled={trashing || currentPage === 0} onClick={() => changePage(currentPage - 1)}>上一页重复结果</Button>
+                  <Button tone="quiet" disabled={trashing || currentPage + 1 >= pages} onClick={() => changePage(currentPage + 1)}>下一页重复结果</Button>
+                </div>
+                <small>每页最多 100 个文件，同一重复组可能跨页；保留规则和待清理勾选作用于全部结果。</small>
+              </nav>
+              {visibleGroups.map(({ group, index, start, end }) => {
                 const exemplar = group.files[0];
+                const selectedCount = group.files.reduce((count, file) => count + Number(selectedPaths.has(file.path)), 0);
                 return (
                   <article className="duplicate-group" key={group.id}>
                     <button type="button" className="duplicate-group__visual" aria-label={`预览 ${exemplar.name}`} onClick={() => setPreview({ files: group.files, path: exemplar.path })}>
@@ -611,7 +640,7 @@ export function DuplicatesWorkspace({
                       <header>
                         <div>
                           <span className="eyebrow">内容匹配 · 第 {index + 1} 组</span>
-                          <strong>{group.files.length} 个文件</strong>
+                          <strong>{group.files.length} 个文件{start > 0 || end < group.files.length ? ` · 当前显示 ${start + 1}–${end}` : ''}</strong>
                         </div>
                         <div>
                           <span>单文件 {formatBytes(group.size)}</span>
@@ -619,14 +648,14 @@ export function DuplicatesWorkspace({
                         </div>
                       </header>
                       <div className="duplicate-paths">
-                        {group.files.map((file) => (
+                        {group.files.slice(start, end).map((file) => (
                           <div className={`duplicate-paths__row ${selectedPaths.has(file.path) ? 'is-selected' : ''}`} key={file.path}>
                             <label className="duplicate-paths__select" title={selectedPaths.has(file.path) ? `取消选择 ${file.name}` : `选择清理 ${file.name}`}>
                               <input
                                 type="checkbox"
                                 aria-label={`选择清理 ${file.path}`}
                                 checked={selectedPaths.has(file.path)}
-                                disabled={trashing || (!selectedPaths.has(file.path) && group.files.filter((candidate) => selectedPaths.has(candidate.path)).length >= group.files.length - 1)}
+                                disabled={trashing || (!selectedPaths.has(file.path) && selectedCount >= group.files.length - 1)}
                                 onChange={() => togglePath(file.path, group.files.map((candidate) => candidate.path))}
                               />
                             </label>
