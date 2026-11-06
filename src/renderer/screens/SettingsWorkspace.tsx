@@ -25,6 +25,7 @@ export function SettingsWorkspace({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [activeModule, setActiveModule] = useState<'classification' | 'sidecars'>('classification');
+  const [classificationDirty, setClassificationDirty] = useState(false);
   const dirty = useMemo(
     () => [...extensions].sort().join('|') !== [...preferences.sidecarExtensions].sort().join('|'),
     [extensions, preferences.sidecarExtensions],
@@ -80,22 +81,22 @@ export function SettingsWorkspace({
         <div className="settings-sidebar__heading"><span className="eyebrow">应用设置</span><h2>按模块查看</h2></div>
         <nav>
           <button type="button" aria-pressed={activeModule === 'classification'} onClick={() => showModule('classification')}>
-            <strong>导入归类</strong><span>目录规则、用途与清理</span>
+            <strong>导入归类 {classificationDirty ? <small className="settings-unsaved">未保存</small> : null}</strong><span>目录规则、用途与清理</span>
           </button>
           <button type="button" aria-pressed={activeModule === 'sidecars'} onClick={() => showModule('sidecars')}>
-            <strong>附属文件</strong><span>识别后缀与主体关系</span>
+            <strong>附属文件 {dirty || draft.trim() ? <small className="settings-unsaved">未保存</small> : null}</strong><span>识别后缀与主体关系</span>
           </button>
         </nav>
         <p>目录对账和重复检查的后缀范围，可在各自工作区调整。</p>
       </aside>
-      <main className="settings-main">
+      <section className="settings-main" aria-label="设置内容">
         <div className="settings-module" hidden={activeModule !== 'classification'}>
           <header className="settings-module__heading">
             <span className="eyebrow">导入归类</span><h2>归类方式</h2>
             <p>配置普通素材的目标目录、排除后缀、延时与代理，以及归类后是否保留空来源文件夹。</p>
             <nav aria-label="导入归类设置项"><a href="#settings-classification-rules">目标目录规则</a><a href="#settings-exclusions">排除后缀</a><a href="#settings-purpose">延时与代理</a><a href="#settings-save">空目录与保存</a></nav>
           </header>
-          <ClassificationDefaultsSettings preferences={preferences} setPreferences={setPreferences} />
+          <ClassificationDefaultsSettings preferences={preferences} setPreferences={setPreferences} onDirtyChange={setClassificationDirty} />
         </div>
         <div className="settings-module" hidden={activeModule !== 'sidecars'}>
           <header className="settings-module__heading"><span className="eyebrow">附属文件</span><h2>跟随主体的文件</h2><p>设置识别哪些后缀为附属文件。归类时，附属文件与对应的主体一起移动。</p></header>
@@ -118,6 +119,7 @@ export function SettingsWorkspace({
                     .{extension.toLocaleLowerCase('en-US')}
                     <button
                       aria-label={`删除 ${extension}`}
+                      disabled={saving}
                       onClick={() => {
                         setExtensions((current) => current.filter((item) => item !== extension));
                         setMessage('');
@@ -131,6 +133,8 @@ export function SettingsWorkspace({
               <div className="tag-editor__input">
                 <input
                   value={draft}
+                  disabled={saving}
+                  aria-label="新增附属文件后缀"
                   onChange={(event) => {
                     setDraft(event.target.value);
                     setError('');
@@ -138,7 +142,7 @@ export function SettingsWorkspace({
                   onKeyDown={handleKeyDown}
                   placeholder="输入后缀，例如 COS"
                 />
-                <Button tone="quiet" disabled={!draft.trim()} onClick={addDraft}>
+                <Button tone="quiet" disabled={saving || !draft.trim()} onClick={addDraft}>
                   <Plus size={16} />添加
                 </Button>
               </div>
@@ -149,8 +153,10 @@ export function SettingsWorkspace({
             {message ? <Notice tone="success">{message}</Notice> : null}
 
             <div className="settings-actions">
+              <span className="settings-save-state" role="status">{saving ? '正在保存设置…' : dirty ? '有未保存的修改' : draft.trim() ? '请先添加输入的后缀' : '附属后缀已保存'}</span>
               <Button
                 tone="quiet"
+                disabled={saving}
                 onClick={() => {
                   setExtensions(DEFAULT_SIDECAR_EXTENSIONS);
                   setMessage('');
@@ -179,7 +185,7 @@ export function SettingsWorkspace({
             </div>
           </aside>
         </div>
-      </main>
+      </section>
     </div>
   );
 }

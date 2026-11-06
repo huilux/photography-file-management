@@ -61,3 +61,35 @@ test('归类默认设置保存回包只更新归类字段', async () => {
     host.remove();
   }
 });
+
+test('附属设置保存期间锁定编辑，避免保存回包覆盖后续输入', async () => {
+  Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
+  const preferences={...structuredClone(DEFAULT_PREFERENCES),sidecarExtensions:['XMP']};
+  let finish!: (value: AppPreferences)=>void;
+  window.photography={updatePreferences:vi.fn(()=>new Promise(resolve=>{finish=resolve;}))} as unknown as PhotographyApi;
+  const host=document.body.appendChild(document.createElement('div'));const root=createRoot(host);
+  const click=async(label:string)=>act(async()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(e=>e.textContent?.includes(label))!.click());
+  try {
+    await act(async()=>root.render(<SettingsWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+    await click('恢复默认值');await click('保存更改');
+    expect(host.querySelector<HTMLInputElement>('[placeholder="输入后缀，例如 COS"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="删除 XMP"]')?.disabled).toBe(true);
+    expect([...host.querySelectorAll<HTMLButtonElement>('button')].find(e=>e.textContent?.includes('恢复默认值'))?.disabled).toBe(true);
+    await act(async()=>finish({...preferences,sidecarExtensions:['XMP','ACR','PP3']}));
+    expect(host.querySelector<HTMLInputElement>('[placeholder="输入后缀，例如 COS"]')?.disabled).toBe(false);
+  } finally {await act(async()=>root.unmount());host.remove();}
+});
+
+test('归类设置保存期间空目录偏好不可继续编辑', async () => {
+  Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true});
+  const preferences=structuredClone(DEFAULT_PREFERENCES);
+  window.photography={updatePreferences:vi.fn(()=>new Promise(()=>undefined))} as unknown as PhotographyApi;
+  const host=document.body.appendChild(document.createElement('div'));const root=createRoot(host);
+  try {
+    await act(async()=>root.render(<SettingsWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+    const keepEmpty=host.querySelector<HTMLInputElement>('.classification-cleanup-option input')!;
+    await act(async()=>keepEmpty.click());
+    await act(async()=>[...host.querySelectorAll<HTMLButtonElement>('button')].find(e=>e.textContent?.includes('保存归类设置'))!.click());
+    expect(keepEmpty.disabled).toBe(true);
+  } finally {await act(async()=>root.unmount());host.remove();}
+});

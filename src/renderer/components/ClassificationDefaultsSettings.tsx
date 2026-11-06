@@ -1,5 +1,5 @@
 import { CircleOff, Clapperboard, FolderTree, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import type { AppPreferences, ClassificationRule } from '../../shared/contracts';
 import { DEFAULT_PURPOSE_CONFIG, validatePurposeConfig } from '../../shared/classification-purpose';
 import { DEFAULT_CLASSIFICATION_RULES, validateClassificationRules } from '../../shared/classification-rules';
@@ -10,9 +10,10 @@ const editable = (rules: ClassificationRule[]) => rules.map((rule) => ({
   id: rule.id, folderName: rule.folderName, extensionInput: rule.extensions.join(', '),
 }));
 
-export function ClassificationDefaultsSettings({ preferences, setPreferences }: {
+export function ClassificationDefaultsSettings({ preferences, setPreferences, onDirtyChange }: {
   preferences: AppPreferences;
   setPreferences: Dispatch<SetStateAction<AppPreferences | null>>;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const defaults = preferences.classification ?? { defaultRules: DEFAULT_CLASSIFICATION_RULES, keepEmptySourceFolders: true };
   const [rows, setRows] = useState(() => editable(defaults.defaultRules));
@@ -27,6 +28,7 @@ export function ClassificationDefaultsSettings({ preferences, setPreferences }: 
   const dirty = JSON.stringify(rules) !== JSON.stringify(defaults.defaultRules) || keepEmpty !== defaults.keepEmptySourceFolders
     || JSON.stringify(purposeConfig) !== JSON.stringify(defaults.purposeConfig ?? DEFAULT_PURPOSE_CONFIG)
     || JSON.stringify(excludedExtensions) !== JSON.stringify(defaults.excludedExtensions ?? []);
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   async function save() {
     if (excludedExtensions.some((extension) => !/^[\p{L}\p{N}_+-]+$/u.test(extension))) { setError('排除后缀只能包含字母、数字、下划线、加号或减号'); return; }
@@ -124,15 +126,16 @@ export function ClassificationDefaultsSettings({ preferences, setPreferences }: 
     <section className="settings-card settings-card--save" id="settings-save">
       <div className="settings-save-heading"><div><span className="eyebrow">完成设置</span><h2>保存归类设置</h2></div><p>保存后用于下一次归类；当前磁盘文件不会改变。</p></div>
     <label className="classification-cleanup-option">
-      <input type="checkbox" checked={keepEmpty} onChange={(event) => { setKeepEmpty(event.target.checked); setMessage(''); }} />
+      <input type="checkbox" checked={keepEmpty} disabled={saving} onChange={(event) => { setKeepEmpty(event.target.checked); setMessage(''); }} />
       <span><strong>默认保留空的来源文件夹</strong><small>每次归类时仍可单独调整。</small></span>
     </label>
     {error ? <Notice tone="danger">{error}</Notice> : null}
     {message ? <Notice tone="success">{message}</Notice> : null}
-    <div className="settings-actions">
+    </section>
+    <footer className="settings-actions settings-save-bar" aria-label="保存归类设置">
+      <span role="status">{saving ? '正在保存设置…' : dirty ? '有未保存的修改' : '归类设置已保存'}</span>
       <Button tone="quiet" disabled={saving} onClick={() => { setRows(editable(DEFAULT_CLASSIFICATION_RULES)); setKeepEmpty(true); setPurposeConfig(structuredClone(DEFAULT_PURPOSE_CONFIG)); setExcludedInput(''); setMessage(''); }}><RotateCcw size={16} />恢复归类默认值</Button>
       <Button tone="primary" disabled={saving || !dirty} onClick={() => void save()}><Save size={16} />{saving ? '正在保存' : '保存归类设置'}</Button>
-    </div>
-    </section>
+    </footer>
   </div>;
 }
