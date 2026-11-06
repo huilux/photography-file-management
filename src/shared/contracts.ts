@@ -118,7 +118,10 @@ export interface DirectoryChild {
 }
 
 export interface BrowserFile extends FileDescriptor {
+  /** Definite owners only; incomplete directory observations leave this empty. */
   sidecars: string[];
+  possibleSidecars?: string[];
+  sidecarStatus?: 'complete' | 'incomplete';
 }
 
 export interface DirectoryListing {

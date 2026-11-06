@@ -1,28 +1,14 @@
+import { matchSidecars } from './sidecars';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { BrowserFile, DirectoryListing, ScanWarning } from '../../shared/contracts';
-import { comparisonKey, normalizeExtensionList } from '../../shared/media-formats';
+import type { BrowserFile, DirectoryListing, FileDescriptor, ScanWarning } from '../../shared/contracts';
+import { normalizeExtensionList } from '../../shared/media-formats';
 import {
   assertRealDirectory,
   descriptorFromStats,
   FILE_STAT_BATCH_SIZE,
   naturalCollator,
 } from './filesystem';
-
-export function sidecarOwnerKey(
-  fileName: string,
-  sidecarExtensions: Set<string>,
-): string | null {
-  const lastDot = fileName.lastIndexOf('.');
-  if (lastDot <= 0) {
-    return null;
-  }
-  const extension = fileName.slice(lastDot + 1).toLocaleUpperCase('en-US');
-  if (!sidecarExtensions.has(extension)) {
-    return null;
-  }
-  return comparisonKey(fileName.slice(0, lastDot));
-}
 
 export async function listDirectory(
   directory: string,
@@ -37,7 +23,7 @@ export async function listDirectory(
   const directories: DirectoryListing['directories'] = [];
   const files: BrowserFile[] = [];
   const warnings: ScanWarning[] = [];
-  const sidecars = new Map<string, string[]>();
+  const sidecars: FileDescriptor[] = [];
   const sidecarSet = new Set(normalizeExtensionList(sidecarExtensions));
 
   for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
@@ -56,25 +42,13 @@ export async function listDirectory(
         return;
       }
 
-      const sidecarKey = sidecarOwnerKey(entry.name, sidecarSet);
-      if (sidecarKey) {
-        const existing = sidecars.get(sidecarKey);
-        if (existing) {
-          existing.push(entryPath);
-        } else {
-          sidecars.set(sidecarKey, [entryPath]);
-        }
-        return;
-      }
-
       try {
         const stats = await fs.lstat(entryPath);
         signal?.throwIfAborted();
         if (stats.isSymbolicLink() || !stats.isFile()) return;
-        files.push({
-          ...descriptorFromStats(entryPath, stats, sidecarExtensions),
-          sidecars: [],
-        });
+        const file = descriptorFromStats(entryPath, stats, sidecarExtensions);
+        if (sidecarSet.has(file.extension)) sidecars.push(file);
+        else files.push({ ...file, sidecars: [] });
       } catch (error) {
         signal?.throwIfAborted();
         warnings.push({
@@ -85,11 +59,16 @@ export async function listDirectory(
     }));
   }
 
+  signal?.throwIfAborted();
+  const ownership = matchSidecars([...files, ...sidecars], sidecarExtensions);
+  const complete = warnings.length === 0;
   for (const file of files) {
     signal?.throwIfAborted();
-    const exact = sidecars.get(comparisonKey(file.name)) ?? [];
-    const stemOnly = sidecars.get(comparisonKey(file.stem)) ?? [];
-    file.sidecars = [...new Set([...exact, ...stemOnly])].sort(naturalCollator.compare);
+    const attached = (ownership.attached.get(file.path) ?? []).map(sidecar => sidecar.path);
+    const possible = (ownership.ambiguous.get(file.path) ?? []).map(sidecar => sidecar.path);
+    file.sidecars = complete ? attached : [];
+    file.possibleSidecars = complete ? possible : [...new Set([...attached, ...possible])].sort(naturalCollator.compare);
+    file.sidecarStatus = complete ? 'complete' : 'incomplete';
   }
 
   directories.sort((a, b) => naturalCollator.compare(a.name, b.name));

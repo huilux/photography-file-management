@@ -76,6 +76,11 @@ function isWithinBrowserRoot(directory: string, root: string): boolean {
   return directory === root || directory.startsWith(root === '/' ? '/' : `${root}/`);
 }
 
+function sidecarSummary(file: BrowserFile): string {
+  if (file.sidecarStatus === 'incomplete') return '附属文件归属未完整核对，请刷新目录';
+  return [`${file.sidecars.length} 个唯一归属附属文件`, file.possibleSidecars?.length ? `${file.possibleSidecars.length} 个归属待确认` : ''].filter(Boolean).join('；');
+}
+
 function MetadataList({
   metadata,
   mode,
@@ -959,9 +964,10 @@ export function BrowserWorkspace({
                     <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={Math.min(512, Math.ceil(thumbSize * 2))} alt={file.name} lazy root={gridRef} />
                     <span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span>
                     {!compareMode && selectedPath === file.path ? <span className="browser-current-file"><Check size={11} />当前</span> : null}
-                    {file.sidecars.length > 0 ? (
-                      <span className="sidecar-badge" title={`${file.sidecars.length} 个附属文件`}>
-                        <Paperclip size={12} />{file.sidecars.length}
+                    {file.sidecars.length > 0 || file.possibleSidecars?.length || file.sidecarStatus === 'incomplete' ? (
+                      <span className="sidecar-badge" title={sidecarSummary(file)}>
+                        <Paperclip size={12} />{file.sidecarStatus === 'incomplete' ? '归属未确认'
+                          : `${file.sidecars.length}${file.possibleSidecars?.length ? ` · 待确认 ${file.possibleSidecars.length}` : ''}`}
                       </span>
                     ) : null}
                   </div>
@@ -997,10 +1003,15 @@ export function BrowserWorkspace({
                 <Button tone="quiet" aria-label="在文件管理器中显示" onClick={() => void showSelectedInFolder(selected.path)}><FolderSearch size={15} />定位</Button>
                 <IconButton label="用默认应用打开" onClick={() => void openSelectedPath(selected.path)}><SquareArrowOutUpRight size={17} /></IconButton>
               </div>
-              {selected.sidecars.length > 0 ? (
-                <div className="sidecar-list">
+              {selected.sidecars.length > 0 || selected.possibleSidecars?.length || selected.sidecarStatus === 'incomplete' ? (
+                <div className="sidecar-list" aria-label="附属文件归属">
                   <span><Paperclip size={14} />附属文件</span>
-                  {selected.sidecars.map((pathValue) => <small key={pathValue}>{pathValue.split('/').at(-1)}</small>)}
+                  {selected.sidecarStatus === 'incomplete' ? <small>当前目录读取不完整，归属尚未确认；请刷新目录后核对。</small> : null}
+                  {selected.sidecars.length ? <><strong>唯一归属 · {selected.sidecars.length} 个</strong>
+                    {selected.sidecars.map(pathValue => <small key={pathValue} title={pathValue}>{pathValue.split('/').at(-1)}</small>)}</> : null}
+                  {selected.possibleSidecars?.length ? <><strong>{selected.sidecarStatus === 'incomplete' ? '待核对候选' : '归属待确认'} · {selected.possibleSidecars.length} 个</strong>
+                    <small>{selected.sidecarStatus === 'incomplete' ? '以下仅为已读路径中的候选，不能据此确认归属。' : '同目录存在多个可能主体，这些附属文件尚未唯一归属。'}</small>
+                    {selected.possibleSidecars.map(pathValue => <small key={pathValue} title={pathValue}>{pathValue.split('/').at(-1)}</small>)}</> : null}
                 </div>
               ) : null}
               <div className="media-inspector__metadata-toolbar"><div className="tab-switch">
