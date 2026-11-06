@@ -9,7 +9,8 @@ import type {
   FileDescriptor,
 } from '../../shared/contracts';
 import { DEFAULT_SIDECAR_EXTENSIONS, normalizeExtensionList } from '../../shared/media-formats';
-import { filesAreByteEqual, scanDuplicates } from './duplicates';
+import { scanDuplicates } from './duplicates';
+import { filesAreByteEqual } from './file-content';
 import {
   assertRealDirectory,
   assertRealFile,
@@ -217,7 +218,7 @@ export class DuplicateService {
             await assertUnchanged(prepared.result.root, file);
             if (task?.signal.aborted) break;
             report('comparing', file.path, 0, file.size * 2);
-            if (!(await filesAreByteEqual(retained.path, file.path, task?.signal, bytes => report('comparing', file.path, bytes, file.size * 2)))) {
+            if (!(await filesAreByteEqual(retained, file, task?.signal, bytes => report('comparing', file.path, bytes, file.size * 2)))) {
               throw new Error('与保留文件的内容不一致，请重新扫描');
             }
             await assertUnchanged(prepared.result.root, retained);

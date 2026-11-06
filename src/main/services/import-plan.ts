@@ -1,6 +1,7 @@
 import type { PreparationContext } from './preparation';
-import { createHash, randomUUID } from 'node:crypto';
-import { constants, createReadStream } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { hashFile } from './file-content';
+import { constants } from 'node:fs';
 import type { Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import fs from 'node:fs/promises';
@@ -53,7 +54,7 @@ const nodeDependencies: ImportPlanDependencies = {
 const nodeValidationDependencies: ImportPlanValidationDependencies = {
   openSource: (filePath) => fs.open(
     filePath,
-    constants.O_RDONLY | constants.O_NOFOLLOW,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   ),
   accessDirectory: (directory) => fs.access(
     directory,
@@ -62,16 +63,6 @@ const nodeValidationDependencies: ImportPlanValidationDependencies = {
   freeBytes: nodeDependencies.freeBytes,
   probeHardLinks,
 };
-
-export async function hashFile(filePath: string, signal?: AbortSignal, onBytes?: (bytes: number) => void): Promise<string> {
-  signal?.throwIfAborted();
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(filePath, { signal })) {
-    signal?.throwIfAborted(); hash.update(chunk as Buffer); onBytes?.(Buffer.byteLength(chunk));
-  }
-  signal?.throwIfAborted();
-  return hash.digest('hex');
-}
 
 export async function probeHardLinks(directory: string): Promise<boolean> {
   const token = randomUUID();
@@ -289,12 +280,20 @@ export async function buildImportPlan(
           let bytesRead = 0;
           const onBytes = (bytes: number) => task?.report({ stage: 'hashing', completed: index, total: fileIds.length, currentPath: source, bytesRead: bytesRead += bytes, totalBytes: sourceFileStats.size * 2 });
           task?.report({ stage: 'hashing', completed: index, total: fileIds.length, currentPath: source, bytesRead: 0, totalBytes: sourceFileStats.size * 2 });
-          const [sourceHash, targetHash] = await Promise.all([
-            deps.hashFile(source, task?.signal, onBytes),
-            deps.hashFile(target, task?.signal, onBytes),
-          ]);
+          const hashing = new AbortController();
+          const signal = task ? AbortSignal.any([task.signal, hashing.signal]) : hashing.signal;
+          const [sourceHash, targetHash] = await Promise.allSettled([source, target].map(async file => {
+            try { return await deps.hashFile(file, signal, onBytes); }
+            catch (error) { hashing.abort(error); throw error; }
+          }));
+          if (sourceHash.status === 'rejected') throw sourceHash.reason;
+          if (targetHash.status === 'rejected') throw targetHash.reason;
           task?.signal.throwIfAborted();
-          if (sourceHash === targetHash) {
+          const [sourceAfter, targetAfter] = await Promise.all([regularFile(source), regularFile(target)]);
+          if (!sourceAfter || !targetAfter || !identitiesEqual(identityFromStats(sourceAfter), file.identity)
+            || sourceAfter.ctimeMs !== sourceFileStats.ctimeMs || !identitiesEqual(identityFromStats(targetAfter), targetIdentity)
+            || targetAfter.ctimeMs !== existing.ctimeMs) throw new Error('内容比较前后文件已变化，请重新生成复制计划');
+          if (sourceHash.value === targetHash.value) {
             action = 'skip-identical';
           } else {
             action = 'conflict';

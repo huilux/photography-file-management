@@ -502,7 +502,7 @@ export class ImportExecutor {
         }
         sourceHandle = await fs.open(
           entry.source,
-          constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
         );
         const sourceStats = await sourceHandle.stat();
         if (!sourceStats.isFile()
