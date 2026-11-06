@@ -329,3 +329,17 @@ test('素材检查器的文件操作给出复制反馈和外部程序错误', as
   await act(async () => document.querySelector<HTMLButtonElement>('.media-inspector__actions button[aria-label="用默认应用打开"]')!.click());
   expect(document.body.textContent).toContain('没有默认打开程序');
 });
+
+test('leaving a pending initial directory cancels its UUID and a late failure cannot trigger root fallback', async () => {
+  let fail!: (error: Error) => void;
+  window.photography.cancelPreparation = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(window.photography.listDirectory).mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+  await act(async () => root.render(<BrowserWorkspace preferences={{ ...preferences, browser: { ...preferences.browser, currentDirectory: '/photos/old' } }} setPreferences={vi.fn()} />));
+  const id = vi.mocked(window.photography.listDirectory).mock.calls[0][2];
+  expect(id).toMatch(/^[\da-f-]{36}$/);
+  await act(async () => root.render(<div>left workspace</div>));
+  expect(window.photography.cancelPreparation).toHaveBeenCalledWith(id);
+  await act(async () => fail(new Error('late old directory failure')));
+  expect(window.photography.listDirectory).toHaveBeenCalledOnce();
+  expect(document.body.textContent).toBe('left workspace');
+});

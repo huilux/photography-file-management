@@ -1,3 +1,4 @@
+import { requestDirectoryListing } from '../lib/directory-request';
 import { requestMetadata } from '../lib/metadata-request';
 import { shareRead, type SharedRead } from '../../shared/shared-read';
 import {
@@ -231,6 +232,7 @@ export function BrowserWorkspace({
     listing: null, pending: new Map(), reads: new Map(), refresh: new Set(), recent: new Map(), superseded: new Map(),
   });
   const navigationGeneration = useRef(0);
+  const directoryRequest = useRef<ReturnType<typeof requestDirectoryListing> | null>(null);
   const sortGeneration = useRef(0);
   const selectedByDirectory = useRef(new Map<string, string>());
 
@@ -370,13 +372,13 @@ export function BrowserWorkspace({
     refresh?: boolean;
   } = {}) {
     const generation = ++navigationGeneration.current;
+    directoryRequest.current?.cancel();
+    const request = requestDirectoryListing(directory, preferences.sidecarExtensions);
+    directoryRequest.current = request;
     setLoading(true);
     setError('');
     try {
-      const next = await window.photography.listDirectory(
-        directory,
-        preferences.sidecarExtensions,
-      );
+      const next = await request.promise;
       if (generation !== navigationGeneration.current) return false;
       setListing(next);
       setSelectedPath((current) => {
@@ -423,6 +425,7 @@ export function BrowserWorkspace({
       }
       return false;
     } finally {
+      if (directoryRequest.current === request) directoryRequest.current = null;
       if (generation === navigationGeneration.current) setLoading(false);
     }
   }
@@ -451,10 +454,13 @@ export function BrowserWorkspace({
   useEffect(() => {
     const remembered = preferences.browser.currentDirectory;
     const initialDirectory = remembered && isWithinBrowserRoot(remembered, root) ? remembered : root;
+    let active = true;
     if (initialDirectory) void (async () => {
+      const initialGeneration = navigationGeneration.current + 1;
       const loaded = await loadDirectory(initialDirectory, { remember: false });
-      if (!loaded && root && initialDirectory !== root) await loadDirectory(root);
+      if (active && navigationGeneration.current === initialGeneration && !loaded && root && initialDirectory !== root) await loadDirectory(root);
     })();
+    return () => { active = false; navigationGeneration.current += 1; directoryRequest.current?.cancel(); };
     // The saved directory is loaded once; navigation owns later changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

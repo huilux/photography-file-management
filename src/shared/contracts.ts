@@ -729,7 +729,7 @@ export interface PhotographyApi {
   cancelCleanup(taskId: string): Promise<void>;
   onCleanupProgress(listener: (progress: CleanupProgress) => void): () => void;
   reconcileDelete(request: ReconcileDeleteRequest): Promise<ReconcileDeleteResult>;
-  listDirectory(directory: string, sidecarExtensions: string[]): Promise<DirectoryListing>;
+  listDirectory(directory: string, sidecarExtensions: string[], requestId?: string): Promise<DirectoryListing>;
   cancelThumbnail(requestId: string): Promise<void>;
   getThumbnail(path: string, size?: number, regenerate?: boolean, requestId?: string): Promise<ThumbnailResult>;
   getThumbnailCacheSummary(): Promise<ThumbnailCacheSummary>;

@@ -123,7 +123,9 @@ export class ImportService {
         sourceRoot,
         includeHidden: request.includeHidden,
       },
-      (event) => this.scanListener?.(event),
+      (event) => {
+        if (this.scanStartToken === startToken && this.scanController === controller) this.scanListener?.(event);
+      },
       controller.signal,
     ).then((snapshot) => {
       if (this.scanController === controller && !controller.signal.aborted) {

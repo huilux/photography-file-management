@@ -130,6 +130,7 @@ export const reconcileDeleteRequestSchema = z
 
 export const browserListSchema = z
   .object({
+    requestId: z.string().uuid(),
     directory: absolutePathSchema,
     sidecarExtensions: extensionListSchema,
   })

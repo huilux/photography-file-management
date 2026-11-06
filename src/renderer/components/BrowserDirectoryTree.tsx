@@ -1,3 +1,4 @@
+import { requestDirectoryListing } from '../lib/directory-request';
 import { ChevronDown, ChevronRight, Folder, FolderOpen, Info, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { DirectoryListing } from '../../shared/contracts';
@@ -31,7 +32,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   const scope = `${root}\0${sidecarExtensions.join('\0')}`;
   const activeScope = useRef(scope);
   const observations = useRef(new Map<string, Node>());
-  const requests = useRef(new Map<string, Promise<void>>());
+  const requests = useRef(new Map<string, { promise: Promise<void>; cancel(): void }>());
   const generation = useRef(0);
   const treeRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -46,6 +47,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
     const node = { directories: next.directories.filter(child => within(child.path, root) && child.path !== next.directory), count: next.files.length, incomplete: next.warnings.length > 0 };
     observations.current.set(next.directory, node);
     // A newer authoritative observation supersedes the old loading state as well.
+    requests.current.get(next.directory)?.cancel();
     requests.current.delete(next.directory);
     setPending(current => { const nextPending = new Set(current); nextPending.delete(next.directory); return nextPending; });
     setNodes(new Map(observations.current));
@@ -55,20 +57,21 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   function read(path: string): Promise<void> {
     if (!within(path, root)) return Promise.resolve();
     const existing = requests.current.get(path);
-    if (existing) return existing;
+    if (existing) return existing.promise;
     const requestGeneration = generation.current;
     const previousObservation = observations.current.get(path);
     setPending(current => new Set(current).add(path));
-    const request = window.photography.listDirectory(path, sidecarExtensions).then(next => {
+    const operation = requestDirectoryListing(path, sidecarExtensions);
+    const request = operation.promise.then(next => {
       if (requestGeneration === generation.current && next.directory === path && observations.current.get(path) === previousObservation) observe(next);
     }).catch((error: unknown) => {
       if (requestGeneration === generation.current && observations.current.get(path) === previousObservation) setErrors(current => new Map(current).set(path, errorMessage(error)));
     }).finally(() => {
-      if (requestGeneration !== generation.current || requests.current.get(path) !== request) return;
+      if (requestGeneration !== generation.current || requests.current.get(path)?.promise !== request) return;
       requests.current.delete(path);
       setPending(current => { const next = new Set(current); next.delete(path); return next; });
     });
-    requests.current.set(path, request);
+    requests.current.set(path, { promise: request, cancel: operation.cancel });
     return request;
   }
 
@@ -92,6 +95,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
       activeScope.current = scope;
       generation.current += 1;
       observations.current.clear();
+      for (const request of requests.current.values()) request.cancel();
       requests.current.clear();
       visible.current.clear(); queue.current.clear(); backgroundReads.current = 0;
       setFocusedPath(listing?.directory ?? root);
@@ -112,7 +116,11 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
     return () => { active = false; };
   }, [scope, listing]);
 
-  useEffect(() => () => { generation.current += 1; requests.current.clear(); }, []);
+  useEffect(() => () => {
+    generation.current += 1;
+    for (const request of requests.current.values()) request.cancel();
+    requests.current.clear(); queue.current.clear(); visible.current.clear(); backgroundReads.current = 0;
+  }, []);
 
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return;

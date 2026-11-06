@@ -107,7 +107,7 @@ test('素材浏览返回模块后恢复上次进入的文件夹', async () => {
   await act(async () => root.unmount());
   root = createRoot(document.body.appendChild(document.createElement('div')));
   await act(async () => root.render(<BrowserWorkspace preferences={saved} setPreferences={vi.fn()} />));
-  expect(window.photography.listDirectory).toHaveBeenCalledWith('/photos/child', []);
+  expect(window.photography.listDirectory).toHaveBeenCalledWith('/photos/child', [], expect.any(String));
 });
 
 test('聚焦素材卡片后按 Enter 打开全窗口预览', async () => {
@@ -124,8 +124,8 @@ test('上次浏览的文件夹已移走时退回浏览起点', async () => {
     return { directory, parent: '/', files, directories: [], warnings: [] };
   });
   await act(async () => root.render(<BrowserWorkspace preferences={saved} setPreferences={vi.fn()} />));
-  expect(window.photography.listDirectory).toHaveBeenNthCalledWith(1, '/photos/missing', []);
-  expect(window.photography.listDirectory).toHaveBeenNthCalledWith(2, '/photos', []);
+  expect(window.photography.listDirectory).toHaveBeenNthCalledWith(1, '/photos/missing', [], expect.any(String));
+  expect(window.photography.listDirectory).toHaveBeenNthCalledWith(2, '/photos', [], expect.any(String));
   expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('photos');
   expect(window.photography.updatePreferences).toHaveBeenCalledWith({ browser: { currentDirectory: '/photos' } });
 });

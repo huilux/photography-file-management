@@ -27,9 +27,13 @@ export function sidecarOwnerKey(
 export async function listDirectory(
   directory: string,
   sidecarExtensions: readonly string[],
+  signal?: AbortSignal,
 ): Promise<DirectoryListing> {
+  signal?.throwIfAborted();
   await assertRealDirectory(directory);
+  signal?.throwIfAborted();
   const entries = await fs.readdir(directory, { withFileTypes: true });
+  signal?.throwIfAborted();
   const directories: DirectoryListing['directories'] = [];
   const files: BrowserFile[] = [];
   const warnings: ScanWarning[] = [];
@@ -37,7 +41,9 @@ export async function listDirectory(
   const sidecarSet = new Set(normalizeExtensionList(sidecarExtensions));
 
   for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
+    signal?.throwIfAborted();
     await Promise.all(entries.slice(start, start + FILE_STAT_BATCH_SIZE).map(async (entry) => {
+      signal?.throwIfAborted();
       const entryPath = path.join(directory, entry.name);
       if (entry.isSymbolicLink()) {
         return;
@@ -63,12 +69,14 @@ export async function listDirectory(
 
       try {
         const stats = await fs.lstat(entryPath);
+        signal?.throwIfAborted();
         if (stats.isSymbolicLink() || !stats.isFile()) return;
         files.push({
           ...descriptorFromStats(entryPath, stats, sidecarExtensions),
           sidecars: [],
         });
       } catch (error) {
+        signal?.throwIfAborted();
         warnings.push({
           path: entryPath,
           reason: error instanceof Error ? error.message : String(error),
@@ -78,6 +86,7 @@ export async function listDirectory(
   }
 
   for (const file of files) {
+    signal?.throwIfAborted();
     const exact = sidecars.get(comparisonKey(file.name)) ?? [];
     const stemOnly = sidecars.get(comparisonKey(file.stem)) ?? [];
     file.sidecars = [...new Set([...exact, ...stemOnly])].sort(naturalCollator.compare);
@@ -86,6 +95,7 @@ export async function listDirectory(
   directories.sort((a, b) => naturalCollator.compare(a.name, b.name));
   files.sort((a, b) => naturalCollator.compare(a.name, b.name));
   warnings.sort((a, b) => naturalCollator.compare(a.path, b.path));
+  signal?.throwIfAborted();
 
   const resolved = path.resolve(directory);
   const parentCandidate = path.dirname(resolved);

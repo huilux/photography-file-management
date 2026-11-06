@@ -1,3 +1,4 @@
+import { requestDirectoryListing } from '../lib/directory-request';
 import { requestMetadata } from '../lib/metadata-request';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
@@ -80,7 +81,8 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
     if (!showFiles) return;
     let active = true;
     setLoading(true); setLoaded(false); setFileError(''); setTimes({}); setCaptureErrors({}); captureRetryPaths.current = null; setPage(0); anchor.current = undefined; setPreview(null);
-    void window.photography.listDirectory(directory, sidecarExtensions).then((result) => {
+    const request = requestDirectoryListing(directory, sidecarExtensions);
+    void request.promise.then((result) => {
       if (!active) return;
       const files = result.files.filter((file) => !file.name.startsWith('.'));
       const previous = new Map(listing.map((file) => [file.path, file.identity]));
@@ -93,7 +95,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
       if (result.warnings.length) setFileError(`部分文件无法读取：${result.warnings.map((item) => item.reason).join('；')}`);
     }).catch((caught) => { if (active) { setListing([]); setChosen(new Set()); setFileError(errorMessage(caught)); } })
       .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    return () => { active = false; request.cancel(); };
   }, [directory, sidecarExtensions, showFiles]);
 
   useEffect(() => {

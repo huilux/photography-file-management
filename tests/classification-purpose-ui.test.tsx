@@ -115,12 +115,12 @@ test('continuous numbering forces a flat group and lets the user reorder camera 
 
 test('folder names open their files without changing source selection', async () => {
   await act(async () => root.render(<ClassificationWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} initialRoot="/media" />));
-  expect(window.photography.listDirectory).toHaveBeenCalledWith('/media', DEFAULT_PREFERENCES.sidecarExtensions);
+  expect(window.photography.listDirectory).toHaveBeenCalledWith('/media', DEFAULT_PREFERENCES.sidecarExtensions, expect.any(String));
   expect(document.querySelector('.purpose-files')?.textContent).toContain('本层文件');
   const source = document.querySelector<HTMLInputElement>('[aria-label="选择 100CAM 及子文件夹"]')!;
   expect(source.checked).toBe(false);
   await click(document.querySelector<HTMLElement>('[aria-label="查看 100CAM 的文件"]')!);
-  expect(window.photography.listDirectory).toHaveBeenCalledWith('/media/100CAM', DEFAULT_PREFERENCES.sidecarExtensions);
+  expect(window.photography.listDirectory).toHaveBeenCalledWith('/media/100CAM', DEFAULT_PREFERENCES.sidecarExtensions, expect.any(String));
   expect(document.querySelector<HTMLElement>('.classification-purpose-editor > header h2')?.textContent).toBe('100CAM');
   expect(document.querySelector('[aria-label="预览 1.JPG"]')).toBeTruthy();
   expect(document.querySelector('[aria-label="预览 1.JPG"] .format-stamp')?.textContent).toBe('JPG');

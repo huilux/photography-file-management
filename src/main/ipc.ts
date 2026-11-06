@@ -1,4 +1,5 @@
 import { registerDuplicateScan } from './duplicate-scan-ipc';
+import { registerImportScan } from './import-scan-ipc';
 import { FileTask } from './file-task';
 import { createCleanupTasks } from './cleanup-ipc';
 import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
@@ -29,8 +30,6 @@ import {
   duplicateTrashSchema,
   importPlanRequestSchema,
   importPlanIdSchema,
-  importScanCancelSchema,
-  importScanStartSchema,
   metadataRequestSchema,
   parseOrThrow,
   preferencesPatchSchema,
@@ -140,12 +139,7 @@ export function registerIpcHandlers(
     fileTask.progress(progress);
     sendFileProgress(IPC.classificationProgress, progress);
   });
-  services.importer.setScanListener((event) => {
-    const window = getWindow();
-    if (window && !window.isDestroyed()) {
-      window.webContents.send(IPC.importScanEvent, event);
-    }
-  });
+  registerImportScan(getWindow, services.importer);
   services.importer.setProgressListener((progress) => {
     fileTask.progress(progress);
     sendFileProgress(IPC.importProgress, progress);
@@ -227,9 +221,9 @@ export function registerIpcHandlers(
     return cleanups.run(event, request.taskId, task => task ? services.reconcile.delete(request, remove, task) : services.reconcile.delete(request, remove));
   });
 
-  ipcMain.handle(IPC.browserList, async (_event, raw: unknown) => {
+  ipcMain.handle(IPC.browserList, async (event, raw: unknown) => {
     const request = parseOrThrow(browserListSchema, raw);
-    return listDirectory(request.directory, request.sidecarExtensions);
+    return preparations.run(event, request.requestId, task => listDirectory(request.directory, request.sidecarExtensions, task!.signal));
   });
   ipcMain.handle(IPC.mediaThumbnail, async (event, raw: unknown) => {
     const request = parseOrThrow(thumbnailRequestSchema, raw);
@@ -272,12 +266,6 @@ export function registerIpcHandlers(
     return cleanups.run(event, request.taskId, task => task ? services.duplicates.trash(request, move, task) : services.duplicates.trash(request, move));
   });
 
-  ipcMain.handle(IPC.importScanStart, async (_event, raw: unknown) =>
-    services.importer.startScan(parseOrThrow(importScanStartSchema, raw)),
-  );
-  ipcMain.handle(IPC.importScanCancel, async (_event, raw: unknown) => {
-    services.importer.cancelScan(parseOrThrow(importScanCancelSchema, raw));
-  });
   ipcMain.handle(IPC.importPlanInvalidate, async () => {
     services.importer.invalidatePlan();
   });

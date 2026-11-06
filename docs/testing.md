@@ -17,6 +17,7 @@ npm test
 
 | 范围 | 回归约束 | 测试入口 |
 | --- | --- | --- |
+| 目录读取与扫描归属 | 批次取消不返回部分列表、退出/导航收尾与新任务重试、子框架拒绝；来源扫描准备中取消、完成计划失效、旧 UUID/迟到事件隔离，确认执行的复制继续；界面卸载取消且不启动迟到根目录回退。 | [browser-read-cancellation](../tests/browser-read-cancellation.test.ts)、[import-scan-ipc](../tests/import-scan-ipc.test.ts)、[browser-navigation](../tests/browser-navigation.test.tsx)、[browser-directory-tree](../tests/browser-directory-tree.test.tsx) |
 | 附属文件索引 | 万项匹配只读取一次主体名/主体名干、完整名/版本名冲突、RAW 优先和特殊字符、同目录隔离；归类手动指定与保持原位。 | [sidecars](../tests/sidecars.test.ts)、[services](../tests/services.test.ts)、[classification-purpose](../tests/classification-purpose.test.ts) |
 | 清理任务报告 | 永久删除/回收站、主体与附属、真实失败及停止后的未处理项、重启历史与排他导出、报告保存失败保留文件结果、问题分页及筛选。 | [cleanup-reports](../tests/cleanup-reports.test.ts)、[task-reports-ui](../tests/task-reports-ui.test.tsx) |
 | 恢复进度与长列表 | 导入检查/清理及归类回滚阶段和完成数量、原片保留；一万条异常路径仅渲染 100 项、翻页、更新后重置、恢复期间操作门禁。 | [recovery-progress-ui](../tests/recovery-progress-ui.test.tsx)、[import-recovery](../tests/import-recovery.test.ts)、[classification-recovery](../tests/classification-recovery.test.ts) |

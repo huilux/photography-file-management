@@ -30,7 +30,7 @@ test('只读取明确展开的层级，未知数量不伪装为零，展开不�
   expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('—');
   await click('展开文件夹 child');
   expect(window.photography.listDirectory).toHaveBeenCalledOnce();
-  expect(window.photography.listDirectory).toHaveBeenCalledWith('/photos/child', ['XMP']);
+  expect(window.photography.listDirectory).toHaveBeenCalledWith('/photos/child', ['XMP'], expect.any(String));
   expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('2');
   expect(document.querySelector('[aria-label="打开文件夹 grandchild"]')).not.toBeNull();
   expect(navigate).not.toHaveBeenCalled();
@@ -180,4 +180,17 @@ test('滚出视口的排队目录不读取，旧观察器在换根后失效', as
     await act(async()=>callback([notify(c,true)],{} as IntersectionObserver));
     expect(window.photography.listDirectory).toHaveBeenCalledTimes(2);
   } finally {vi.unstubAllGlobals();}
+});
+
+test('changing the tree root cancels old UUIDs and old responses cannot populate the new tree', async () => {
+  const finishes: Array<(value: DirectoryListing) => void> = [];
+  window.photography.cancelPreparation = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(window.photography.listDirectory).mockImplementation(() => new Promise(resolve => finishes.push(resolve)));
+  await act(async () => render()); await click('展开文件夹 child');
+  const id = vi.mocked(window.photography.listDirectory).mock.calls[0][2];
+  await act(async () => render('/other', listing('/other', ['new-child'])));
+  expect(window.photography.cancelPreparation).toHaveBeenCalledWith(id);
+  await act(async () => finishes[0](listing('/photos/child', ['old-grandchild'], 99)));
+  expect(document.querySelector('[aria-label="打开文件夹 old-grandchild"]')).toBeNull();
+  expect(document.querySelector('[aria-label="打开文件夹 new-child"]')).not.toBeNull();
 });
