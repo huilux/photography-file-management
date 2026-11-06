@@ -19,11 +19,29 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
+    const background: Array<{ node: HTMLElement; inert: boolean; hidden: string | null }> = [];
+    let branch: HTMLElement = dialogRef.current!;
+    while (branch.parentElement) {
+      const parent = branch.parentElement;
+      for (const node of parent.children) if (node !== branch && node instanceof HTMLElement) {
+        background.push({ node, inert: node.inert === true, hidden: node.getAttribute('aria-hidden') });
+        node.inert = true; node.setAttribute('aria-hidden', 'true');
+      }
+      if (parent === document.body) break;
+      branch = parent;
+    }
     dialogRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
-    return () => { if (opener?.isConnected) opener.focus(); };
+    return () => {
+      for (const { node, inert, hidden } of background) {
+        node.inert = inert;
+        if (hidden === null) node.removeAttribute('aria-hidden'); else node.setAttribute('aria-hidden', hidden);
+      }
+      if (opener?.isConnected) opener.focus();
+    };
   }, []);
   function matchesCategory(tags: string[], id: string) {
     if (id === 'all') return true;
@@ -40,13 +58,15 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
 
   useEffect(() => {
     let active = true;
+    setChoices(null); setError('');
     void window.photography.listOpenApplications(path).then((value) => {
       if (!active) return;
       setChoices(value);
       setApplicationId(value.defaultApplicationId ?? '');
+      if (loadAttempt) dialogRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
     }).catch((caught) => { if (active) setError(errorMessage(caught)); });
     return () => { active = false; };
-  }, [path]);
+  }, [path, loadAttempt]);
   async function open() {
     setBusy(true);
     setError('');
@@ -71,8 +91,10 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
     }}>
       <div className="confirmation-dialog application-picker">
         <h2 id="open-with-title">选择打开应用</h2>
-        <p className="open-with-path">{path}</p>
-        {error ? <Notice tone="danger">{error}</Notice> : null}
+        <p className="open-with-path" title={path}>{path}</p>
+        {error ? <div role="alert"><Notice tone="danger">{error}</Notice>
+          {!choices ? <Button tone="quiet" onClick={() => setLoadAttempt(value => value + 1)}>重新读取应用</Button> : null}
+        </div> : null}
         <label className="application-picker__search">
           <Search size={18} aria-hidden="true" />
           <input type="search" aria-label="搜索应用" placeholder="搜索中文或英文应用名" value={search} disabled={busy} onChange={(event) => setSearch(event.target.value)} />
@@ -103,7 +125,7 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
           <input type="checkbox" checked={remember} disabled={busy} onChange={(event) => setRemember(event.target.checked)} />
           设为 {extensionOf(path) || '无后缀文件'} 的默认应用（仅本软件）
         </label>
-        {!choices && !error ? <p>正在读取已安装的应用…</p> : null}
+        {!choices && !error ? <p role="status">正在读取已安装的应用…</p> : null}
         <div className="modal-actions">
           <span className="application-picker__selection">已选：{selectedName ?? '应用不可用'}</span>
           <Button tone="quiet" onClick={onClose}>取消</Button>

@@ -8,6 +8,7 @@ import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
 import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
 import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
+import type { MetadataViewMode } from './MetadataFields';
 
 /** The single-file preview shell shared by import, browsing, and duplicate results. */
 export function FilePreviewDialog({
@@ -38,6 +39,7 @@ export function FilePreviewDialog({
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
   const [chooseApplication, setChooseApplication] = useState(false);
+  const [metadataMode, setMetadataMode] = useState<MetadataViewMode>('summary');
   const [openError, setOpenError] = useState('');
   const [observation, setObservation] = useState<{ key: string; metadata: MediaMetadata } | null>(null);
   const readKey = fileReadKey(file);
@@ -110,7 +112,7 @@ export function FilePreviewDialog({
     }
   }, [file.path]);
 
-  const navigation = <div className="file-preview__navigation" aria-label="切换预览文件">
+  const navigation = <div className="file-preview__navigation" role="group" aria-label="切换预览文件">
     <IconButton label="上一项" title="上一项（←）" disabled={index === 0} onClick={() => onMove(-1)}>
       <ChevronLeft size={19} />
     </IconButton>
@@ -131,15 +133,17 @@ export function FilePreviewDialog({
 
   return <div ref={dialogRef} className={`file-preview-dialog ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览">
     <span tabIndex={0} aria-hidden="true" data-preview-focus-guard="start" onFocus={() => focusBoundary(true)} />
+    <header className="file-preview-dialog__header">
+      {navigation}{identity}{toolbarAction}
+      <IconButton label="关闭快速预览" title="关闭预览（Esc）" onClick={onClose}><X size={19} /></IconButton>
+    </header>
     <div className="file-preview-dialog__body">
       {canPreview ? (
-        <SingleFilePreview key={file.path} file={file} compact toolbarInfo={<>{navigation}{identity}{toolbarAction}</>} onClose={onClose} onMetadataRead={receiveMetadata} />
+        <SingleFilePreview key={file.path} file={file} compact onMetadataRead={receiveMetadata} metadataMode={metadataMode} onMetadataModeChange={setMetadataMode} />
       ) : (
         <div className="file-preview__generic-layout">
           <header className="file-preview__generic-bar">
-            {navigation}{identity}{toolbarAction}
             <PreviewFileActions path={file.path} onError={setOpenError} onChooseApplication={() => setChooseApplication(true)} />
-            <IconButton label="关闭快速预览" onClick={onClose}><X size={19} /></IconButton>
           </header>
           <div className="file-preview__paper is-generic"><div className="file-preview__generic">
             <File size={68} strokeWidth={1.2} /><strong>{file.extension || '无后缀'}</strong><span>此格式使用通用文件预览</span>

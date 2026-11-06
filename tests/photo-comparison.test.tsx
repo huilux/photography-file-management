@@ -43,11 +43,26 @@ test('independent adjustment uses active panel; enabling sync copies its view pr
   await click('100%'); expect(window.photography.openOriginal).toHaveBeenCalledTimes(4);
   await click('适应窗口'); expect(window.photography.releaseOriginal).toHaveBeenCalledTimes(4);
 });
+test('double-click switches fit/original across synced panes, independently when sync is off', async () => {
+  await compare();
+  await click('旋转当前对比照片');
+  const canvases=document.querySelectorAll('.compare-preview__canvas');
+  await act(async()=>canvases[1].dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
+  expect(window.photography.openOriginal).toHaveBeenCalledTimes(4);
+  expect(styles()[0]).toContain('rotate(90deg)');
+  await click('同步缩放和平移：开');
+  await act(async()=>canvases[2].dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
+  expect(document.querySelectorAll('.compare-preview__media--actual')).toHaveLength(3);
+  expect(document.querySelectorAll('.compare-preview__media--fit')).toHaveLength(1);
+  expect(window.photography.releaseOriginal).toHaveBeenCalledTimes(1);
+});
 test('dialog isolates background, restores opener, and does not steal modified or editing shortcuts', async () => {
   const opener=document.body.appendChild(document.createElement('button')); opener.focus(); await compare();
   expect(opener.inert).toBe(true);
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '1', ctrlKey: true })));
   expect(window.photography.openOriginal).not.toHaveBeenCalled();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', altKey: true })));
+  expect(onClose).not.toHaveBeenCalled();
   const input=document.querySelector('.viewer-dialog')!.appendChild(document.createElement('input'));
   await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true })));
   expect(window.photography.openOriginal).not.toHaveBeenCalled();
@@ -69,7 +84,7 @@ test('selection persists across directories and a refresh removes changed observ
   await click('挑选照片对比'); await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!.click());
   const child={ ...files[1], path: '/photos/child/b.jpg', name: 'b.jpg' };
   vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({ directory: '/photos/child', parent: '/photos', files: [child], directories: [], warnings: [] });
-  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children .browser-tree-open')!.click());
   await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!.click()); expect(document.querySelectorAll('.comparison-chip')).toHaveLength(2);
   await click('开始对比'); expect(document.querySelectorAll('.photo-comparison__cell')).toHaveLength(2);
   const reads = vi.mocked(window.photography.listDirectory).mock.calls.length;
@@ -121,4 +136,17 @@ test('active-photo shortcuts leave editing, modifiers and foreground dialogs alo
   const overlay=document.body.appendChild(document.createElement('div')); overlay.className='open-with-overlay';
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true })));
   expect(document.querySelector('.photo-comparison__current')?.textContent).toContain('1 / 4');
+});
+
+test('多图对比共用一个当前照片检查器，不继承单图偏好挤压四个画面', async () => {
+  window.localStorage.setItem('photography.preview.showInspector','true');
+  await compare();
+  expect(document.querySelectorAll('.preview-inspector')).toHaveLength(0);
+  await click('显示当前照片元数据');
+  expect(document.querySelectorAll('.preview-inspector')).toHaveLength(1);
+  expect(document.querySelector('.preview-inspector__file')?.textContent).toContain('/photos/0.jpg');
+  await click('下一张对比照片');
+  expect(document.querySelectorAll('.preview-inspector')).toHaveLength(1);
+  expect(document.querySelector('.preview-inspector__file')?.textContent).toContain('/photos/1.jpg');
+  expect(document.querySelectorAll('.photo-comparison__cell .preview-inspector')).toHaveLength(0);
 });

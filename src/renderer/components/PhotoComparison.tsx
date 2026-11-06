@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, PanelRightOpen, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import type { FileDescriptor } from '../../shared/contracts';
 import { useFileMetadata } from '../lib/use-file-metadata';
 import { fileReadKey } from '../lib/metadata-file-info';
@@ -8,10 +8,15 @@ import { zoomAtPoint } from '../lib/preview-zoom';
 import { PreviewPanel, initialCompareView, type CompareView } from './PreviewPanel';
 import { ViewerDialog, isTopViewer } from './ViewerDialog';
 import { Button, IconButton } from './Ui';
+import { MetadataInspector } from './MetadataInspector';
 
-function ComparisonPane({ file, view, change, number, active }: { file: FileDescriptor; view: CompareView; number: number; active: boolean; change: (updater: (view: CompareView) => CompareView) => void }) {
+type PaneMetadata = ReturnType<typeof useFileMetadata>;
+
+function ComparisonPane({ file, view, change, number, active, report }: { file: FileDescriptor; view: CompareView; number: number; active: boolean; change: (updater: (view: CompareView) => CompareView) => void; report: (key: string, value: PaneMetadata) => void }) {
   const { metadata, loading, retry } = useFileMetadata(file.path, undefined, fileReadKey(file));
-  return <PreviewPanel file={file} metadata={metadata} metadataLoading={loading} onRetryMetadata={retry} view={view} onViewChange={change} compact toolbar={<><span className="photo-comparison__index">{number}{active ? ' · 当前' : ''}</span><div className="photo-comparison__identity" title={file.path}><strong>{file.name}</strong><small>{file.path.slice(0, file.path.lastIndexOf('/')) || '/'}</small></div></>} />;
+  const key = fileReadKey(file);
+  useEffect(() => report(key, { metadata, loading, retry }), [key, metadata, loading, retry, report]);
+  return <PreviewPanel file={file} metadata={metadata} metadataLoading={loading} onRetryMetadata={retry} view={view} onViewChange={change} compact externalInspector toolbar={<><span className="photo-comparison__index">{number}{active ? ' · 当前' : ''}</span><div className="photo-comparison__identity" title={file.path}><strong>{file.name}</strong><small>{file.path.slice(0, file.path.lastIndexOf('/')) || '/'}</small></div></>} />;
 }
 
 export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; onClose: () => void }) {
@@ -19,6 +24,12 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
   const [active, setActive] = useState(0);
   const activeRef = useRef(0);
   const [sync, setSync] = useState(true);
+  const [showInspector, setShowInspector] = useState(false);
+  const [metadataByFile, setMetadataByFile] = useState<Record<string, PaneMetadata>>({});
+  const report = useCallback((key: string, value: PaneMetadata) => setMetadataByFile(current => {
+    const previous = current[key];
+    return previous?.metadata === value.metadata && previous.loading === value.loading && previous.retry === value.retry ? current : { ...current, [key]: value };
+  }), []);
   const ref = useRef<HTMLDivElement>(null);
   const activate = (index: number, focus = false) => {
     const next = Math.max(0, Math.min(files.length - 1, index));
@@ -48,6 +59,8 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
     return () => window.removeEventListener('keydown', key);
   });
   if (files.length < 2 || files.length > 4) return null;
+  const activeFile = files[Math.min(active, files.length - 1)];
+  const activeMetadata = metadataByFile[fileReadKey(activeFile)];
   return <ViewerDialog title="照片同步对比" onClose={onClose} className="photo-comparison" toolbar={<>
     <div className="photo-comparison__navigation" aria-label="选择当前对比照片">
       <IconButton label="上一张对比照片" title="上一张对比照片（←）" disabled={active === 0} onClick={() => activate(activeRef.current - 1, true)}><ChevronLeft size={17} /></IconButton>
@@ -55,17 +68,23 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
       <IconButton label="下一张对比照片" title="下一张对比照片（→）" disabled={active === files.length - 1} onClick={() => activate(activeRef.current + 1, true)}><ChevronRight size={17} /></IconButton>
     </div>
     <Button tone="quiet" aria-pressed={sync} onClick={() => { if (!sync) change(activeRef.current, current => current, true); setSync(value => !value); }}>{sync ? '同步缩放和平移：开' : '同步缩放和平移：关'}</Button>
-    <Button tone="quiet" onClick={() => reset('fit')}>适应窗口</Button>
-    <Button tone="quiet" onClick={() => reset('actual')}>100%</Button>
+    <Button tone="quiet" aria-pressed={views[active].mode === 'fit'} onClick={() => reset('fit')}>适应窗口</Button>
+    <Button tone="quiet" aria-pressed={views[active].mode === 'actual'} onClick={() => reset('actual')}>100%</Button>
     <IconButton label="缩小对比照片" disabled={views[active].scale <= 0.25} onClick={() => change(activeRef.current, current => zoomAtPoint(current, zoomPreview(current.scale, -1)))}><ZoomOut size={17} /></IconButton>
     <IconButton label="放大对比照片" disabled={views[active].scale >= 8} onClick={() => change(activeRef.current, current => zoomAtPoint(current, zoomPreview(current.scale, 1)))}><ZoomIn size={17} /></IconButton>
     <IconButton label="旋转当前对比照片" onClick={rotate}><RotateCw size={17} /></IconButton>
+    <IconButton className="photo-comparison__metadata-toggle" label={showInspector ? '收起当前照片元数据' : '显示当前照片元数据'} aria-pressed={showInspector} onClick={() => setShowInspector(value => !value)}><PanelRightOpen size={17} /></IconButton>
   </>}>
     <div className="photo-comparison__hint">{files.length} 张照片 · 点击画面或用 ← → 选择当前照片 · 滚轮缩放、拖动平移 · 旋转仅作用于当前照片 · RAW 使用内嵌图</div>
+    <div className={`photo-comparison__workspace ${showInspector ? 'has-inspector' : ''}`}>
     <div ref={ref} className={`photo-comparison__grid ${files.length > 2 ? 'has-four-cells' : ''}`}>
       {files.map((file, index) => <section key={fileReadKey(file)} className={`photo-comparison__cell ${index === active ? 'is-active' : ''}`} aria-label={`对比照片 ${index + 1}：${file.path}`} onPointerDownCapture={() => activate(index)} onFocusCapture={() => activate(index)}>
-        <ComparisonPane file={file} number={index + 1} active={index === active} view={views[index]} change={updater => change(index, updater)} />
+        <ComparisonPane file={file} number={index + 1} active={index === active} view={views[index]} change={updater => change(index, updater)} report={report} />
       </section>)}
+    </div>
+    {showInspector ? <MetadataInspector file={activeFile} metadata={activeMetadata?.metadata ?? null} loading={activeMetadata?.loading ?? true} onRetry={activeMetadata?.retry} onClose={() => {
+      setShowInspector(false); document.querySelector<HTMLButtonElement>('.photo-comparison__metadata-toggle')?.focus();
+    }} /> : null}
     </div>
   </ViewerDialog>;
 }

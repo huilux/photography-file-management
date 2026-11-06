@@ -10,6 +10,8 @@ import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
 import { scaleForWheel, zoomAtPoint } from '../lib/preview-zoom';
 import { OriginalImage } from './OriginalImage';
 import { VideoPreview } from './VideoPreview';
+import type { MetadataViewMode } from './MetadataFields';
+import { ExposureSummary, exposureFields } from './ExposureSummary';
 
 const inspectorStorageKey = 'photography.preview.showInspector';
 const legacyImportInspectorStorageKey = 'photography.importPreview.showInspector';
@@ -37,12 +39,16 @@ export function PreviewPanel({
   compact = false,
   toolbar,
   onClose,
+  metadataMode,
+  onMetadataModeChange,
 }: {
   label?: string;
   externalInspector?: boolean;
   compact?: boolean;
   toolbar?: ReactNode;
   onClose?: () => void;
+  metadataMode?: MetadataViewMode;
+  onMetadataModeChange?: (mode: MetadataViewMode) => void;
   file?: FileDescriptor;
   metadata: MediaMetadata | null;
   metadataLoading?: boolean;
@@ -53,12 +59,21 @@ export function PreviewPanel({
   const file = sourceFile ? fileWithMetadataInfo(sourceFile, metadata) : undefined;
   const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const restoreInspectorFocus = useRef(false);
   const viewChangeRef = useRef(onViewChange);
   viewChangeRef.current = onViewChange;
   const [chooseApplication, setChooseApplication] = useState(false);
   const [openError, setOpenError] = useState('');
   const [showInspector, setShowInspector] = useState(() => initialInspectorVisibility(compact));
+  const [localMetadataMode, setLocalMetadataMode] = useState<MetadataViewMode>('summary');
   const quarterTurn = view.rotation % 180 !== 0;
+  useEffect(() => {
+    if (!showInspector && restoreInspectorFocus.current) {
+      restoreInspectorFocus.current = false;
+      panelRef.current?.querySelector<HTMLButtonElement>('.compare-preview__view-actions button')?.focus();
+    }
+  }, [showInspector]);
   useEffect(() => {
     const canvas = canvasRef.current;
     dragOrigin.current = null;
@@ -98,17 +113,19 @@ export function PreviewPanel({
   }
 
   return (
-    <div className={`compare-preview__panel ${!externalInspector && showInspector ? 'has-inspector' : ''} ${compact ? 'is-compact' : ''}`}>
+    <div ref={panelRef} className={`compare-preview__panel ${!externalInspector && showInspector ? 'has-inspector' : ''} ${compact ? 'is-compact' : ''} ${file.kind !== 'video' && metadata && exposureFields(metadata).length ? 'has-exposure' : ''}`}>
       <div
         ref={canvasRef}
         tabIndex={-1}
         role="group"
         aria-label={`预览画布：${file.name}`}
+        title={file.kind !== 'video' ? '双击切换适应/100% · 滚轮缩放 · 拖动平移' : undefined}
         className={`compare-preview__canvas ${
           dragOrigin.current ? 'is-dragging' : ''
         }`}
         onPointerDown={(event) => {
           if (file.kind === 'video' || event.button !== 0) return;
+          event.currentTarget.focus({ preventScroll: true });
           event.currentTarget.setPointerCapture(event.pointerId);
           dragOrigin.current = { x: event.clientX, y: event.clientY };
           event.currentTarget.classList.add('is-dragging');
@@ -141,10 +158,8 @@ export function PreviewPanel({
         }}
         onDoubleClick={() => file.kind !== 'video' &&
           onViewChange((current) => ({
-            ...current,
-            scale: 1,
-            offsetX: 0,
-            offsetY: 0,
+            ...initialCompareView(current.mode === 'fit' ? 'actual' : 'fit'),
+            rotation: current.rotation,
           }))
         }
       >
@@ -162,6 +177,10 @@ export function PreviewPanel({
           {view.mode === 'fit' ? '适应' : file.kind === 'raw' ? 'RAW 内嵌预览' : '原图'} · {Math.round(view.scale * 100)}%{view.rotation ? ` · ${view.rotation}°` : ''}
         </span> : null}
       </div>
+      {file.kind !== 'video' && metadata && exposureFields(metadata).length ? <div className="preview-exposure-strip">
+        <ExposureSummary metadata={metadata} compact />
+        {metadata.warning ? <span title={metadata.warning}>参数未完整确认</span> : null}
+      </div> : null}
       <div className="compare-preview__caption">
         {toolbar ?? <div>
           <span className="eyebrow">{label ? `目录 ${label}` : file.kind === 'video' ? '视频海报帧 · 不自动播放' : file.kind === 'raw' ? 'RAW 内嵌预览' : '图片预览'}</span>
@@ -181,7 +200,8 @@ export function PreviewPanel({
         {onClose ? <IconButton label="关闭快速预览" onClick={onClose}><X size={19} /></IconButton> : null}
       </div>
       {openError ? <div className="preview-open-error" role="alert"><Notice tone="danger">{openError}</Notice></div> : null}
-      {!externalInspector && showInspector ? <MetadataInspector file={file} metadata={metadata} loading={metadataLoading} onRetry={onRetryMetadata} onClose={() => changeInspectorVisibility(false)} /> : null}
+      {!externalInspector && showInspector ? <MetadataInspector file={file} metadata={metadata} loading={metadataLoading} onRetry={onRetryMetadata} onClose={() => { restoreInspectorFocus.current = true; changeInspectorVisibility(false); }}
+        mode={metadataMode ?? localMetadataMode} onModeChange={next => { setLocalMetadataMode(next); onMetadataModeChange?.(next); }} /> : null}
       {chooseApplication ? <OpenWithDialog path={file.path} onClose={() => setChooseApplication(false)} /> : null}
     </div>
   );

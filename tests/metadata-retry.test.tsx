@@ -234,6 +234,7 @@ test('预览重试请求异常后保留上次可用字段并说明其来源，�
   await clickText('重试读取元数据');
   const panel = document.querySelector('aside[aria-label="元数据"]');
   expect(panel?.textContent).toContain('Lumix S5');
+  await clickText('全部元数据');
   expect(panel?.textContent).toContain('1/100');
   expect(panel?.textContent).toContain('保留上次读取的信息');
   expect(panel?.textContent).toContain('文件暂时不可读');
@@ -241,6 +242,8 @@ test('预览重试请求异常后保留上次可用字段并说明其来源，�
   expect(document.querySelector<HTMLButtonElement>('button[aria-label="重试读取元数据"]')?.disabled).toBe(false);
   vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(details(files[0].path, 'Lumix S9'));
   await clickText('重试读取元数据');
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).not.toContain('1/100');
+  await clickText('概要');
   expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('Lumix S9');
   expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).not.toContain('Lumix S5');
   expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).not.toContain('1/100');

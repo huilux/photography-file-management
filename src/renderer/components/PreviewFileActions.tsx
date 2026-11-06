@@ -1,4 +1,4 @@
-import { Check, Columns2, Copy, FolderSearch, SquareArrowOutUpRight } from 'lucide-react';
+import { AppWindow, Check, Copy, FolderSearch, SquareArrowOutUpRight } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { errorMessage } from '../lib/format';
 import { IconButton } from './Ui';
@@ -39,6 +39,7 @@ export function PreviewFileActions({
     }}>
       <SquareArrowOutUpRight size={17} />
     </IconButton>
-    <IconButton label="选择打开应用" onClick={onChooseApplication}><Columns2 size={17} /></IconButton>
+    <IconButton label="选择打开应用" onClick={onChooseApplication}><AppWindow size={17} /></IconButton>
+    <span className="visually-hidden" role="status">{copiedPath === path ? '文件路径已复制' : ''}</span>
   </div>;
 }

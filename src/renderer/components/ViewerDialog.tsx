@@ -1,13 +1,14 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { IconButton } from './Ui';
+import { modifiedShortcut } from '../lib/preview-shortcuts';
 
 export function isTopViewer(element: HTMLElement | null): boolean {
   return Boolean(element && !document.querySelector('.open-with-overlay') && [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1) === element);
 }
 
 /** Modal boundary with native Tab order, background isolation and opener restoration. */
-export function ViewerDialog({ title, onClose, children, toolbar, className = '' }: { title: string; onClose: () => void; children: ReactNode; toolbar?: ReactNode; className?: string }) {
+export function ViewerDialog({ title, onClose, children, toolbar, className = '', closeLabel }: { title: string; onClose: () => void; children: ReactNode; toolbar?: ReactNode; className?: string; closeLabel?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const opener = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const close = useRef(onClose); close.current = onClose;
@@ -26,7 +27,7 @@ export function ViewerDialog({ title, onClose, children, toolbar, className = ''
     }
     dialog.querySelector<HTMLButtonElement>('[data-viewer-close]')?.focus();
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !document.fullscreenElement && isTopViewer(dialog)) { event.preventDefault(); close.current(); }
+      if (event.key === 'Escape' && !modifiedShortcut(event) && !document.fullscreenElement && isTopViewer(dialog)) { event.preventDefault(); close.current(); }
     };
     window.addEventListener('keydown', key);
     return () => {
@@ -41,7 +42,7 @@ export function ViewerDialog({ title, onClose, children, toolbar, className = ''
   };
   return <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={`viewer-dialog ${className}`}>
     <span tabIndex={0} aria-hidden="true" data-viewer-guard onFocus={() => focus(true)} />
-    <header className="viewer-dialog__header"><strong>{title}</strong>{toolbar}<IconButton label={`关闭${title}`} data-viewer-close onClick={onClose}><X size={18} /></IconButton></header>
+    <header className="viewer-dialog__header"><strong>{title}</strong>{toolbar}<IconButton label={closeLabel ?? `关闭${title}`} data-viewer-close onClick={onClose}><X size={18} /></IconButton></header>
     {children}
     <span tabIndex={0} aria-hidden="true" data-viewer-guard onFocus={() => focus(false)} />
   </div>;

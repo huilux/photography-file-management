@@ -54,7 +54,8 @@ test('紧凑预览缩放、旋转、切换和文件操作针对当前文件', as
   expect(document.querySelector('[aria-label="播放视频"]')).not.toBeNull();
   expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('/media/1.jpg');
   await click('显示元数据');
-  expect(document.querySelector('details')?.textContent).toContain('Camera');
+  await click('全部元数据');
+  expect(document.querySelector('.preview-inspector .metadata-list')?.textContent).toContain('Camera');
   await click('复制路径');
   expect(window.photography.copyPath).toHaveBeenCalledWith(files[1].path);
   await click('用默认应用打开');
@@ -141,6 +142,23 @@ test('复制路径给出成功反馈，切换文件后恢复按钮状态', async
   expect(document.querySelector('button[aria-label="复制路径"]')).not.toBeNull();
 });
 
+test('双击在适应与原图之间切换，旋转保留缩放，收起检查器回到入口', async () => {
+  window.photography.openOriginal=vi.fn().mockResolvedValue('photo-original://test');
+  window.photography.releaseOriginal=vi.fn().mockResolvedValue(undefined);
+  const canvas=document.querySelector('.compare-preview__canvas')!;
+  await act(async()=>canvas.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
+  expect(window.photography.openOriginal).toHaveBeenCalled();
+  await click('放大');
+  await click('顺时针旋转 90°');
+  expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('scale(1.12)');
+  expect(document.querySelector('.compare-preview__media')?.className).toContain('--actual');
+  await act(async()=>canvas.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
+  expect(document.querySelector('.compare-preview__media')?.className).toContain('--fit');
+  await click('显示元数据');
+  await click('收起元数据');
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('显示元数据');
+});
+
 test('后台重排列表时继续预览同一文件并保留视图，导航使用新顺序', async () => {
   await click('顺时针旋转 90°');
   await act(async () => root.render(<MediaPreview files={[files[1], files[0]]} initialPath={files[0].path} onClose={onClose} />));
@@ -198,7 +216,21 @@ test('右侧元数据栏可收起，再展开时保留完整内容', async () =>
   await click('收起元数据');
   expect(document.querySelector('aside[aria-label="元数据"]')).toBeNull();
   await click('显示元数据');
+  await click('全部元数据');
   expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('Camera');
+});
+
+test('连续查看保留全部元数据模式，换图清空字段搜索', async () => {
+  await click('显示元数据');
+  await click('全部元数据');
+  const input=document.querySelector<HTMLInputElement>('[aria-label="搜索当前文件元数据"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Camera');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
+  await click('下一项');
+  expect(document.querySelector('[aria-label="全部元数据"]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(document.querySelector<HTMLInputElement>('[aria-label="搜索当前文件元数据"]')?.value).toBe('');
 });
 
 test('万张目录只渲染视口附近的胶片，跳转仍能显示当前项', async () => {

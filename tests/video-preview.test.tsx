@@ -72,8 +72,8 @@ test('native seeking and volume keys do not navigate files, and video wheel/doub
 test('focus guards wrap at the dialog boundaries without intercepting native Tab traversal', async () => {
   await mount(); await click('播放视频'); const video = document.querySelector('video')!;
   const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }); video.dispatchEvent(tab); expect(tab.defaultPrevented).toBe(false);
-  document.querySelector<HTMLElement>('[data-preview-focus-guard="end"]')!.focus(); expect(document.activeElement?.getAttribute('aria-label')).toBe('播放速度');
-  document.querySelector<HTMLElement>('[data-preview-focus-guard="start"]')!.focus(); expect(document.activeElement?.getAttribute('aria-label')).toBe('关闭快速预览');
+  document.querySelector<HTMLElement>('[data-preview-focus-guard="end"]')!.focus(); expect(document.activeElement?.getAttribute('aria-label')).toBe('下一项');
+  document.querySelector<HTMLElement>('[data-preview-focus-guard="start"]')!.focus(); expect(document.activeElement?.getAttribute('aria-label')).toBe('选择打开应用');
 });
 test('starting a second comparison video pauses the other player', async () => {
   const second = { ...file, path: '/photos/second.MP4', name: 'second.MP4' };
