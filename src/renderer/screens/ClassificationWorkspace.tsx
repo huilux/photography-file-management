@@ -1,12 +1,15 @@
+import { requestDirectoryListing } from '../lib/directory-request';
+import { createClassificationDraft, revalidateClassificationDraft, type ClassificationDraft } from '../lib/classification-draft';
+import { useWorkspaceDraft, useDraftField, type DraftSession } from '../lib/workspace-draft';
 import type { CaptureTime } from '../../shared/capture-time';
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { PreparationStatus } from '../components/PreparationStatus';
 import { useClassificationViewport } from '../lib/useClassificationViewport';
 import { TaskReportAction } from '../components/TaskReportDialog';
-import { ClassificationPurposeEditor } from '../components/ClassificationPurposeEditor';
+import { ClassificationPurposeEditor, type PurposeEditorDraft } from '../components/ClassificationPurposeEditor';
 import { WorkflowStepper, type WorkflowStep } from '../components/WorkflowStepper';
 import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, resolveClassificationPurpose } from '../../shared/classification-purpose';
-import type { ClassificationExclusion, ClassificationAssignment, ClassificationPurpose, TimeLapseGroup } from '../../shared/contracts';
+import type { ClassificationExclusion, ClassificationPurpose, TimeLapseGroup } from '../../shared/contracts';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -296,6 +299,7 @@ export function ClassificationWorkspace({
   preferences,
   setPreferences,
   captureTimeCache,
+  session,
   initialRoot,
   onInitialRootConsumed,
   onRecoveryChange,
@@ -304,32 +308,48 @@ export function ClassificationWorkspace({
   preferences: AppPreferences;
   setPreferences?: Dispatch<SetStateAction<AppPreferences | null>>;
   captureTimeCache?: Map<string, CaptureTime | null>;
+  session?: DraftSession<ClassificationDraft>;
   initialRoot?: string;
   onInitialRootConsumed?: () => void;
   onRecoveryChange?: (summary: RecoverySummary) => void;
   onExecutionStateChange?: (active: boolean) => void;
 }) {
+  const [draft, setDraft] = useWorkspaceDraft(() => createClassificationDraft(preferences), session);
+  const draftAtMount = useRef(draft);
+  const [sourceReady, setSourceReady] = useState(false);
+  const [draftNotice, setDraftNotice] = useState('');
+  const [restoringDraft, setRestoringDraft] = useState(false);
+  const draftReads = useRef(new Set<ReturnType<typeof requestDirectoryListing>>());
+  const cancelDraftReads = useCallback(() => { for (const request of draftReads.current) request.cancel(); draftReads.current.clear(); }, []);
+  useEffect(() => () => { cancelDraftReads(); loadedInitialRootRef.current = undefined; }, [cancelDraftReads]);
   const [step, setStep] = useState(1);
-  const [root, setRoot] = useState('');
+  const { root } = draft;
   const [folderTree, setFolderTree] = useState<SourceFolderNode[]>([]);
   const [rootExtensions, setRootExtensions] = useState<ExtensionCount[]>([]);
   const [scanWarnings, setScanWarnings] = useState<ScanWarning[]>([]);
-  const [includeRootFiles, setIncludeRootFiles] = useState(true);
+  const [includeRootFiles, setIncludeRootFiles] = useDraftField(draft, setDraft, 'includeRootFiles');
   const exclusions = useMemo<ClassificationExclusion[]>(() => preferences.classification?.excludedExtensions?.length
     ? [{ path: root, extensions: preferences.classification.excludedExtensions }] : [], [root, preferences.classification?.excludedExtensions]);
-  const [selectedFolders, setSelectedFolders] = useState<Set<string>>(new Set());
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [assignments, setAssignments] = useState<ClassificationAssignment[]>([]);
-  const [timeLapseGroups, setTimeLapseGroups] = useState<TimeLapseGroup[]>([]);
-  const [activeFolder, setActiveFolder] = useState('');
+  const [selectedFolders, setSelectedFolders] = useDraftField(draft, setDraft, 'selectedFolders');
+  const [expanded, setExpanded] = useDraftField(draft, setDraft, 'expanded');
+  const [assignments, setAssignments] = useDraftField(draft, setDraft, 'assignments');
+  const [timeLapseGroups, setTimeLapseGroups] = useDraftField(draft, setDraft, 'timeLapseGroups');
+  const { activeFolder } = draft;
+  const setActiveFolder = useCallback((directory: string) => setDraft(current => current.activeFolder === directory ? current
+    : { ...current, activeFolder: directory, purposeEditor: undefined }), [setDraft]);
+  const setPurposeEditor = useCallback<Dispatch<SetStateAction<PurposeEditorDraft | null>>>(next => setDraft(current => {
+    const previous = current.purposeEditor?.directory === activeFolder ? current.purposeEditor.form : null;
+    const form = typeof next === 'function' ? next(previous) : next;
+    return { ...current, purposeEditor: form ? { directory: activeFolder, form } : undefined };
+  }), [activeFolder, setDraft]);
   const rememberedViewOptions = useMemo(readClassificationViewOptions, []);
   const [fileSortField, setFileSortField] = useState<ClassificationFileSortField>(rememberedViewOptions.fileSortField ?? preferences.classification?.fileSortField ?? 'name');
   const [fileSortDirection, setFileSortDirection] = useState<SortDirection>(rememberedViewOptions.fileSortDirection ?? preferences.classification?.fileSortDirection ?? 'desc');
   const [timeLapseLayout, setTimeLapseLayout] = useState<TimeLapseGroup['layout']>(rememberedViewOptions.timeLapseLayout ?? preferences.classification?.timeLapseLayout ?? 'preserve');
   const localCaptureTimeCache = useRef(new Map<string, CaptureTime | null>());
   const purposeConfig = preferences.classification?.purposeConfig ?? DEFAULT_PURPOSE_CONFIG;
-  const [rules, setRules] = useState<ClassificationRule[]>([]);
-  const [keepEmptySourceFolders, setKeepEmptySourceFolders] = useState(preferences.classification?.keepEmptySourceFolders ?? true);
+  const [rules, setRules] = useDraftField(draft, setDraft, 'rules');
+  const [keepEmptySourceFolders, setKeepEmptySourceFolders] = useDraftField(draft, setDraft, 'keepEmptySourceFolders');
   const [suggestionMessage, setSuggestionMessage] = useState('');
   const [plan, setPlan] = useState<ClassificationPlan | null>(null);
   const [resolutions, setResolutions] = useState<Record<string, string | null>>({});
@@ -375,7 +395,9 @@ export function ClassificationWorkspace({
     });
   }
 
-  const loadRoot = useCallback(async (directory: string) => {
+  const loadRoot = useCallback(async (directory: string, restored?: ClassificationDraft) => {
+    cancelDraftReads();
+    setSourceReady(false); setDraftNotice(''); setRestoringDraft(Boolean(restored));
     const generation = ++rootScanGeneration.current;
     const taskId = sourcePreparation.start();
     void planPreparation.cancel().catch(() => undefined);
@@ -393,28 +415,37 @@ export function ClassificationWorkspace({
         includeHidden: false,
       });
       if (!sourcePreparation.isCurrent(taskId) || generation !== rootScanGeneration.current) return;
-      setRoot(directory);
-      setActiveFolder(directory);
-      setAssignments([]);
-      setTimeLapseGroups([]);
+      if (restored) {
+        if (scan.warnings.length) throw new Error('来源目录未完整读取，草稿仍保留；请重新核对');
+        const result = await revalidateClassificationDraft(restored, scan.topLevelFolders, async path => {
+          if (!sourcePreparation.isCurrent(taskId) || generation !== rootScanGeneration.current) throw new Error('草稿核对已取消');
+          const request = requestDirectoryListing(path, preferences.sidecarExtensions); draftReads.current.add(request);
+          try { return await request.promise; } finally { draftReads.current.delete(request); }
+        });
+        if (!sourcePreparation.isCurrent(taskId) || generation !== rootScanGeneration.current) return;
+        setDraft(result.draft);
+        setDraftNotice(`已恢复本次归类草稿并重新扫描目录；请重新检查移动计划。${result.removed ? `已移除 ${result.removed} 项失效的目录选择或用途标记。` : ''}`);
+      } else {
+        setDraft(current => ({ ...createClassificationDraft(preferences), root: directory, activeFolder: directory,
+          keepEmptySourceFolders: current.keepEmptySourceFolders, expanded: new Set(scan.topLevelFolders.map(folder => folder.path)) }));
+      }
+      setSourceReady(true);
       setFolderTree(scan.topLevelFolders);
       setRootExtensions(scan.rootExtensions);
       setScanWarnings(scan.warnings);
-      setSelectedFolders(new Set());
-      setIncludeRootFiles(true);
-      setExpanded(new Set(scan.topLevelFolders.map((folder) => folder.path)));
-      setRules([]);
       setResolutions({});
       setSuggestionMessage('');
       setPlan(null);
       setStep(1);
     } catch (caught) {
-      if (sourcePreparation.isCurrent(taskId) && generation === rootScanGeneration.current) setError(`无法读取所选素材目录：${errorMessage(caught)}`);
+      if (sourcePreparation.isCurrent(taskId) && generation === rootScanGeneration.current) {
+        cancelDraftReads(); setError(`无法读取所选素材目录：${errorMessage(caught)}`);
+      }
     } finally {
       if (generation === rootScanGeneration.current) setDetecting(false);
       sourcePreparation.finish(taskId);
     }
-  }, [sourcePreparation.start, sourcePreparation.isCurrent, sourcePreparation.finish, planPreparation.cancel]);
+  }, [sourcePreparation.start, sourcePreparation.isCurrent, sourcePreparation.finish, planPreparation.cancel, cancelDraftReads, setDraft, preferences]);
 
   useEffect(() => {
     let active = true;
@@ -443,10 +474,15 @@ export function ClassificationWorkspace({
   }
 
   useEffect(() => {
-    if (!initialRoot || loadedInitialRootRef.current === initialRoot) return;
-    loadedInitialRootRef.current = initialRoot;
-    void loadRoot(initialRoot);
-    onInitialRootConsumed?.();
+    if (initialRoot) {
+      if (loadedInitialRootRef.current === initialRoot) return;
+      loadedInitialRootRef.current = initialRoot;
+      void loadRoot(initialRoot);
+      onInitialRootConsumed?.();
+    } else if (!loadedInitialRootRef.current && draftAtMount.current.root) {
+      loadedInitialRootRef.current = draftAtMount.current.root;
+      void loadRoot(draftAtMount.current.root, draftAtMount.current);
+    }
   }, [initialRoot, loadRoot, onInitialRootConsumed]);
 
   async function chooseRoot() {
@@ -473,6 +509,7 @@ export function ClassificationWorkspace({
   }
 
   async function buildPlan(nextResolutions = resolutions) {
+    if (!sourceReady || detecting || executing) return;
     const generation = ++planGeneration.current;
     const taskId = planPreparation.start();
     setPlanning(true);
@@ -756,6 +793,7 @@ export function ClassificationWorkspace({
       ) : null}
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
+      {draftNotice ? <Notice>{draftNotice}</Notice> : null}
 
       {step === 1 ? (
         <div className="classification-stage classification-source">
@@ -763,11 +801,11 @@ export function ClassificationWorkspace({
             <PathPicker label="素材目录" path={root} onChoose={() => void chooseRoot()} />
           ) : null}
           {detecting ? (
-            <div className="classification-detecting"><PreparationStatus label="来源结构预扫描" progress={sourcePreparation.progress} onCancel={() => {
-              rootScanGeneration.current += 1; setDetecting(false);
+            <div className="classification-detecting"><PreparationStatus label={restoringDraft ? '核对归类草稿目录与文件' : '来源结构预扫描'} progress={sourcePreparation.progress} onCancel={() => {
+              rootScanGeneration.current += 1; setDetecting(false); cancelDraftReads();
               void sourcePreparation.cancel().catch(cause => setError(errorMessage(cause)));
             }} /></div>
-          ) : root ? (
+          ) : root && sourceReady ? (
             <>
               <div ref={workbenchRef} className="classification-purpose-layout"><div className="source-selection">
                 <div className="source-selection__root">
@@ -810,7 +848,7 @@ export function ClassificationWorkspace({
                   />
                 </div>
               </div>
-              <ClassificationPurposeEditor key={activeFolder} root={root} directory={activeFolder || root} selectedFolders={selectedFolders}
+              <ClassificationPurposeEditor session={{ value: draft.purposeEditor?.directory === activeFolder ? draft.purposeEditor.form : null, set: setPurposeEditor }} key={activeFolder} root={root} directory={activeFolder || root} selectedFolders={selectedFolders}
                 includeRootFiles={includeRootFiles} exclusions={exclusions}
                 initialSortField={fileSortField} initialSortDirection={fileSortDirection} initialTimeLapseLayout={timeLapseLayout}
                 captureTimeCache={captureTimeCache ?? localCaptureTimeCache.current}
@@ -849,8 +887,9 @@ export function ClassificationWorkspace({
           ) : (
             <EmptyState
               icon={<FileInput />}
-              title="选择需要归类的素材目录"
-              action={<Button tone="primary" onClick={() => void chooseRoot()}><FolderInput size={17} />选择素材目录</Button>}
+              title={root ? '归类草稿尚未完成目录核对' : '选择需要归类的素材目录'}
+              action={root ? <Button tone="primary" onClick={() => void loadRoot(root, draft)}>重新核对草稿目录</Button>
+                : <Button tone="primary" onClick={() => void chooseRoot()}><FolderInput size={17} />选择素材目录</Button>}
             >
               应用会先统计当前层的文件后缀。此时不会创建文件夹，也不会移动任何素材。
             </EmptyState>

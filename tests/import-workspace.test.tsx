@@ -1452,7 +1452,7 @@ describe('mounted-media import workspace', () => {
     expect(openClassification).toHaveBeenCalledWith('/photos/authoritative-result');
   });
 
-  test('consumes a classification handoff root once across later workspace remounts', async () => {
+  test('consumes a classification handoff once and revalidates its draft on later workspace remounts', async () => {
     const api = window.photography as unknown as {
       getImportRecoverySummary: ReturnType<typeof vi.fn>;
       createImportPlan: ReturnType<typeof vi.fn>;
@@ -1514,7 +1514,8 @@ describe('mounted-media import workspace', () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(api.scanSourceFolders).toHaveBeenCalledTimes(1);
+    expect(api.scanSourceFolders).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).toContain('已恢复本次归类草稿');
   });
 
   test('a blocked execution discards the stale prepared plan and returns to selection for replanning', async () => {

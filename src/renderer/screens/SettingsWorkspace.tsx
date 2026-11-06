@@ -1,7 +1,8 @@
+import { useWorkspaceDraft, useDraftField, type DraftSession } from '../lib/workspace-draft';
 import { Check, Paperclip, Plus, RotateCcw, Save, X } from 'lucide-react';
 import {
+  useCallback,
   useMemo,
-  useState,
   type Dispatch,
   type KeyboardEvent,
   type SetStateAction,
@@ -10,27 +11,44 @@ import type { AppPreferences } from '../../shared/contracts';
 import { DEFAULT_SIDECAR_EXTENSIONS } from '../../shared/media-formats';
 import { Button, Notice } from '../components/Ui';
 import { errorMessage, parseExtensionInput } from '../lib/format';
-import { ClassificationDefaultsSettings } from '../components/ClassificationDefaultsSettings';
+import { ClassificationDefaultsSettings, createClassificationSettingsDraft, type ClassificationSettingsDraft } from '../components/ClassificationDefaultsSettings';
 import { CacheSettings } from '../components/CacheSettings';
 import { EnvironmentDiagnosticsSettings } from '../components/EnvironmentDiagnosticsSettings';
 import { TaskReportSettings } from '../components/TaskReportSettings';
 
 type SettingsModule = 'classification' | 'sidecars' | 'cache' | 'environment' | 'reports';
 
+export interface SettingsDraft {
+  extensions: string[]; draft: string; activeModule: SettingsModule;
+  message: string; error: string; saving: boolean; classificationDirty: boolean;
+  classification: ClassificationSettingsDraft;
+}
+function createSettingsDraft(preferences: AppPreferences): SettingsDraft {
+  return { extensions: preferences.sidecarExtensions, draft: '', activeModule: 'classification', message: '', error: '',
+    saving: false, classificationDirty: false, classification: createClassificationSettingsDraft(preferences) };
+}
+
 export function SettingsWorkspace({
   preferences,
   setPreferences,
+  session,
 }: {
   preferences: AppPreferences;
+  session?: DraftSession<SettingsDraft>;
   setPreferences: Dispatch<SetStateAction<AppPreferences | null>>;
 }) {
-  const [extensions, setExtensions] = useState(preferences.sidecarExtensions);
-  const [draft, setDraft] = useState('');
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [activeModule, setActiveModule] = useState<SettingsModule>('classification');
-  const [classificationDirty, setClassificationDirty] = useState(false);
+  const [form, setForm] = useWorkspaceDraft(() => createSettingsDraft(preferences), session);
+  const [extensions, setExtensions] = useDraftField(form, setForm, 'extensions');
+  const [draft, setDraft] = useDraftField(form, setForm, 'draft');
+  const [message, setMessage] = useDraftField(form, setForm, 'message');
+  const [error, setError] = useDraftField(form, setForm, 'error');
+  const [saving, setSaving] = useDraftField(form, setForm, 'saving');
+  const [activeModule, setActiveModule] = useDraftField(form, setForm, 'activeModule');
+  const [classificationDirty, setClassificationDirty] = useDraftField(form, setForm, 'classificationDirty');
+  const [classification, setClassification] = useDraftField(form, setForm, 'classification');
+  const updateClassification = useCallback<Dispatch<SetStateAction<ClassificationSettingsDraft | null>>>(next => {
+    setClassification(current => typeof next === 'function' ? next(current) ?? current : next ?? current);
+  }, [setClassification]);
   const dirty = useMemo(
     () => [...extensions].sort().join('|') !== [...preferences.sidecarExtensions].sort().join('|'),
     [extensions, preferences.sidecarExtensions],
@@ -113,7 +131,7 @@ export function SettingsWorkspace({
             <p>配置普通素材的目标目录、排除后缀、延时与代理，以及归类后是否保留空来源文件夹。</p>
             <nav aria-label="导入归类设置项"><a href="#settings-classification-rules">目标目录规则</a><a href="#settings-exclusions">排除后缀</a><a href="#settings-purpose">延时与代理</a><a href="#settings-save">空目录与保存</a></nav>
           </header>
-          <ClassificationDefaultsSettings preferences={preferences} setPreferences={setPreferences} onDirtyChange={setClassificationDirty} />
+          <ClassificationDefaultsSettings preferences={preferences} setPreferences={setPreferences} onDirtyChange={setClassificationDirty} session={{ value: classification, set: updateClassification }} />
         </div>
         <div className="settings-module" hidden={activeModule !== 'sidecars'}>
           <header className="settings-module__heading"><span className="eyebrow">附属文件</span><h2>跟随主体的文件</h2><p>设置识别哪些后缀为附属文件。归类时，附属文件与对应的主体一起移动。</p></header>

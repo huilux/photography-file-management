@@ -1,5 +1,6 @@
+import { useWorkspaceDraft, useDraftField, type DraftSession } from '../lib/workspace-draft';
 import { CircleOff, Clapperboard, FolderTree, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, type Dispatch, type SetStateAction } from 'react';
 import type { AppPreferences, ClassificationRule } from '../../shared/contracts';
 import { DEFAULT_PURPOSE_CONFIG, validatePurposeConfig } from '../../shared/classification-purpose';
 import { DEFAULT_CLASSIFICATION_RULES, validateClassificationRules } from '../../shared/classification-rules';
@@ -10,20 +11,30 @@ const editable = (rules: ClassificationRule[]) => rules.map((rule) => ({
   id: rule.id, folderName: rule.folderName, extensionInput: rule.extensions.join(', '),
 }));
 
-export function ClassificationDefaultsSettings({ preferences, setPreferences, onDirtyChange }: {
+export function createClassificationSettingsDraft(preferences: AppPreferences) {
+  const defaults = preferences.classification ?? { defaultRules: DEFAULT_CLASSIFICATION_RULES, keepEmptySourceFolders: true };
+  return { rows: editable(defaults.defaultRules), keepEmpty: defaults.keepEmptySourceFolders,
+    purposeConfig: defaults.purposeConfig ?? DEFAULT_PURPOSE_CONFIG,
+    excludedInput: (defaults.excludedExtensions ?? []).join(', '), saving: false, error: '', message: '' };
+}
+export type ClassificationSettingsDraft = ReturnType<typeof createClassificationSettingsDraft>;
+
+export function ClassificationDefaultsSettings({ preferences, setPreferences, onDirtyChange, session }: {
   preferences: AppPreferences;
   setPreferences: Dispatch<SetStateAction<AppPreferences | null>>;
   onDirtyChange?: (dirty: boolean) => void;
+  session?: DraftSession<ClassificationSettingsDraft>;
 }) {
   const defaults = preferences.classification ?? { defaultRules: DEFAULT_CLASSIFICATION_RULES, keepEmptySourceFolders: true };
-  const [rows, setRows] = useState(() => editable(defaults.defaultRules));
-  const [keepEmpty, setKeepEmpty] = useState(defaults.keepEmptySourceFolders);
-  const [purposeConfig, setPurposeConfig] = useState(defaults.purposeConfig ?? DEFAULT_PURPOSE_CONFIG);
-  const [excludedInput, setExcludedInput] = useState((defaults.excludedExtensions ?? []).join(', '));
+  const [draft, setDraft] = useWorkspaceDraft(() => createClassificationSettingsDraft(preferences), session);
+  const [rows, setRows] = useDraftField(draft, setDraft, 'rows');
+  const [keepEmpty, setKeepEmpty] = useDraftField(draft, setDraft, 'keepEmpty');
+  const [purposeConfig, setPurposeConfig] = useDraftField(draft, setDraft, 'purposeConfig');
+  const [excludedInput, setExcludedInput] = useDraftField(draft, setDraft, 'excludedInput');
+  const [saving, setSaving] = useDraftField(draft, setDraft, 'saving');
+  const [error, setError] = useDraftField(draft, setDraft, 'error');
+  const [message, setMessage] = useDraftField(draft, setDraft, 'message');
   const excludedExtensions = parseExtensionInput(excludedInput);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
   const rules = rows.map(({ extensionInput, ...row }) => ({ ...row, extensions: parseExtensionInput(extensionInput) }));
   const dirty = JSON.stringify(rules) !== JSON.stringify(defaults.defaultRules) || keepEmpty !== defaults.keepEmptySourceFolders
     || JSON.stringify(purposeConfig) !== JSON.stringify(defaults.purposeConfig ?? DEFAULT_PURPOSE_CONFIG)

@@ -1,3 +1,4 @@
+import { useWorkspaceDraft, useDraftField, type DraftSession } from '../lib/workspace-draft';
 import { compareCaptureTimes, metadataCaptureTime, type CaptureTime } from '../../shared/capture-time';
 import { requestDirectoryListing } from '../lib/directory-request';
 import { requestMetadata } from '../lib/metadata-request';
@@ -26,27 +27,36 @@ function captureCacheKey(file: BrowserFile): string {
   return `${file.path}\0${dev}:${ino}:${size}:${mtimeMs}:${file.ctimeMs ?? ''}`;
 }
 
-export function ClassificationPurposeEditor({ root, directory, selectedFolders, sidecarExtensions, assignments, groups, config, onAssignments, onGroups, includeRootFiles = true, exclusions = [], initialSortField = 'name', initialSortDirection = 'desc', initialTimeLapseLayout = 'preserve', onSortFieldChange, onSortDirectionChange, onTimeLapseLayoutChange, captureTimeCache }: {
+export interface PurposeEditorDraft {
+  scope: 'folder' | 'selected' | 'files'; choice: string; name: string; splitFormats: boolean;
+  sequenceNaming: boolean; sourceOrder: string[]; layout: TimeLapseGroup['layout']; editingGroup: string | null;
+}
+
+export function ClassificationPurposeEditor({ root, directory, selectedFolders, sidecarExtensions, assignments, groups, config, onAssignments, onGroups, includeRootFiles = true, exclusions = [], initialSortField = 'name', initialSortDirection = 'desc', initialTimeLapseLayout = 'preserve', onSortFieldChange, onSortDirectionChange, onTimeLapseLayoutChange, captureTimeCache, session }: {
   includeRootFiles?: boolean; exclusions?: ClassificationExclusion[];
   initialSortField?: ClassificationFileSortField; initialSortDirection?: SortDirection; initialTimeLapseLayout?: TimeLapseGroup['layout'];
   onSortFieldChange?: (value: ClassificationFileSortField) => void;
   onSortDirectionChange?: (value: SortDirection) => void;
   onTimeLapseLayoutChange?: (value: TimeLapseGroup['layout']) => void;
   captureTimeCache?: Map<string, CaptureTime | null>;
+  session?: DraftSession<PurposeEditorDraft>;
   root: string; directory: string; selectedFolders: Set<string>; sidecarExtensions: string[];
   assignments: ClassificationAssignment[]; groups: TimeLapseGroup[]; config: ClassificationPurposeConfig;
   onAssignments: (next: ClassificationAssignment[]) => void; onGroups: (next: TimeLapseGroup[]) => void;
 }) {
-  const [scope, setScope] = useState<'folder' | 'selected' | 'files'>('folder');
-  const [choice, setChoice] = useState(() => {
+  const [form, setForm] = useWorkspaceDraft<PurposeEditorDraft>(() => {
     const role = resolveClassificationPurpose(root, directory, undefined, assignments, config);
-    return role.purpose === 'timelapse' ? `group:${role.timeLapseGroupId}` : role.purpose;
-  });
-  const [name, setName] = useState('');
-  const [splitFormats, setSplitFormats] = useState(true);
-  const [sequenceNaming, setSequenceNaming] = useState(false);
-  const [sourceOrder, setSourceOrder] = useState<string[]>([]);
-  const [layout, setLayout] = useState<TimeLapseGroup['layout']>(initialTimeLapseLayout);
+    return { scope: 'folder', choice: role.purpose === 'timelapse' ? `group:${role.timeLapseGroupId}` : role.purpose,
+      name: '', splitFormats: true, sequenceNaming: false, sourceOrder: [], layout: initialTimeLapseLayout, editingGroup: null };
+  }, session);
+  const [scope, setScope] = useDraftField(form, setForm, 'scope');
+  const [choice, setChoice] = useDraftField(form, setForm, 'choice');
+  const [name, setName] = useDraftField(form, setForm, 'name');
+  const [splitFormats, setSplitFormats] = useDraftField(form, setForm, 'splitFormats');
+  const [sequenceNaming, setSequenceNaming] = useDraftField(form, setForm, 'sequenceNaming');
+  const [sourceOrder, setSourceOrder] = useDraftField(form, setForm, 'sourceOrder');
+  const [layout, setLayout] = useDraftField(form, setForm, 'layout');
+  const [editingGroup, setEditingGroup] = useDraftField(form, setForm, 'editingGroup');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [listing, setListing] = useState<BrowserFile[]>([]);
@@ -69,7 +79,6 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   const captureBusy = useRef(false);
   const [page, setPage] = useState(0);
   const [preview, setPreview] = useState<string | null>(null);
-  const [editingGroup, setEditingGroup] = useState<string | null>(null);
   const current = resolveClassificationPurpose(root, directory, undefined, assignments, config);
   const inScope = directory === root ? includeRootFiles : selectedFolders.has(directory);
   const effectiveExclusions = useMemo(() => classificationExcludedExtensions(directory, exclusions), [directory, exclusions]);

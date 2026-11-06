@@ -1,3 +1,4 @@
+import type { ClassificationDraft } from './lib/classification-draft';
 import type { CaptureTime } from '../shared/capture-time';
 import {
   ArchiveRestore,
@@ -27,7 +28,7 @@ import { ClassificationWorkspace } from './screens/ClassificationWorkspace';
 import { DuplicatesWorkspace } from './screens/DuplicatesWorkspace';
 import { ReconcileWorkspace } from './screens/ReconcileWorkspace';
 import { RecoveryWorkspace } from './screens/RecoveryWorkspace';
-import { SettingsWorkspace } from './screens/SettingsWorkspace';
+import { SettingsWorkspace, type SettingsDraft } from './screens/SettingsWorkspace';
 import { ImportWorkspace } from './screens/ImportWorkspace';
 import { ImportRecoveryWorkspace } from './screens/ImportRecoveryWorkspace';
 import { ActiveTaskWorkspace } from './screens/ActiveTaskWorkspace';
@@ -94,6 +95,8 @@ const navigation: Array<{
 
 export function App() {
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
+  const [classificationDraft, setClassificationDraft] = useState<ClassificationDraft | null>(null);
+  const [settingsDraft, setSettingsDraft] = useState<SettingsDraft | null>(null);
   const classificationCaptureTimeCache = useRef(new Map<string, CaptureTime | null>());
   const [recovery, setRecovery] = useState<RecoverySummary | null>(null);
   const [importRecovery, setImportRecovery] = useState<ImportRecoverySummary | null>(null);
@@ -163,6 +166,7 @@ export function App() {
     try {
       const result = await window.photography.resetCorruptedPreferences();
       setPreferencesBackup(result.backupPath);
+      setSettingsDraft(null); setClassificationDraft(null);
       await loadStartup();
     } catch (error) {
       setStartupError(`恢复默认设置失败：${errorMessage(error)}`);
@@ -482,6 +486,7 @@ export function App() {
           ) : null}
           {activeWorkspace === 'classify' ? (
             <ClassificationWorkspace
+              session={{ value: classificationDraft, set: setClassificationDraft }}
               preferences={preferences}
               onRecoveryChange={setRecovery}
               onExecutionStateChange={setClassificationExecuting}
@@ -501,6 +506,7 @@ export function App() {
           ) : null}
           {activeWorkspace === 'settings' ? (
             <SettingsWorkspace
+              session={{ value: settingsDraft, set: setSettingsDraft }}
               preferences={preferences}
               setPreferences={setPreferences}
             />
