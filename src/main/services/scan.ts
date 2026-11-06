@@ -124,6 +124,7 @@ export async function detectExtensions(
 }
 
 interface SourceFolderVisit {
+  skipped?: boolean;
   counts: Map<string, number>;
   fileCount: number;
   children: SourceFolderNode[];
@@ -163,8 +164,10 @@ export async function scanSourceFolders(
       task?.signal.throwIfAborted();
       if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) {
         if (isRoot) throw new Error('素材目录不是可用的真实目录');
-        warnings.push({ path: directory, reason: '已跳过符号链接或非目录项目' });
-        return { counts, fileCount, children };
+        warnings.push(directoryStats.isSymbolicLink()
+          ? { path: directory, reason: '已跳过符号链接', code: 'symlink-skipped' }
+          : { path: directory, reason: '目录类型在扫描期间发生变化，请重新扫描', code: 'unreadable' });
+        return { counts, fileCount, children, skipped: true };
       }
       entries = await fs.readdir(directory, { withFileTypes: true });
     } catch (error) {
@@ -173,6 +176,7 @@ export async function scanSourceFolders(
       warnings.push({
         path: directory,
         reason: error instanceof Error ? error.message : String(error),
+        code: 'unreadable',
       });
       return { counts, fileCount, children };
     }
@@ -187,7 +191,7 @@ export async function scanSourceFolders(
           return;
         }
         if (entry.isSymbolicLink()) {
-          warnings.push({ path: entryPath, reason: '已跳过符号链接' });
+          warnings.push({ path: entryPath, reason: '已跳过符号链接', code: 'symlink-skipped' });
           return;
         }
         if (entry.isDirectory()) {
@@ -195,6 +199,7 @@ export async function scanSourceFolders(
           return;
         }
         if (!entry.isFile()) {
+          warnings.push({ path: entryPath, reason: '已跳过特殊文件', code: 'special-file-skipped' });
           return;
         }
         try {
@@ -205,18 +210,24 @@ export async function scanSourceFolders(
             task?.report({ stage: 'listing', completed: ++discovered, total: null, currentPath: entryPath });
             const extension = descriptorFromStats(entryPath, stats).extension;
             countInto(counts, extension || '（无后缀）');
+          } else {
+            warnings.push(stats.isSymbolicLink()
+              ? { path: entryPath, reason: '已跳过符号链接', code: 'symlink-skipped' }
+              : { path: entryPath, reason: '文件类型在扫描期间发生变化，请重新扫描', code: 'unreadable' });
           }
         } catch (error) {
           task?.signal.throwIfAborted();
           warnings.push({
             path: entryPath,
             reason: error instanceof Error ? error.message : String(error),
+            code: 'unreadable',
           });
         }
       }));
     }
     for (const childDirectory of childDirectories) {
       const nested = await visit(childDirectory.path);
+      if (nested.skipped) continue;
       children.push({
         path: childDirectory.path,
         name: childDirectory.name,

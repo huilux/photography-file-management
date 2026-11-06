@@ -1,3 +1,4 @@
+import { isIncompleteScanWarning } from '../../shared/scan-warnings';
 import { requestDirectoryListing } from '../lib/directory-request';
 import { createClassificationDraft, revalidateClassificationDraft, type ClassificationDraft } from '../lib/classification-draft';
 import { useWorkspaceDraft, useDraftField, type DraftSession } from '../lib/workspace-draft';
@@ -416,7 +417,8 @@ export function ClassificationWorkspace({
       });
       if (!sourcePreparation.isCurrent(taskId) || generation !== rootScanGeneration.current) return;
       if (restored) {
-        if (scan.warnings.length) throw new Error('来源目录未完整读取，草稿仍保留；请重新核对');
+        const incomplete = scan.warnings.filter(isIncompleteScanWarning);
+        if (incomplete.length) throw new Error(`来源目录未完整读取，草稿仍保留；请重新核对：${incomplete.slice(0, 3).map(item => `${item.path}：${item.reason}`).join('；')}`);
         const result = await revalidateClassificationDraft(restored, scan.topLevelFolders, async path => {
           if (!sourcePreparation.isCurrent(taskId) || generation !== rootScanGeneration.current) throw new Error('草稿核对已取消');
           const request = requestDirectoryListing(path, preferences.sidecarExtensions); draftReads.current.add(request);
@@ -669,6 +671,7 @@ export function ClassificationWorkspace({
       return { purpose, extensions, count: extensions.reduce((sum, item) => sum + item.count, 0) };
     }) };
   }, [rootExtensions, selectedFolders, nodeByPath, preferences.sidecarExtensions, root, assignments, purposeConfig, includeRootFiles, exclusions]);
+  const incompleteScanWarnings = scanWarnings.filter(isIncompleteScanWarning);
   const available = sourceSummary.categories[0].extensions.filter((item) => item.extension !== '（无后缀）');
 
   function toggleFolder(folderPath: string): void {
@@ -871,8 +874,8 @@ export function ClassificationWorkspace({
                 </div>
               </section>
               {scanWarnings.length > 0 ? (
-                <Notice tone="warning">
-                  有 {scanWarnings.length} 项被跳过：{scanWarnings.slice(0, 3).map((item) => item.path).join('、')}{scanWarnings.length > 3 ? ` 等 ${scanWarnings.length} 项` : ''}
+                <Notice tone={incompleteScanWarnings.length ? 'warning' : 'info'}>
+                  {incompleteScanWarnings.length ? `有 ${incompleteScanWarnings.length} 项未完整读取；另 ${scanWarnings.length - incompleteScanWarnings.length} 项按规则跳过` : `已按规则跳过 ${scanWarnings.length} 项符号链接或特殊文件`}：{scanWarnings.slice(0, 3).map((item) => item.path).join('、')}{scanWarnings.length > 3 ? ` 等 ${scanWarnings.length} 项` : ''}
                 </Notice>
               ) : null}
               <Notice>

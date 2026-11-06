@@ -167,6 +167,7 @@ export interface OpenWithRequest {
 export interface ScanWarning {
   path: string;
   reason: string;
+  code?: 'symlink-skipped' | 'special-file-skipped' | 'unreadable';
 }
 
 export interface ExtensionCount {

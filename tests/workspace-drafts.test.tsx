@@ -217,3 +217,25 @@ test('an incomplete source scan leaves the original draft intact for a later ret
   expect(field('选择 DCIM 及子文件夹').checked).toBe(true);
   expect(initial.selectedFolders.size).toBe(1);
 });
+
+test.each(['symlink-skipped', 'special-file-skipped'] as const)('draft restoration accepts %s without restoring old authorization', async code => {
+  vi.mocked(window.photography.scanSourceFolders).mockResolvedValueOnce({ ...scan, warnings: [{ path: '/photos/skipped', reason: '按规则跳过', code }] });
+  await act(async () => root.render(<DraftHarness initial={{ ...populatedDraft(), assignments: [] }} />));
+  expect(field('选择 DCIM 及子文件夹').checked).toBe(true);
+  expect(button('配置归类规则').disabled).toBe(false);
+  expect(document.body.textContent).toContain('已按规则跳过 1 项');
+  expect(document.body.textContent).toContain('已恢复本次归类草稿');
+  expect(button('确认并开始归类')).toBeUndefined();
+  expect(window.photography.createClassificationPlan).not.toHaveBeenCalled();
+});
+
+test('policy skips never hide an unreadable or legacy warning during restoration', async () => {
+  vi.mocked(window.photography.scanSourceFolders).mockResolvedValueOnce({ ...scan, warnings: [
+    { path: '/photos/alias', reason: '按规则跳过', code: 'symlink-skipped' },
+    { path: '/photos/DCIM', reason: 'EACCES: denied', code: 'unreadable' },
+  ] });
+  await act(async () => root.render(<DraftHarness initial={{ ...populatedDraft(), assignments: [] }} />));
+  expect(button('配置归类规则')).toBeUndefined();
+  expect(document.body.textContent).toContain('/photos/DCIM：EACCES: denied');
+  expect(document.body.textContent).toContain('草稿仍保留');
+});

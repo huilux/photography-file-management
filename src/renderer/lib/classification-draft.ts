@@ -1,3 +1,4 @@
+import { isIncompleteScanWarning } from '../../shared/scan-warnings';
 import type { PurposeEditorDraft } from '../components/ClassificationPurposeEditor';
 import type { AppPreferences, ClassificationAssignment, ClassificationRule, DirectoryListing, SourceFolderNode, TimeLapseGroup } from '../../shared/contracts';
 
@@ -24,7 +25,7 @@ export async function revalidateClassificationDraft(draft: ClassificationDraft, 
   await Promise.all(Array.from({ length: Math.min(4, parents.length) }, async () => {
     while (cursor < parents.length) {
       const listing = await list(parents[cursor++]);
-      if (listing.warnings.length) throw new Error('文件用途草稿尚未完整核对，请重新读取目录');
+      if (listing.warnings.some(isIncompleteScanWarning)) throw new Error('文件用途草稿尚未完整核对，请重新读取目录');
       for (const file of listing.files) if (filePaths.has(file.path) && !file.name.startsWith('.')) validFiles.add(file.path);
     }
   }));
