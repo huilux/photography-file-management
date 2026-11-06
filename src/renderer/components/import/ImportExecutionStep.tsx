@@ -87,16 +87,16 @@ export function ImportExecutionStep({
       totalBytes: plan.summary.copyBytes,
     };
     return (
-      <section className="import-execution" aria-label="正在复制素材" aria-live="polite">
+      <section className="import-execution" aria-label="正在复制素材">
         <div className="import-execution__scanline" aria-hidden="true" />
         <header>
-          <span className="eyebrow">LOCKED COPY SESSION</span>
-          <h2>{current.phase === 'validating' ? '正在重新核对磁盘状态' : current.phase === 'stopping' ? '正在安全停止' : '正在复制到批次目录'}</h2>
-          <p>挑选视图已卸载，复制期间不会再读取预览缩略图。来源文件始终保留。</p>
+          <span className="eyebrow">复制进行中</span>
+          <h2 aria-live="polite">{current.phase === 'validating' ? '正在重新核对磁盘状态' : current.phase === 'stopping' ? '正在安全停止' : '正在复制到批次目录'}</h2>
+          <p>来源文件始终保留。停止导入后，已经完成的副本会保留。</p>
         </header>
         <div className="import-execution__meter">
-          <div><Spinner label={current.phase === 'validating' ? '核对不可变计划' : '无覆盖复制'} /><strong>{current.completedFiles} / {current.totalFiles}</strong></div>
-          <progress value={current.copiedBytes} max={current.totalBytes || 1} />
+          <div><Spinner label={current.phase === 'validating' ? '核对来源与目标' : '无覆盖复制'} /><strong>{current.completedFiles} / {current.totalFiles}</strong></div>
+          <progress aria-label="素材复制进度" aria-valuetext={`${formatBytes(current.copiedBytes)} / ${formatBytes(current.totalBytes)}`} value={current.copiedBytes} max={current.totalBytes || 1} />
           <div className="import-execution__telemetry">
             <span><small>已复制</small><strong>{formatBytes(current.copiedBytes)} / {formatBytes(current.totalBytes)}</strong></span>
             <span><small>当前速度</small><strong>{current.bytesPerSecond ? `${formatBytes(current.bytesPerSecond)}/s` : '计算中'}</strong></span>
@@ -133,7 +133,7 @@ export function ImportExecutionStep({
     >
       <header>
         <span className="import-result__mark"><ResultIcon size={30} /></span>
-        <div><span className="eyebrow">COPY RESULT</span><h2>{resultTitle[result.status]}</h2><p>{result.message}</p></div>
+        <div><span className="eyebrow">复制结果</span><h2>{resultTitle[result.status]}</h2><p>{result.message}</p></div>
       </header>
       <div className="import-result__counts" aria-label="复制结果统计">
         <span><small>已复制</small><strong>{result.copied}</strong></span>

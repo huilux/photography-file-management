@@ -940,9 +940,9 @@ describe('mounted-media import workspace', () => {
     expect(nextButton?.disabled).toBe(false);
     expect([...dialog!.querySelectorAll<HTMLButtonElement>('.compare-preview__caption button')]
       .map((item) => item.getAttribute('aria-label') ?? item.textContent?.trim())).toEqual([
-      '上一项', '下一项', '显示元数据',
-      '在文件管理器中显示', '复制路径', '用默认应用打开', '选择打开应用', '关闭快速预览',
+      '显示元数据', '在文件管理器中显示', '复制路径', '用默认应用打开', '选择打开应用',
     ]);
+    expect(dialog?.querySelector('.file-preview-dialog__header')?.contains(closeButton!)).toBe(true);
     expect(dialog?.querySelector('aside[aria-label="元数据"]')).toBeNull();
     expect(dialog?.querySelector('[aria-label="显示元数据"]')).not.toBeNull();
     expect(getComputedStyle(dialog!.querySelector('.file-preview-dialog__body')!).padding).toBe('0px');
@@ -957,11 +957,11 @@ describe('mounted-media import workspace', () => {
     await act(async () => {
       dialog!.querySelector<HTMLElement>('[data-preview-focus-guard="end"]')!.focus();
     });
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('播放视频');
+    expect(document.activeElement).toBe(nextButton);
     await act(async () => {
       dialog!.querySelector<HTMLElement>('[data-preview-focus-guard="start"]')!.focus();
     });
-    expect(document.activeElement).toBe(closeButton);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('选择打开应用');
 
     await click(nextButton!);
     expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('A/sub/stem.JPG');

@@ -306,9 +306,17 @@ test('按状态筛选对账结果，已配对项仍不能勾选删除', async ()
 
 test('预览显示第九项以后的 ISO，并提供选择应用入口', async () => {
   await act(async () => document.querySelector('.diff-file button, button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
-  expect(document.querySelector('.compare-preview__metadata')?.textContent).toContain('ISO');
-  expect(document.querySelector('.compare-preview__metadata')?.textContent).toContain('1600');
+  expect(document.querySelector('.preview-inspector [aria-label="拍摄参数"]')?.textContent).toContain('ISO');
+  expect(document.querySelector('.preview-inspector [aria-label="拍摄参数"]')?.textContent).toContain('1600');
   expect(document.querySelector('button[aria-label="选择打开应用"]')).not.toBeNull();
+});
+
+test('对账检查器关闭返回本对比的展开入口', async () => {
+  await act(async()=>document.querySelector('.diff-file button, button.diff-file')!.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
+  const close=document.querySelector<HTMLButtonElement>('.preview-inspector [aria-label="收起元数据"]')!;
+  await act(async()=>{close.focus();close.click();});
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('显示元数据');
+  expect(document.querySelector('.preview-inspector')).toBeNull();
 });
 
 test('目录后缀以标签多选，对账完成自动收起设置', async () => {
@@ -415,10 +423,52 @@ test('批量永久删除执行期间禁止切换和重复提交，失败项保�
   expect(button('取消').disabled).toBe(true);
   expect(deleteFiles).toHaveBeenCalledWith({ planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'permanent' });
   expect([...document.querySelectorAll('.modal-actions button')].every((element) => (element as HTMLButtonElement).disabled)).toBe(true);
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(document.querySelector('[role="dialog"]')?.contains(document.activeElement)).toBe(true);
   await act(async () => finish({ deletedPaths: [], failures: [{ path: '/a/ONLY.JPG', reason: '磁盘为只读' }] }));
   expect(document.body.textContent).toContain('0 个文件已永久删除');
   expect(document.body.textContent).toContain('磁盘为只读');
   expect(button('删除 A 侧')).toBeTruthy();
+});
+
+test('清理确认捕获键盘焦点，Esc 取消并返回原入口', async () => {
+  const trigger = button('删除 A 侧');
+  trigger.focus();
+  await click(trigger);
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(document.activeElement).toBe(button('取消'));
+  const summary = dialog.querySelector('summary')!;
+  await act(async () => summary.focus());
+  const nextFromSummary = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  await act(async () => summary.dispatchEvent(nextFromSummary));
+  expect(nextFromSummary.defaultPrevented).toBe(false);
+  await act(async () => button('移入回收站').focus());
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })));
+  expect(document.activeElement).toBe(radio('trash'));
+  await click(radio('permanent'));
+  await act(async () => radio('permanent').focus());
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })));
+  expect(document.activeElement).toBe(button('永久删除'));
+  await act(async () => trigger.focus());
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(deleteFiles).not.toHaveBeenCalled();
+});
+
+test('对账大图对比隔离背景、命名对话框，关闭后返回文件卡', async () => {
+  const opener=document.querySelector<HTMLButtonElement>('button.diff-file')!;
+  opener.focus();
+  await act(async()=>opener.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
+  const dialog=document.querySelector<HTMLElement>('.preview-overlay')!;
+  expect(dialog.getAttribute('aria-label')).toContain('大图对比');
+  expect(document.querySelector<HTMLElement>('.reconcile-setup-summary')?.inert).toBe(true);
+  await act(async()=>document.querySelector<HTMLElement>('[data-viewer-guard]')!.focus());
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="关闭大图对比"]')!);
+  expect(document.activeElement).toBe(opener);
 });
 
 test('打开应用支持名称搜索和分类筛选，失败后可重试', async () => {

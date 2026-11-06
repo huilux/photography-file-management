@@ -121,7 +121,7 @@ test('folder names open their files without changing source selection', async ()
   expect(source.checked).toBe(false);
   await click(document.querySelector<HTMLElement>('[aria-label="查看 100CAM 的文件"]')!);
   expect(window.photography.listDirectory).toHaveBeenCalledWith('/media/100CAM', DEFAULT_PREFERENCES.sidecarExtensions);
-  expect(document.querySelector<HTMLElement>('.classification-purpose-editor h3')?.textContent).toBe('100CAM');
+  expect(document.querySelector<HTMLElement>('.classification-purpose-editor > header h2')?.textContent).toBe('100CAM');
   expect(document.querySelector('[aria-label="预览 1.JPG"]')).toBeTruthy();
   expect(document.querySelector('[aria-label="预览 1.JPG"] .format-stamp')?.textContent).toBe('JPG');
   expect(source.checked).toBe(false);

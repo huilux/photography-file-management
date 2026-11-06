@@ -196,7 +196,7 @@ export function ImportSelectionStep({
       </div>
 
       <div className="import-extension-strip" aria-label="按实际格式选择">
-        <span className="eyebrow">FORMAT SCOPE</span>
+        <span className="eyebrow">按格式挑选</span>
         <div>
           {extensions.map((item) => {
             const ids = index.byExtension.get(item.extension) ?? [];
@@ -228,7 +228,7 @@ export function ImportSelectionStep({
         style={{ '--import-tree-width': `${treeWidth}px` } as CSSProperties}
       >
         <aside id="import-folder-tree" className="import-folder-tree" aria-label="来源文件夹">
-          <header><span className="eyebrow">SOURCE TREE</span><strong>文件夹范围</strong></header>
+          <header><span className="eyebrow">按文件夹挑选</span><strong>文件夹范围</strong></header>
           <ul>
             <FolderBranch
               folder={rootFolder}

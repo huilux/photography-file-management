@@ -309,6 +309,11 @@ test('requires a retained copy and confirmation before moving selected duplicate
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(files[1].path);
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(files[0].sidecars[0].path);
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('能够唯一归属的附属文件会随主体移动');
+  expect(document.activeElement).toBe(button('返回检查'));
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(trashDuplicates).not.toHaveBeenCalled();
+  await act(async () => button('移入回收站').click());
   await act(async () => button('确认移入回收站').click());
 
   expect(trashDuplicates).toHaveBeenCalledWith({ scanId, paths: [files[0].path] });

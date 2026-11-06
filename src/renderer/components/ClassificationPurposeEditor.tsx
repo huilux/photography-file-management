@@ -250,7 +250,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
 
   const previewIndex = ordered.findIndex((file) => file.path === preview);
   return <aside ref={editorRef} className="classification-purpose-editor" aria-label="素材用途编辑">
-    <header><span className="eyebrow">用途与分组</span><h3>{directory === root ? '素材目录根层' : directory.split('/').at(-1)}</h3>
+    <header><span className="eyebrow">用途与分组</span><h2>{directory === root ? '素材目录根层' : directory.split('/').at(-1)}</h2>
       <code>{directory}</code><p><strong>{current.purpose === 'timelapse' ? `延时 · ${groups.find((item) => item.id === current.timeLapseGroupId)?.name}` : PURPOSE_LABELS[current.purpose]}</strong> · {current.reason}</p>
     </header>
     {!inScope ? <Notice>{scope === 'files' ? '此目录尚未勾选，请先在左侧勾选，才能应用单个文件的用途。' : '此目录尚未勾选，用途可以预先设置，勾选后才会参与归类。'}</Notice> : null}
@@ -320,7 +320,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
     {error ? <Notice tone="danger">{error}</Notice> : null}
     {message ? <Notice tone="success">{message}</Notice> : null}
     {effectiveExclusions.size ? <Notice>全局排除：{[...effectiveExclusions].join('、')}。这些文件保持原位，排除后缀可在设置中修改。</Notice> : null}
-    {groups.length > 0 ? <div className="timelapse-group-list"><h4>本次延时组</h4>{groups.map((group) => <div key={group.id}>
+    {groups.length > 0 ? <div className="timelapse-group-list"><h3>本次延时组</h3>{groups.map((group) => <div key={group.id}>
       <div><strong>{group.name}</strong><small>{config.timeLapseTarget}/{group.name} · {group.layout === 'flat' ? '合并同层' : '保留结构'}{group.splitFormats ? ' · JPG / RAW 分目录' : ''}{group.sequenceNaming ? ' · 连续编号' : ''}</small>
         <details><summary>查看组来源 · {assignments.filter((item) => item.timeLapseGroupId === group.id && item.scope !== 'file').length} 个目录，{assignments.filter((item) => item.timeLapseGroupId === group.id && item.scope === 'file').length} 个单独文件</summary>
           <small>仅勾选范围内的素材会归入本组；子目录或文件可以另设用途。</small>

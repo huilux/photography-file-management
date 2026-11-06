@@ -77,7 +77,7 @@ function FinalCopyDialog({
     <div className="modal-backdrop import-confirmation" role="dialog" aria-modal="true" aria-labelledby="import-confirm-title">
       <div className="confirmation-dialog">
         <div className="confirmation-dialog__mark"><Copy size={25} /></div>
-        <span className="eyebrow">COPY / FINAL CHECK</span>
+        <span className="eyebrow">最终确认</span>
         <h2 id="import-confirm-title">把挑选的素材复制到批次目录</h2>
         <p>来源文件会保留在原处。复制只创建新文件，目标存在时绝不覆盖。</p>
         <dl>
@@ -130,9 +130,10 @@ export function ImportPlanStep({
 
   return (
     <section className="import-plan" aria-label="检查复制计划">
+      <div className="import-plan__body">
       <header className="import-plan__header">
         <div>
-          <span className="eyebrow">IMMUTABLE COPY PLAN</span>
+          <span className="eyebrow">检查复制计划</span>
           <h2>逐项检查这次无覆盖复制</h2>
           <p>计划已锁定来源、目标和文件身份；返回挑选会废弃这份计划。</p>
         </div>
@@ -197,6 +198,7 @@ export function ImportPlanStep({
         )}
       </div>
 
+      </div>
       <footer className="import-plan__actions">
         <Button tone="quiet" onClick={onBack}><ArrowLeft size={17} />返回挑选</Button>
         <div>

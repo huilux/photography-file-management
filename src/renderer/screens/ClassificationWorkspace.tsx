@@ -41,6 +41,7 @@ import type {
   RecoverySummary,
 } from '../../shared/contracts';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
+import { ConfirmationModal } from '../components/ConfirmationModal';
 import { errorMessage, formatDate } from '../lib/format';
 import { DEFAULT_CLASSIFICATION_RULES, suggestClassificationRules } from '../../shared/classification-rules';
 import { readClassificationViewOptions, rememberClassificationViewOption } from '../lib/classification-view-options';
@@ -229,11 +230,11 @@ function ConfirmationDialog({
 }) {
   const total = plan.summary.mediaMoves + plan.summary.sidecarMoves;
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true">
+    <ConfirmationModal labelledBy="classification-confirm-title" onCancel={onCancel}>
       <div className="confirmation-dialog">
         <div className="confirmation-dialog__mark"><FolderInput size={25} /></div>
         <span className="eyebrow">最终确认</span>
-        <h2>把素材移动到归类文件夹</h2>
+        <h2 id="classification-confirm-title">把素材移动到归类文件夹</h2>
         <p>
           这一步执行的是移动，不是复制或备份。开始前会重新检查每个来源、目标和文件身份。
         </p>
@@ -254,7 +255,7 @@ function ConfirmationDialog({
           </Button>
         </div>
       </div>
-    </div>
+    </ConfirmationModal>
   );
 }
 
@@ -674,7 +675,7 @@ export function ClassificationWorkspace({
         {error ? <Notice tone="danger">{error}</Notice> : null}
         <div className="execution-progress">
           <div><Spinner label={label} /><strong>{progress?.completed ?? 0} / {total}</strong></div>
-          <progress value={progress?.completed ?? 0} max={total || 1} />
+          <progress aria-label={executionOperation === 'undo' ? '撤销归类进度' : '素材归类进度'} value={progress?.completed ?? 0} max={total || 1} />
           {progress?.source ? <code>来源：{progress.source}</code> : null}
           {progress?.target ? <code>目标：{progress.target}</code> : null}
           <Button tone="danger" disabled={stoppingClassification || phase === 'finalizing' || phase === 'rolling-back'} onClick={() => void stopAndRollback()}>
@@ -1017,11 +1018,11 @@ export function ClassificationWorkspace({
       ) : null}
 
       {undoConfirming ? (
-        <div className="modal-backdrop" role="dialog" aria-modal="true">
+        <ConfirmationModal labelledBy="classification-undo-title" onCancel={() => setUndoConfirming(false)}>
           <div className="confirmation-dialog">
             <div className="confirmation-dialog__mark"><Undo2 size={25} /></div>
             <span className="eyebrow">撤销计划</span>
-            <h2>把最近一次归类的文件移回原位</h2>
+            <h2 id="classification-undo-title">把最近一次归类的文件移回原位</h2>
             <p>
               将重新检查 {undo.moveCount ?? 0} 个文件的当前位置、原位置和身份；遇到占用或变化时不会覆盖。
             </p>
@@ -1031,7 +1032,7 @@ export function ClassificationWorkspace({
               <Button tone="primary" onClick={() => void executeUndo()}><Undo2 size={17} />检查并撤销</Button>
             </div>
           </div>
-        </div>
+        </ConfirmationModal>
       ) : null}
     </>
   );

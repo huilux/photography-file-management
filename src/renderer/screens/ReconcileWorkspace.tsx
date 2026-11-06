@@ -34,7 +34,9 @@ import type {
   ReconcileStatus,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
+import { ConfirmationModal } from '../components/ConfirmationModal';
 import { MetadataInspector } from '../components/MetadataInspector';
+import { ViewerDialog } from '../components/ViewerDialog';
 import { useFileMetadata } from '../lib/use-file-metadata';
 import { fileReadKey } from '../lib/metadata-file-info';
 import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
@@ -169,7 +171,7 @@ const DiffRow = memo(function DiffRow({
     (side) => (side === 'A' ? row.filesA.length : row.filesB.length) > 0,
   );
   return (
-    <article
+    <div
       className={`diff-row diff-row--${row.status} ${selected ? 'is-selected' : ''}`}
       role="listitem"
       aria-posinset={position}
@@ -209,7 +211,7 @@ const DiffRow = memo(function DiffRow({
         ) : null}
       </div>
       <FileCell files={row.filesB} side="B" status={row.status} onOpen={(filePath) => onOpen(row, filePath)} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
-    </article>
+    </div>
   );
 }, (previous, next) => {
   if (
@@ -391,7 +393,6 @@ function ComparePreview({
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       if (document.querySelector('.open-with-overlay') || modifiedShortcut(event)) return;
-      if (event.key === 'Escape' && !document.fullscreenElement) onClose();
       if (ownsPreviewKeys(event.target)) return;
       if (event.key === '0') {
         setViews({
@@ -431,15 +432,11 @@ function ComparePreview({
   }
 
   return (
-    <div className="preview-overlay" role="dialog" aria-modal="true">
-      <header className="preview-overlay__bar">
-        <div>
-          <span className="eyebrow">左右大图对比</span>
-          <strong>{row.displayStem}</strong>
-        </div>
+    <ViewerDialog className="preview-overlay" title={`左右大图对比 · ${row.displayStem}`} closeLabel="关闭大图对比" onClose={onClose} toolbar={
         <div className="preview-overlay__tools">
           <Button
             tone={synchronized ? 'primary' : 'quiet'}
+            aria-pressed={synchronized}
             onClick={() =>
               setSynchronized((value) => {
                 if (!value) {
@@ -455,19 +452,16 @@ function ComparePreview({
             <Link2 size={16} />
             {synchronized ? '缩放已同步' : '独立查看'}
           </Button>
-          <Button tone="quiet" onClick={() => resetViews('fit')} title="快捷键 0">
+          <Button tone="quiet" aria-pressed={views.A.mode === 'fit' && views.B.mode === 'fit'} onClick={() => resetViews('fit')} title="快捷键 0">
             <Maximize2 size={16} />
             适应窗口
           </Button>
-          <Button tone="quiet" onClick={() => resetViews('actual')} title="快捷键 1">
+          <Button tone="quiet" aria-pressed={views.A.mode === 'actual' && views.B.mode === 'actual'} onClick={() => resetViews('actual')} title="快捷键 1">
             100%
           </Button>
-          <IconButton label={showInspector ? '收起元数据' : '显示元数据'} aria-expanded={showInspector} onClick={() => setShowInspector((value) => !value)}><PanelRightOpen size={18} /></IconButton>
-          <IconButton label="关闭大图对比" onClick={onClose}>
-            <X size={20} />
-          </IconButton>
+          <IconButton className="reconcile-preview__metadata-toggle" label={showInspector ? '收起元数据' : '显示元数据'} aria-expanded={showInspector} onClick={() => setShowInspector((value) => !value)}><PanelRightOpen size={18} /></IconButton>
         </div>
-      </header>
+      }>
       <div className={`compare-preview ${showInspector ? 'has-inspector' : ''}`}>
         <PreviewPanel
           externalInspector
@@ -488,13 +482,16 @@ function ComparePreview({
         {showInspector ? <MetadataInspector file={inspectorSide === 'A' ? fileA : fileB}
           metadata={inspectorMetadata.metadata}
           loading={inspectorMetadata.loading}
-          onRetry={inspectorMetadata.retry} onClose={() => setShowInspector(false)}>
-          <div className="preview-inspector__sides" aria-label="查看哪侧元数据">
+          onRetry={inspectorMetadata.retry} onClose={() => {
+            setShowInspector(false);
+            document.querySelector<HTMLButtonElement>('.preview-overlay .reconcile-preview__metadata-toggle')?.focus();
+          }}>
+          <div className="preview-inspector__sides" role="group" aria-label="查看哪侧元数据">
             {(['A', 'B'] as const).map((side) => <button key={side} aria-pressed={inspectorSide === side} disabled={side === 'A' ? !fileA : !fileB} onClick={() => setInspectorSide(side)}>目录 {side}</button>)}
           </div>
         </MetadataInspector> : null}
       </div>
-    </div>
+    </ViewerDialog>
   );
 }
 
@@ -803,7 +800,7 @@ export function ReconcileWorkspace({
   return (
     <>
       <div className="reconcile-setup-summary">
-        <div className="reconcile-setup-summary__paths" aria-label="对账目录">
+        <div className="reconcile-setup-summary__paths" role="group" aria-label="对账目录">
           <div className="reconcile-setup-summary__path"><strong>A</strong><code>{directoryA || '未选择目录'}</code></div>
           <div className="reconcile-setup-summary__path"><strong>B</strong><code>{directoryB || '未选择目录'}</code></div>
         </div>
@@ -871,6 +868,7 @@ export function ReconcileWorkspace({
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="搜索文件名"
+                aria-label="搜索对账文件名"
               />
             </label>
             <button className="segmented-action" onClick={() => setSort((value) => value === 'name' ? 'modified' : 'name')}>
@@ -903,7 +901,7 @@ export function ReconcileWorkspace({
             </div>
           </div>
 
-          <div className="reconcile-selection" aria-label="批量选择文件">
+          <div className="reconcile-selection" role="group" aria-label="批量选择文件">
             {sideSelections.map(({ side, visibleFiles, selectedFiles, visibleSelectedCount, allChecked, hiddenSelectedCount }) => {
               return (
                 <div className="reconcile-selection__side" key={side}>
@@ -952,7 +950,7 @@ export function ReconcileWorkspace({
       ) : null}
 
       {pendingDeletion ? (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reconcile-delete-title">
+        <ConfirmationModal labelledBy="reconcile-delete-title" busy={deleting} onCancel={() => setPendingDeletion(null)}>
           <div className="confirmation-dialog">
             <div className="confirmation-dialog__mark">
               <Trash2 size={25} />
@@ -1019,7 +1017,7 @@ export function ReconcileWorkspace({
               </Button>
             </div>
           </div>
-        </div>
+        </ConfirmationModal>
       ) : null}
     </>
   );

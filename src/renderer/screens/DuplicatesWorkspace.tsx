@@ -29,6 +29,7 @@ import type {
   ScanWarning,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
+import { ConfirmationModal } from '../components/ConfirmationModal';
 import { MediaPreview } from '../components/MediaPreview';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import { errorMessage, formatBytes, naturalCollator } from '../lib/format';
@@ -668,7 +669,7 @@ export function DuplicatesWorkspace({
       )}
       {preview ? <MediaPreview files={preview.files} initialPath={preview.path} onClose={() => setPreview(null)} /> : null}
       {confirmTrash ? (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="duplicates-trash-title">
+        <ConfirmationModal labelledBy="duplicates-trash-title" busy={trashing} onCancel={() => setConfirmTrash(false)}>
           <div className="confirmation-dialog duplicate-trash-dialog">
             <div className="confirmation-dialog__mark"><Trash2 size={25} /></div>
             <span className="eyebrow">清理确认</span>
@@ -696,7 +697,7 @@ export function DuplicatesWorkspace({
               </Button>
             </div>
           </div>
-        </div>
+        </ConfirmationModal>
       ) : null}
     </>
   );

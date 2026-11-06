@@ -73,6 +73,11 @@ test('停止归类请求失败会显示原因并允许重试', async () => {
   await click(button('生成可编辑的建议'));
   await click(button('检查移动计划'));
   await click(button('确认并开始归类'));
+  expect(document.activeElement).toBe(button('返回检查'));
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(window.photography.executeClassification).not.toHaveBeenCalled();
+  await click(button('确认并开始归类'));
   await click(button('移动 0 个文件'));
   expect(document.body.textContent).not.toContain('放弃撤销记录');
   await click(button('停止并回滚'));

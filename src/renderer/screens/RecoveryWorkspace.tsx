@@ -1,5 +1,5 @@
 import { AlertTriangle, ArchiveRestore, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ClassificationIssue, RecoverySummary } from '../../shared/contracts';
 import { Button, Notice, Spinner } from '../components/Ui';
 import { errorMessage, formatDate } from '../lib/format';
@@ -16,6 +16,8 @@ export function RecoveryWorkspace({
   const [issues, setIssues] = useState<ClassificationIssue[]>([]);
   const [messageTone, setMessageTone] = useState<'success' | 'danger'>('success');
   const [error, setError] = useState('');
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { headingRef.current?.focus(); }, []);
   const committed = summary.phase === 'committed';
   const unreadable = summary.needsAttention === true;
 
@@ -58,7 +60,7 @@ export function RecoveryWorkspace({
           <ArchiveRestore size={30} />
         </div>
         <span className="eyebrow">文件安全恢复</span>
-        <h1>{unreadable ? '归类恢复记录需要核对' : committed ? '文件移动已完成，需要安全收尾' : '检测到未完成的文件移动'}</h1>
+        <h1 ref={headingRef} tabIndex={-1}>{unreadable ? '归类恢复记录需要核对' : committed ? '文件移动已完成，需要安全收尾' : '检测到未完成的文件移动'}</h1>
         <p className="recovery-card__lead">
           {unreadable ? '普通工作区暂时锁定。请检查恢复记录路径，修正后重新检查，或仅清除记录并手动核对素材。'
             : committed ? '普通工作区暂时锁定。应用将补齐撤销状态并清除安全记录，素材保持在已完成的位置。'
@@ -67,7 +69,7 @@ export function RecoveryWorkspace({
 
         <dl className="recovery-facts">
           <div>
-            <dt>导入目录</dt>
+            <dt>素材目录</dt>
             <dd>{summary.root ?? '记录不可读，无法确定'}</dd>
           </div>
           <div>
@@ -87,17 +89,25 @@ export function RecoveryWorkspace({
         </dl>
 
         {summary.reason && !message && !error ? <Notice tone="danger">{summary.reason}</Notice> : null}
-        {summary.paths?.length && issues.length === 0 ? <ul className="recovery-paths" aria-label="恢复记录路径">
+        {summary.paths?.length && issues.length === 0 ? <ul className="recovery-paths" aria-label="恢复记录路径" tabIndex={0}>
           {summary.paths.map((value) => <li key={value}><code>{value}</code></li>)}
         </ul> : null}
 
         {error ? <Notice tone="danger">{error}</Notice> : null}
         {message ? <Notice tone={messageTone}>{message}</Notice> : null}
-        {issues.length > 0 ? <ul className="recovery-paths" aria-label="需要核对的恢复路径">
+        {issues.length > 0 ? <ul className="recovery-paths" aria-label="需要核对的恢复路径" tabIndex={0}>
           {issues.map((item) => <li key={item.id}>{item.message !== message ? <strong>{item.message}</strong> : null}
             {[...new Set([...(item.candidates ?? []), ...(item.path ? [item.path] : [])])].map((value) => <code key={value}>{value}</code>)}
           </li>)}
         </ul> : null}
+
+        <div className="recovery-warning">
+          <AlertTriangle size={17} />
+          <span>
+            {committed ? '“放弃恢复记录”不会移动或删除任何素材，但应用将无法自动补齐本次操作的撤销状态。'
+              : '“放弃恢复记录”不会移动或删除任何素材，但应用将无法再自动回滚本次操作。'}
+          </span>
+        </div>
 
         <div className="recovery-actions">
           <Button
@@ -116,13 +126,7 @@ export function RecoveryWorkspace({
           </Button>
         </div>
 
-        <div className="recovery-warning">
-          <AlertTriangle size={17} />
-          <span>
-            {committed ? '“放弃恢复记录”不会移动或删除任何素材，但应用将无法自动补齐本次操作的撤销状态。'
-              : '“放弃恢复记录”不会移动或删除任何素材，但应用将无法再自动回滚本次操作。'}
-          </span>
-        </div>
+
       </div>
     </main>
   );

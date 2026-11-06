@@ -108,6 +108,13 @@ export function ImportRecoveryWorkspace({
         {error ? <Notice tone="danger">{error}</Notice> : null}
         {message ? <div aria-live="polite"><Notice tone="warning">{message}</Notice></div> : null}
 
+        <div className="recovery-warning">
+          <AlertTriangle size={17} />
+          <span>
+            “放弃恢复记录”仅移除应用恢复记录，不会移动或删除任何素材、半成品或正式目标；之后需由你自行检查列出的路径。
+          </span>
+        </div>
+
         <div className="recovery-actions">
           <Button
             tone="primary"
@@ -131,12 +138,7 @@ export function ImportRecoveryWorkspace({
           </Button>
         </div>
 
-        <div className="recovery-warning">
-          <AlertTriangle size={17} />
-          <span>
-            “放弃恢复记录”仅移除应用恢复记录，不会移动或删除任何素材、半成品或正式目标；之后需由你自行检查列出的路径。
-          </span>
-        </div>
+
       </div>
     </main>
   );
