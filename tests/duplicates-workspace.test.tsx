@@ -159,6 +159,18 @@ test('stopping a scan cancels its task and discards even a late result', async (
   }));
   expect(document.body.textContent).toContain('8 / 10');
   expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('8');
+  const scanId = '11111111-1111-4111-8111-111111111111';
+  await act(async () => progressListener?.({ scanId, stage: 'hashing', completed: 0, total: 3,
+    bytesRead: 1024, totalBytes: 4096, currentPath: '/media/很长的素材目录/视频.MOV' }));
+  expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('1024');
+  expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuemax')).toBe('4096');
+  expect(document.querySelector('[role="progressbar"] span')?.getAttribute('style')).toContain('25%');
+  expect(document.body.textContent).toContain('本阶段已读取');
+  expect(document.body.textContent).toContain('/media/很长的素材目录/视频.MOV');
+  expect(document.body.textContent).toContain('0 / 3');
+  await act(async () => progressListener?.({ scanId, stage: 'finalizing', completed: 0, total: null }));
+  expect(document.querySelector('.duplicates-pending__bytes')).toBeNull();
+  expect(document.querySelector('.duplicates-pending__progress code')).toBeNull();
   await act(async () => button('停止扫描').click());
   expect(cancelDuplicateScan).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111');
 

@@ -155,3 +155,41 @@ test('a new view waits for aborted I/O and supersedes intermediate queued scans 
   await firstRejected; await middleRejected; await expect(last).resolves.toEqual(empty);
   expect(scanDuplicates).toHaveBeenCalledTimes(2); sender.emit('destroyed');
 });
+
+test('byte progress retains UUID and path while high-frequency chunks are throttled', async () => {
+  const { event, sender } = registerScan(), value = request();
+  let now = 0; const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  try {
+    vi.mocked(scanDuplicates).mockImplementation(async (_request, _signal, progress) => {
+      for (now = 0; now < 250; now++) progress?.({ stage: 'hashing', completed: 0, total: 1,
+        bytesRead: now, totalBytes: 250, currentPath: '/media/large.MOV' });
+      progress?.({ stage: 'hashing', completed: 1, total: 1, bytesRead: 250, totalBytes: 250, currentPath: '/media/large.MOV' });
+      return empty;
+    });
+    await electronMocks.handlers.get(IPC.duplicatesScan)!(event, value);
+    const delivered = sender.send.mock.calls.map(([, progress]) => progress);
+    expect(delivered.map(progress => progress.bytesRead)).toEqual([0, 100, 200, 250]);
+    expect(delivered.every(progress => progress.scanId === value.scanId && progress.currentPath === '/media/large.MOV')).toBe(true);
+  } finally { clock.mockRestore(); sender.emit('destroyed'); }
+});
+
+test('the last partial byte update is delivered after 100 ms even if I/O stalls; cancellation drops pending updates', async () => {
+  vi.useFakeTimers();
+  const { event, sender } = registerScan(), value = request();
+  let emit!: (progress: Omit<import('../src/shared/contracts').DuplicateScanProgress, 'scanId'>) => void;
+  let finish!: (result: typeof empty) => void;
+  vi.mocked(scanDuplicates).mockImplementation((_request, _signal, progress) => { emit = progress!; return new Promise(resolve => { finish = resolve; }); });
+  try {
+    const running = electronMocks.handlers.get(IPC.duplicatesScan)!(event, value);
+    const initial = { stage: 'hashing' as const, completed: 0, total: 3, bytesRead: 0, totalBytes: 1000 };
+    emit(initial); emit({ ...initial, bytesRead: 64, currentPath: '/media/large.MOV' });
+    expect(sender.send).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sender.send).toHaveBeenLastCalledWith(IPC.duplicatesScanProgress, expect.objectContaining({ bytesRead: 64, currentPath: '/media/large.MOV', scanId: value.scanId }));
+    emit({ ...initial, bytesRead: 128 });
+    const rejected = expect(running).rejects.toMatchObject({ name: 'AbortError' });
+    electronMocks.handlers.get(IPC.duplicatesScanCancel)!(event, value.scanId); finish(empty); await rejected;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(sender.send).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});

@@ -412,6 +412,9 @@ export interface DuplicateScanProgress {
   stage: 'listing' | 'fingerprinting' | 'hashing' | 'comparing' | 'finalizing';
   completed: number;
   total: number | null;
+  bytesRead?: number;
+  totalBytes?: number;
+  currentPath?: string;
 }
 
 export interface DuplicateScanResult {

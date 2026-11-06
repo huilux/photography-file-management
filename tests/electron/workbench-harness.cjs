@@ -13,18 +13,30 @@ const userData = path.join(fixture, 'userdata');
 const choices = [];
 const exportChoices = [];
 const importSource = path.join(fixture, 'import-source'), importDestination = path.join(fixture, 'import-destination');
-const namedFixtures = Object.fromEntries(['reconcile-a','reconcile-b','classification','duplicates','mixed-media','import-empty-target','task-source','task-target','task-classification'].map(name => [name,path.join(fixture,name)]));
+const namedFixtures = Object.fromEntries(['reconcile-a','reconcile-b','classification','duplicates','mixed-media','import-empty-target','task-source','task-target','task-classification','byte-scan'].map(name => [name,path.join(fixture,name)]));
 Object.assign(namedFixtures, { photos, 'import-source': importSource, 'import-destination': importDestination });
 fs.mkdirSync(photos); fs.mkdirSync(userData);
 fs.mkdirSync(importSource); fs.mkdirSync(importDestination);
 dialog.showOpenDialog = async () => choices.length ? { canceled: false, filePaths: [choices.shift()] } : { canceled: true, filePaths: [] };
 dialog.showSaveDialog = async () => exportChoices.length ? { canceled: false, filePath: exportChoices.shift() } : { canceled: true };
 // Pause only a synthetic fixture's root stat to inspect a pending cleanup safely.
-let heldRoot = null, releaseReads = null, heldRead = Promise.resolve();
+let heldRoot = null, releaseReads = null, heldRead = Promise.resolve(), heldReadCount = 0;
 const originalLstat = fs.promises.lstat.bind(fs.promises);
 fs.promises.lstat = async (target, ...args) => {
-  if (heldRoot && path.resolve(String(target)) === heldRoot) await heldRead;
+  if (heldRoot && path.resolve(String(target)) === heldRoot) { heldReadCount++; await heldRead; }
   return originalLstat(target, ...args);
+};
+// Pause each synthetic hash stream after its first chunk, leaving actual byte progress visible.
+let heldBytes = false;
+const heldStreams = new Set();
+const originalReadStream = fs.createReadStream;
+fs.createReadStream = (target, options) => {
+  const stream = originalReadStream(target, options);
+  if (heldBytes && path.resolve(String(target)).startsWith(`${namedFixtures['byte-scan']}${path.sep}`)) {
+    stream.once('data', () => { stream.pause(); heldStreams.add(stream); });
+    stream.once('close', () => heldStreams.delete(stream));
+  }
+  return stream;
 };
 app.setPath('userData', userData);
 app.commandLine.appendSwitch('disable-gpu');
@@ -35,6 +47,9 @@ app.on('browser-window-created', (_event, window) => window.webContents.setBackg
 (async () => {
   execFileSync('node', [path.join(__dirname, 'prepare-workbench-fixture.cjs'), fixture], { stdio: 'inherit' });
   for (const name of ['task-source', 'task-target', 'task-classification']) fs.mkdirSync(namedFixtures[name]);
+  const byteFolder = path.join(namedFixtures['byte-scan'], '很长的查重目录'.repeat(5));
+  fs.mkdirSync(byteFolder, { recursive: true });
+  for (let index = 0; index < 3; index++) fs.writeFileSync(path.join(byteFolder, `相同内容的大文件-${index}.JPG`), Buffer.alloc(2 * 1024 * 1024, 7));
   for (const name of ['task-source', 'task-classification']) {
     for (let index = 0; index < 2; index++) {
       const file = path.join(namedFixtures[name], `${index}.JPG`);
@@ -50,6 +65,9 @@ app.on('browser-window-created', (_event, window) => window.webContents.setBackg
       const window = BrowserWindow.getAllWindows()[0];
       if (!window) throw new Error('Window not ready');
       if (url.pathname === '/fixture') { response.setHeader('Content-Type','application/json');response.end(JSON.stringify({root:fixture,paths:namedFixtures}));return; }
+      if (url.pathname === '/hold-bytes') { heldBytes = true; response.end('held'); return; }
+      if (url.pathname === '/release-bytes') { heldBytes = false; for (const stream of heldStreams) stream.resume(); heldStreams.clear(); response.end('released'); return; }
+      if (url.pathname === '/read-state') { response.end(JSON.stringify({ count: heldReadCount })); return; }
       if (url.pathname === '/crash-renderer') {
         const gone = new Promise(resolve => window.webContents.once('render-process-gone', resolve));
         process.kill(window.webContents.getOSProcessId(), 'SIGKILL'); await gone; response.end('crashed'); return;
@@ -63,7 +81,7 @@ app.on('browser-window-created', (_event, window) => window.webContents.setBackg
       if (url.pathname === '/hold-reads') {
         const named = url.searchParams.get('fixture');
         if (!Object.hasOwn(namedFixtures, named) || releaseReads) throw new Error('Invalid fixture or reads already held');
-        heldRoot = namedFixtures[named]; heldRead = new Promise(resolve => { releaseReads = resolve; });
+        heldRoot = namedFixtures[named]; heldReadCount = 0; heldRead = new Promise(resolve => { releaseReads = resolve; });
         response.end('held'); return;
       }
       if (url.pathname === '/release-reads') {

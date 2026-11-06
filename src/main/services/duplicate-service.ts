@@ -89,15 +89,28 @@ export class DuplicateService {
     this.active = active;
     let lastProgressAt = 0;
     let lastStage: DuplicateScanProgress['stage'] | null = null;
+    let pendingProgress: Omit<DuplicateScanProgress, 'scanId'> | undefined;
+    let progressTimer: ReturnType<typeof setTimeout> | undefined;
+    const forward = (progress: Omit<DuplicateScanProgress, 'scanId'>) => {
+      clearTimeout(progressTimer); progressTimer = undefined; pendingProgress = undefined;
+      if (!onProgress || combined.aborted) return;
+      onProgress({ scanId: request.scanId, ...progress });
+      lastProgressAt = Date.now(); lastStage = progress.stage;
+    };
     try {
       const result = await scanDuplicates(request, combined, (progress) => {
         if (!onProgress || combined.aborted) return;
         const now = Date.now();
         if (progress.stage !== lastStage || now - lastProgressAt >= 100
           || progress.total !== null && progress.completed === progress.total) {
-          onProgress({ scanId: request.scanId, ...progress });
-          lastProgressAt = now;
-          lastStage = progress.stage;
+          forward(progress);
+        } else {
+          pendingProgress = progress;
+          progressTimer ??= setTimeout(() => {
+            const pending = pendingProgress;
+            if (!pending) return;
+            try { forward(pending); } catch (error) { controller.abort(error); }
+          }, Math.max(0, 100 - (now - lastProgressAt)));
         }
       });
       combined.throwIfAborted();
@@ -108,6 +121,7 @@ export class DuplicateService {
       };
       return result;
     } finally {
+      clearTimeout(progressTimer); pendingProgress = undefined;
       if (this.active === active) this.active = null;
       finished();
     }

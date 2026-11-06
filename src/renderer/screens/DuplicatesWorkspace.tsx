@@ -422,6 +422,9 @@ export function DuplicatesWorkspace({
   }, [result, sort]);
 
   const wasted = result?.groups.reduce((total, group) => total + group.wastedBytes, 0) ?? 0;
+  const byteProgress = scanProgress?.bytesRead !== undefined && (scanProgress.totalBytes ?? 0) > 0;
+  const progressTotal = byteProgress ? scanProgress?.totalBytes ?? 0 : scanProgress?.total ?? null;
+  const progressCompleted = byteProgress ? scanProgress?.bytesRead ?? 0 : scanProgress?.completed ?? 0;
   const involved = result?.groups.reduce((total, group) => total + group.files.length, 0) ?? 0;
   const pageSize = 100;
   const pages = Math.max(1, Math.ceil(involved / pageSize));
@@ -560,13 +563,16 @@ export function DuplicatesWorkspace({
             <div className="duplicates-pending__progress">
               <div><span>{progressStageLabel[scanProgress.stage]}</span><strong>{progressCountLabel(scanProgress)}</strong></div>
               <div
-                className={`duplicates-pending__track ${scanProgress.total === null ? 'is-indeterminate' : ''}`}
+                className={`duplicates-pending__track ${progressTotal === null ? 'is-indeterminate' : ''}`}
                 role="progressbar"
                 aria-label="当前扫描阶段进度"
-                aria-valuemin={scanProgress.total === null ? undefined : 0}
-                aria-valuemax={scanProgress.total === null ? undefined : scanProgress.total || 1}
-                aria-valuenow={scanProgress.total === null ? undefined : scanProgress.total === 0 ? 1 : scanProgress.completed}
-              ><span style={scanProgress.total === null ? undefined : { width: `${scanProgress.total === 0 ? 100 : Math.min(100, Math.round(scanProgress.completed / scanProgress.total * 100))}%` }} /></div>
+                aria-valuemin={progressTotal === null ? undefined : 0}
+                aria-valuemax={progressTotal === null ? undefined : progressTotal || 1}
+                aria-valuenow={progressTotal === null ? undefined : progressTotal === 0 ? 1 : Math.min(progressCompleted, progressTotal)}
+                aria-valuetext={scanProgress.bytesRead !== undefined ? `${progressCountLabel(scanProgress)}，本阶段已读取 ${formatBytes(scanProgress.bytesRead)}，预计 ${formatBytes(scanProgress.totalBytes ?? 0)}` : undefined}
+              ><span style={progressTotal === null ? undefined : { width: `${progressTotal === 0 ? 100 : Math.min(100, Math.round(progressCompleted / progressTotal * 100))}%` }} /></div>
+              {scanProgress.bytesRead !== undefined ? <small className="duplicates-pending__bytes">本阶段已读取 {formatBytes(scanProgress.bytesRead)} / 预计 {formatBytes(scanProgress.totalBytes ?? 0)}</small> : null}
+              {scanProgress.currentPath ? <code title={scanProgress.currentPath}>{scanProgress.currentPath}</code> : null}
             </div>
           ) : null}
         </section>

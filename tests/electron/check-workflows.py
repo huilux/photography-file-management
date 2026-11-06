@@ -42,6 +42,31 @@ def inspect(name):
  check(f'{name} axe 明确违规为零',audit['counts']['violations']==0)
 def manifest(directory):return {str(p.relative_to(directory)):(hashlib.sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in directory.rglob('*') if p.is_file()}
 
+
+# Directory reads and source scans belong to their original renderer frame.
+native('hold-reads',fixture='task-source')
+js("photography.listDirectory(%s,[],crypto.randomUUID()).catch(()=>undefined);true"%json.dumps(str(paths['task-source'])))
+for _ in range(60):
+ if json.loads(native('read-state'))['count']:break
+ time.sleep(.05)
+assert json.loads(native('read-state'))['count'], 'Directory read did not reach its gate'
+cli('reload');waitfor("!!document.querySelector('.sidebar')")
+js("window.newDirectoryRead='pending';photography.listDirectory(%s,[]).then(v=>{window.newDirectoryRead=v.files.length},e=>{window.newDirectoryRead=e.message});true"%json.dumps(str(paths['task-source'])))
+native('release-reads');waitfor("window.newDirectoryRead!=='pending'")
+check('原生重载后目录读取使用新框架并返回完整列表',js("window.newDirectoryRead===2"))
+source_before=manifest(paths['task-source']);native('hold-reads',fixture='task-source')
+js("photography.startImportScan({scanId:crypto.randomUUID(),sourceRoot:%s,destinationRoot:%s,includeHidden:false}).catch(()=>undefined);true"%(json.dumps(str(paths['task-source'])),json.dumps(str(paths['task-target']))))
+for _ in range(60):
+ if json.loads(native('read-state'))['count']:break
+ time.sleep(.05)
+assert json.loads(native('read-state'))['count'], 'Source scan did not reach its gate'
+cli('reload');waitfor("!!document.querySelector('.sidebar')")
+js("""(()=>{window.ownerScanId=crypto.randomUUID();window.ownerScanEvents=[];window.ownerScanOff=photography.onImportScanEvent(e=>{window.ownerScanEvents.push({scanId:e.scanId,type:e.type})});photography.startImportScan({scanId:window.ownerScanId,sourceRoot:%s,destinationRoot:%s,includeHidden:false}).catch(e=>{window.ownerScanError=e.message});return true})()"""%(json.dumps(str(paths['task-source'])),json.dumps(str(paths['task-target']))))
+native('release-reads');waitfor("window.ownerScanEvents.some(e=>e.type==='complete')||!!window.ownerScanError")
+check('原生来源扫描重载隔离旧事件',js("!window.ownerScanError&&window.ownerScanEvents.every(e=>e.scanId===window.ownerScanId)&&window.ownerScanEvents.some(e=>e.type==='complete')"))
+js("photography.cancelImportScan(window.ownerScanId);window.ownerScanOff();true")
+check('来源扫描取消与重载保持原片字节和修改时间',manifest(paths['task-source'])==source_before and not any(paths['task-target'].iterdir()))
+
 # Hold one read across a real renderer reload, then admit the new frame's scan.
 native('hold-reads',fixture='duplicates')
 js("""(()=>{window.scanObserved=false;photography.onDuplicateScanProgress(()=>{window.scanObserved=true});photography.scanDuplicates({scanId:crypto.randomUUID(),root:%s,extensions:['JPG'],includeHidden:false}).catch(()=>undefined);return true})()"""%json.dumps(str(paths['duplicates'])))
@@ -92,7 +117,7 @@ js("document.documentElement.dataset.theme='light';true");inspect('classificatio
 cli('press','Escape');check('取消替换提示不改变两批素材',manifest(paths['classification'])==before_warning and manifest(paths['import-empty-target'])==proposed_before)
 click('查看并撤销');click('检查并撤销');waitfor("document.body.textContent.includes('撤销完成')||document.body.textContent.includes('已撤销')")
 check('撤销完整恢复路径内容和修改时间',manifest(paths['classification'])==before)
-cli('press','Alt+5');choose('duplicates','[aria-label="选择扫描目录（包含子目录）"]');click('开始扫描');waitfor("document.querySelectorAll('[aria-label^=\"选择清理 /\"]').length===2");inspect('duplicates-results')
+cli('press','Alt+5');choose('duplicates','button[aria-label$="扫描目录（包含子目录）"]');click('开始扫描');waitfor("document.querySelectorAll('[aria-label^=\"选择清理 /\"]').length===2");inspect('duplicates-results')
 click('勾选待清理副本');check('保留带附属文件的副本',js("document.querySelector('[aria-label$=\"/a/COPY.JPG\"]').checked&&!document.querySelector('[aria-label$=\"/b/COPY.JPG\"]').checked"))
 click('移入回收站');cli('press','Escape');check('取消重复清理保留两份',(paths['duplicates']/'a/COPY.JPG').exists() and (paths['duplicates']/'b/COPY.JPG').exists())
 cli('press','Alt+6');inspect('settings-defaults');cli('fill','.classification-default-rules__row input','JPG');check('设置显示未保存状态',js("document.querySelector('.settings-save-bar').textContent.includes('未保存')"))
@@ -187,5 +212,16 @@ waitfor("document.body.textContent.includes('检查恢复文件')");inspect('cla
 check('原生恢复进度显示当前路径并锁定重复操作',js("document.querySelector('.preparation-status').textContent.includes('task-classification')&&[...document.querySelectorAll('.recovery-actions button')].every(e=>e.disabled)"))
 native('release-reads');waitfor("!!document.querySelector('.sidebar')")
 check('真实恢复保留素材字节和修改时间',manifest(paths['task-classification'])==media_before)
+
+
+# Freeze real hashing streams after one chunk to inspect byte progress and cancellation.
+cli('press','Alt+5');choose('byte-scan','button[aria-label$="扫描目录（包含子目录）"]')
+waitfor("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='开始扫描'&&!e.disabled)")
+byte_before=manifest(paths['byte-scan']);native('hold-bytes');click('开始扫描')
+waitfor("!!document.querySelector('.duplicates-pending__bytes')&&document.querySelector('.duplicates-pending__progress code')?.textContent.includes('byte-scan')")
+check('真实完整哈希在首个文件完成前显示字节进度',js("(()=>{const bar=document.querySelector('[aria-label=\"当前扫描阶段进度\"]');return document.querySelector('.duplicates-pending__progress strong').textContent.includes('0 / 3')&&Number(bar.getAttribute('aria-valuenow'))>0&&Number(bar.getAttribute('aria-valuenow'))<Number(bar.getAttribute('aria-valuemax'))})()"))
+inspect('duplicates-byte-progress');js("document.documentElement.dataset.theme='light';true");inspect('duplicates-byte-progress-light');js("document.documentElement.dataset.theme='dark';true")
+click('停止扫描');waitfor("document.body.textContent.includes('扫描已停止')");native('release-bytes')
+check('查重字节进度中停止保留全部素材且不发布半份结果',manifest(paths['byte-scan'])==byte_before and js("!document.querySelector('.duplicates-results')"))
 
 cli('close')
