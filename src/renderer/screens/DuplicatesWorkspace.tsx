@@ -31,6 +31,8 @@ import type {
   ScanWarning,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
+import { CleanupStatus } from '../components/CleanupStatus';
+import { useCleanupTask } from '../lib/useCleanupTask';
 import { PaginatedList } from '../components/PaginatedList';
 import { ConfirmationModal } from '../components/ConfirmationModal';
 import { MediaPreview } from '../components/MediaPreview';
@@ -123,6 +125,7 @@ export function DuplicatesWorkspace({
   const [copiedPath, setCopiedPath] = useState('');
   const [preview, setPreview] = useState<{ files: FileDescriptor[]; path: string } | null>(null);
   const activeScanId = useRef<string | null>(null);
+  const cleanup = useCleanupTask();
   const stopRequested = useRef(false);
   const detectGeneration = useRef(0);
   const preferenceSaveGeneration = useRef(0);
@@ -352,29 +355,31 @@ export function DuplicatesWorkspace({
 
   async function trashSelected() {
     if (!resultScanId || selectedPaths.size === 0 || trashing) return;
+    const taskId = cleanup.start();
+    if (!taskId) return;
     setTrashing(true);
     setError('');
     setStatus('');
     setTrashFailures([]);
     try {
       const outcome = await window.photography.trashDuplicates({
+        taskId,
         scanId: resultScanId,
         paths: [...selectedPaths],
       });
       setResult(outcome.result);
-      setSelectedPaths(new Set(outcome.failures
-        .map((failure) => failure.path)
-        .filter((filePath) => selectedPaths.has(filePath))));
+      const trashed = new Set(outcome.trashedPaths);
+      setSelectedPaths(new Set([...selectedPaths].filter(filePath => !trashed.has(filePath))));
       setSelectionNote('');
       setTrashFailures(outcome.failures);
-      setStatus(outcome.trashedPaths.length > 0
+      setStatus(outcome.stopped ? `清理已停止。已移动 ${outcome.trashedPaths.length} 个重复文件和 ${outcome.trashedSidecarPaths.length} 个附属文件；剩余 ${selectedPaths.size - trashed.size} 个素材保留勾选，可检查后继续。` : outcome.trashedPaths.length > 0
         ? `已将 ${outcome.trashedPaths.length} 个重复文件和 ${outcome.trashedSidecarPaths.length} 个附属文件移入系统回收站。`
         : '没有文件移入回收站。');
       setConfirmTrash(false);
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
-      setTrashing(false);
+      setTrashing(false); cleanup.finish(taskId);
     }
   }
 
@@ -719,10 +724,10 @@ export function DuplicatesWorkspace({
             <div className="confirmation-dialog__mark"><Trash2 size={25} /></div>
             <span className="eyebrow">清理确认</span>
             <h2 id="duplicates-trash-title">将 {selectedFiles.length} 个重复文件及 {selectedSidecars.length} 个附属文件移入回收站？</h2>
-            <p>预计移动 {formatBytes(selectedBytes)}。每组保留的文件会在操作前重新核对，所选文件也会再次逐块比较。清空系统回收站前，磁盘空间不会立即释放。</p>
-            <p>能够唯一归属的附属文件会随主体移动。移动前重新核对其归属和文件身份；归属不明确的附属文件留在原处。</p>
-            {selectedWithUncertainSidecars.length > 0 ? <p className="duplicate-trash-dialog__warning">所选文件中有 {selectedWithUncertainSidecars.length} 个附属状态待确认。归属不明的附属文件留在原处，明确归属的附属文件仍会随主体移动；若目录无法重新核对，主体也不会移动。</p> : null}
-            <div className="duplicate-trash-dialog__list" role="region" aria-label="待清理与保留路径" tabIndex={0}>
+            <p hidden={trashing}>预计移动 {formatBytes(selectedBytes)}。每组保留的文件会在操作前重新核对，所选文件也会再次逐块比较。清空系统回收站前，磁盘空间不会立即释放。</p>
+            <p hidden={trashing}>能够唯一归属的附属文件会随主体移动。移动前重新核对其归属和文件身份；归属不明确的附属文件留在原处。</p>
+            {selectedWithUncertainSidecars.length > 0 ? <p hidden={trashing} className="duplicate-trash-dialog__warning">所选文件中有 {selectedWithUncertainSidecars.length} 个附属状态待确认。归属不明的附属文件留在原处，明确归属的附属文件仍会随主体移动；若目录无法重新核对，主体也不会移动。</p> : null}
+            <div hidden={trashing} className="duplicate-trash-dialog__list" role="region" aria-label="待清理与保留路径" tabIndex={0}>
               <PaginatedList items={confirmationRows} label="重复清理明细" disabled={trashing}>{rows => {
                 const groups = new Map<string, Array<(typeof rows)[number]>>();
                 for (const row of rows) {
@@ -735,10 +740,14 @@ export function DuplicatesWorkspace({
                 </section>);
               }}</PaginatedList>
             </div>
+            {trashing ? <>
+              {error ? <Notice tone="danger">{error}</Notice> : null}
+              <CleanupStatus progress={cleanup.progress} stopping={cleanup.stopping} onStop={() => { setError(''); void cleanup.stop().catch(cause => setError(`停止清理失败：${errorMessage(cause)}`)); }} />
+            </> : null}
             <div className="modal-actions">
               <Button data-confirmation-cancel disabled={trashing} onClick={() => setConfirmTrash(false)}>返回检查</Button>
               <Button tone="danger" disabled={trashing} onClick={() => void trashSelected()}>
-                {trashing ? <Spinner label="正在移动" /> : '确认移入回收站'}
+                {trashing ? <Spinner label={cleanup.stopping ? '正在停止' : '清理执行中'} /> : '确认移入回收站'}
               </Button>
             </div>
           </div>

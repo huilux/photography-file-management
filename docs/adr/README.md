@@ -17,3 +17,4 @@ ADR 记录决策原因与代价，当前行为以[功能规格](../functional-sp
 | [0011](0011-local-task-reports.md) | 有界的本地导入与归类任务报告 | 已接受 |
 | [0012](0012-incremental-classification-recovery.md) | 归类计划快照与增量恢复日志 | 已接受 |
 | [0013](0013-cancellable-preparation-tasks.md) | 可取消的计划检查与目录预扫描 | 已接受 |
+| [0014](0014-stoppable-batch-cleanup.md) | 批量清理按素材组停止，保留完成前缀 | 已接受 |

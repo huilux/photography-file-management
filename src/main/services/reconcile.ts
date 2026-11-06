@@ -23,6 +23,7 @@ import {
 } from './filesystem';
 import { FileOperationLock } from './file-operation-lock';
 import { matchSidecars, type SidecarOwnership } from './sidecars';
+import type { CleanupContext } from './cleanup';
 import type { PreparationContext } from './preparation';
 
 interface PreparedReconcilePlan {
@@ -196,6 +197,7 @@ export class ReconcileService {
   async delete(
     request: ReconcileDeleteRequest,
     deleteFile: (filePath: string) => Promise<void>,
+    task?: CleanupContext,
   ): Promise<ReconcileDeleteResult> {
     const releaseOperationLock = this.operationLock.acquire('reconcile');
     if (!releaseOperationLock) {
@@ -209,26 +211,35 @@ export class ReconcileService {
       }
 
       const failures: ReconcileDeleteResult['failures'] = [];
+      const paths = new Set(request.paths);
+      let checked = 0, completed = 0;
+      const report = (stage: 'checking' | 'cleaning', currentPath?: string) => task?.report({ stage, completed: stage === 'checking' ? checked : completed, total: paths.size, currentPath });
+      report('checking', request.paths[0]);
       // Freeze ownership before any deletion so this batch cannot claim newly orphaned sidecars.
       const ownershipByDirectory = new Map<string, SidecarOwnership | Error>();
       const authorized = [] as Array<{
         file: FileDescriptor;
         sidecars: FileDescriptor[];
       }>;
-      for (const filePath of new Set(request.paths)) {
+      for (const filePath of paths) {
+        if (task?.signal.aborted) break;
         const planned = plan.files.get(filePath);
         if (!planned) {
           failures.push({ path: filePath, reason: '路径不在当前对账计划中' });
+          checked += 1; report('checking', filePath);
           continue;
         }
+        report('checking', filePath);
+        if (task?.signal.aborted) break;
         try {
           const directory = path.dirname(filePath);
           if (!ownershipByDirectory.has(directory)) {
             try {
-              const scan = await this.readDirectory(directory, plan.sidecarExtensions);
+              const scan = await this.readDirectory(directory, plan.sidecarExtensions, task?.signal, () => report('checking', directory));
               if (scan.warnings.length) throw new Error('目录读取不完整，请重新对账');
               ownershipByDirectory.set(directory, matchSidecars(scan.files, plan.sidecarExtensions));
             } catch (error) {
+              if (task?.signal.aborted) break;
               ownershipByDirectory.set(directory, error instanceof Error ? error : new Error(String(error)));
             }
           }
@@ -244,21 +255,24 @@ export class ReconcileService {
             continue;
           }
         } catch (error) {
+          if (task?.signal.aborted) break;
           failures.push({
             path: filePath,
             reason: error instanceof Error ? error.message : String(error),
           });
           continue;
+        } finally {
+          checked += 1; report('checking', filePath);
         }
         authorized.push(planned);
       }
 
       if (authorized.length === 0) {
-        return { deletedPaths: [], failures };
+        return { deletedPaths: [], failures, ...(task?.signal.aborted ? { stopped: true } : {}) };
       }
 
       const deletedPaths: string[] = [];
-      const deletePlannedFile = async (candidate: FileDescriptor): Promise<boolean> => {
+      const deletePlannedFile = async (candidate: FileDescriptor, canStop = false): Promise<boolean> => {
         try {
           const current = await assertRealFile(candidate.path);
           if (!identitiesEqual(identityFromStats(current), candidate.identity)) {
@@ -268,6 +282,7 @@ export class ReconcileService {
             });
             return false;
           }
+          if (canStop && task?.signal.aborted) return false;
           await deleteFile(candidate.path);
           deletedPaths.push(candidate.path);
           return true;
@@ -280,18 +295,22 @@ export class ReconcileService {
         }
       };
 
+      completed = paths.size - authorized.length;
       for (const entry of authorized) {
-        if (!(await deletePlannedFile(entry.file))) {
-          continue;
+        if (task?.signal.aborted) break;
+        report('cleaning', entry.file.path);
+        if (task?.signal.aborted) break;
+        if (await deletePlannedFile(entry.file, true)) {
+          plan.files.delete(entry.file.path);
+          // Finish attached files once the subject has been removed, even after stop.
+          for (const sidecar of entry.sidecars) await deletePlannedFile(sidecar);
         }
-        plan.files.delete(entry.file.path);
-        for (const sidecar of entry.sidecars) {
-          await deletePlannedFile(sidecar);
-        }
+        completed += 1; report('cleaning', entry.file.path);
       }
       return {
         deletedPaths,
         failures,
+        ...(task?.signal.aborted ? { stopped: true } : {}),
       };
     } finally {
       releaseOperationLock();

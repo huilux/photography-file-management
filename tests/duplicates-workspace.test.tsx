@@ -30,6 +30,7 @@ async function renderPagedResult(groupSizes: number[]) {
     return { id: `group-${groupIndex}`, files, size: 100, wastedBytes: 100 * (size - 1) };
   });
   const result: DuplicateScanResult = { root: '/media/photos', scannedAt: '2026-11-06', scannedFiles: groupSizes.reduce((sum, value) => sum + value, 0), groups, warnings: [] };
+  const cleanupListeners = new Set<(progress: import('../src/shared/contracts').CleanupProgress) => void>();
   const trashDuplicates = vi.fn().mockResolvedValue({ result: { ...result, groups: [] }, trashedPaths: [], trashedSidecarPaths: [], failures: [] });
   window.photography = {
     detectExtensions: vi.fn(async () => ({ extensions: [{ extension: 'JPG', count: result.scannedFiles }], warnings: [] })),
@@ -37,11 +38,13 @@ async function renderPagedResult(groupSizes: number[]) {
     onDuplicateScanProgress: vi.fn(() => () => undefined),
     updatePreferences: vi.fn(async () => preferences),
     trashDuplicates,
+    cancelCleanup: vi.fn().mockResolvedValue(undefined),
+    onCleanupProgress: vi.fn(listener => { cleanupListeners.add(listener); return () => { cleanupListeners.delete(listener); }; }),
   } as unknown as PhotographyApi;
   root = createRoot(document.body.appendChild(document.createElement('div')));
   await act(async () => root!.render(<DuplicatesWorkspace preferences={preferences} setPreferences={vi.fn()} />));
   await act(async () => button('开始扫描').click());
-  return { result, trashDuplicates };
+  return { result, trashDuplicates, cleanupListeners };
 }
 
 test('result pagination bounds file rows even within a huge group and keeps cross-page cleanup selections', async () => {
@@ -410,6 +413,28 @@ test('requires a retained copy and confirmation before moving selected duplicate
   await act(async () => button('移入回收站').click());
   await act(async () => button('确认移入回收站').click());
 
-  expect(trashDuplicates).toHaveBeenCalledWith({ scanId, paths: [files[0].path] });
+  expect(trashDuplicates).toHaveBeenCalledWith({ taskId: expect.any(String), scanId, paths: [files[0].path] });
   expect(document.body.textContent).toContain('已将 1 个重复文件和 1 个附属文件移入系统回收站');
+});
+
+test('cleanup byte progress and stop retain the completed prefix and unprocessed cross-page selections', async () => {
+  const { result, trashDuplicates, cleanupListeners } = await renderPagedResult([3]);
+  const selected = result.groups[0].files.slice(0, 2);
+  for (const file of selected) await act(async () => document.querySelector<HTMLInputElement>(`[aria-label="选择清理 ${file.path}"]`)!.click());
+  let finish!: (value: unknown) => void;
+  trashDuplicates.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => button('移入回收站').click()); await act(async () => button('确认移入回收站').click());
+  const taskId = trashDuplicates.mock.calls.at(-1)![0].taskId;
+  await act(async () => cleanupListeners.forEach(listener => listener({ taskId, stage: 'comparing', completed: 0, total: 2, bytesRead: 1024, totalBytes: 4096, currentPath: selected[0].path })));
+  expect(document.querySelector('.cleanup-status')?.textContent).toContain('已读取 1.00 KB / 4.00 KB');
+  await act(async () => button('停止清理').click());
+  expect(window.photography.cancelCleanup).toHaveBeenCalledWith(taskId);
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  const remaining = { ...result, groups: [{ ...result.groups[0], files: result.groups[0].files.slice(1) }] };
+  await act(async () => finish({ stopped: true, trashedPaths: [selected[0].path], trashedSidecarPaths: [], failures: [], result: remaining }));
+  expect(document.body.textContent).toContain('清理已停止');
+  expect(document.querySelector<HTMLInputElement>(`[aria-label="选择清理 ${selected[1].path}"]`)?.checked).toBe(true);
+  expect(document.querySelector(`[aria-label="选择清理 ${selected[0].path}"]`)).toBeNull();
+  await act(async () => cleanupListeners.forEach(listener => listener({ taskId, stage: 'cleaning', completed: 999, total: 999 })));
+  expect(document.querySelector('.cleanup-status')).toBeNull();
 });

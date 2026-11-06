@@ -79,7 +79,7 @@ function hashFile(filePath: string, signal?: AbortSignal): Promise<string> {
   });
 }
 
-export async function filesAreByteEqual(left: string, right: string, signal?: AbortSignal): Promise<boolean> {
+export async function filesAreByteEqual(left: string, right: string, signal?: AbortSignal, onBytes?: (bytesRead: number) => void): Promise<boolean> {
   signal?.throwIfAborted();
   const leftHandle = await fs.open(left, 'r');
   let rightHandle: Awaited<ReturnType<typeof fs.open>> | null = null;
@@ -111,6 +111,8 @@ export async function filesAreByteEqual(left: string, right: string, signal?: Ab
         return false;
       }
       position += leftRead.bytesRead;
+      onBytes?.(position * 2);
+      signal?.throwIfAborted();
     }
   } finally {
     await Promise.all([leftHandle.close(), rightHandle?.close()]);

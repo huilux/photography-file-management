@@ -18,6 +18,7 @@ import {
   isWithin,
   readDirectFiles,
 } from './filesystem';
+import type { CleanupContext } from './cleanup';
 import { FileOperationLock } from './file-operation-lock';
 import { matchSidecars, type SidecarOwnership } from './sidecars';
 
@@ -111,6 +112,7 @@ export class DuplicateService {
   async trash(
     request: DuplicateTrashRequest,
     trashFile: (filePath: string) => Promise<void>,
+    task?: CleanupContext,
   ): Promise<DuplicateTrashResult> {
     const release = this.operationLock.acquire('duplicates');
     if (!release) throw new Error('已有文件操作正在执行，暂时不能清理重复文件');
@@ -122,6 +124,9 @@ export class DuplicateService {
         throw new Error('扫描结果已失效，请重新扫描');
       }
       const selected = new Set(request.paths);
+      let completed = 0;
+      const report = (stage: 'checking' | 'comparing' | 'cleaning', currentPath?: string, bytesRead?: number, totalBytes?: number) => task?.report({ stage, completed, total: selected.size, currentPath, bytesRead, totalBytes });
+      report('checking', request.paths[0]);
       const filesByPath = new Map(prepared.result.groups.flatMap((group) =>
         group.files.map((file) => [file.path, file] as const)));
       if ([...selected].some((filePath) => !filesByPath.has(filePath))) {
@@ -138,8 +143,10 @@ export class DuplicateService {
       const sidecarOwnership = new Map<string, SidecarOwnership | Error>();
       const selectedDirectories = new Set([...selected].map((filePath) => path.dirname(filePath)));
       for (const directory of selectedDirectories) {
+        if (task?.signal.aborted) break;
+        report('checking', directory);
         try {
-          const scan = await readDirectFiles(directory, prepared.sidecarExtensions);
+          const scan = await readDirectFiles(directory, prepared.sidecarExtensions, task?.signal, () => report('checking', directory));
           if (scan.warnings.length > 0) throw new Error('目录读取不完整，请重新扫描');
           sidecarOwnership.set(directory, matchSidecars(scan.files, prepared.sidecarExtensions));
         } catch (error) {
@@ -151,10 +158,12 @@ export class DuplicateService {
       const trashedPaths: string[] = [];
       const trashedSidecarPaths: string[] = [];
       for (const group of prepared.result.groups) {
+        if (task?.signal.aborted) break;
         const candidates = group.files.filter((file) => selected.has(file.path));
         if (candidates.length === 0) continue;
         let retained: FileDescriptor | null = null;
         for (const file of group.files) {
+          if (task?.signal.aborted) break;
           if (selected.has(file.path)) continue;
           try {
             await assertUnchanged(prepared.result.root, file);
@@ -164,13 +173,16 @@ export class DuplicateService {
             // Another unselected copy may still provide a valid retained file.
           }
         }
+        if (task?.signal.aborted) break;
         if (!retained) {
+          completed += candidates.length;
           for (const file of candidates) {
             failures.push({ path: file.path, reason: '没有可验证的保留副本，请重新扫描' });
           }
           continue;
         }
         for (const file of candidates) {
+          if (task?.signal.aborted) break;
           try {
             const ownership = sidecarOwnership.get(path.dirname(file.path));
             if (!ownership || ownership instanceof Error) {
@@ -179,7 +191,9 @@ export class DuplicateService {
             checkedSidecars(file, ownership);
             await assertUnchanged(prepared.result.root, retained);
             await assertUnchanged(prepared.result.root, file);
-            if (!(await filesAreByteEqual(retained.path, file.path))) {
+            if (task?.signal.aborted) break;
+            report('comparing', file.path, 0, file.size * 2);
+            if (!(await filesAreByteEqual(retained.path, file.path, task?.signal, bytes => report('comparing', file.path, bytes, file.size * 2)))) {
               throw new Error('与保留文件的内容不一致，请重新扫描');
             }
             await assertUnchanged(prepared.result.root, retained);
@@ -187,6 +201,8 @@ export class DuplicateService {
             for (const sidecar of file.sidecars) {
               await assertUnchanged(prepared.result.root, sidecar);
             }
+            report('cleaning', file.path);
+            if (task?.signal.aborted) break;
             await trashFile(file.path);
             trashedPaths.push(file.path);
             for (const sidecar of file.sidecars) {
@@ -199,8 +215,10 @@ export class DuplicateService {
               }
             }
           } catch (error) {
+            if (task?.signal.aborted && error === task.signal.reason) break;
             failures.push({ path: file.path, reason: reasonOf(error) });
           }
+          completed += 1; report('cleaning', file.path);
         }
       }
 
@@ -215,7 +233,7 @@ export class DuplicateService {
         }),
       };
       this.prepared = { ...prepared, result };
-      return { trashedPaths, trashedSidecarPaths, failures, result };
+      return { trashedPaths, trashedSidecarPaths, failures, result, ...(task?.signal.aborted ? { stopped: true } : {}) };
     } finally {
       this.trashing = false;
       release();

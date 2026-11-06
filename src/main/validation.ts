@@ -121,6 +121,7 @@ export const reconcileRequestSchema = z
 
 export const reconcileDeleteRequestSchema = z
   .object({
+    taskId: z.string().uuid().optional(),
     planId: z.string().uuid(),
     paths: z.array(absolutePathSchema).min(1).max(20_000),
     mode: z.enum(['trash', 'permanent']).optional(),
@@ -173,6 +174,7 @@ export const duplicateScanSchema = z
 export const duplicateScanCancelSchema = z.string().uuid();
 
 export const duplicateTrashSchema = z.object({
+  taskId: z.string().uuid().optional(),
   scanId: z.string().uuid(),
   paths: z.array(absolutePathSchema).min(1).max(10000),
 }).strict();

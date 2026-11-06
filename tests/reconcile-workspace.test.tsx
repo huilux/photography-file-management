@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ReconcileWorkspace } from '../src/renderer/screens/ReconcileWorkspace';
 import * as formatting from '../src/renderer/lib/format';
-import type { AppPreferences, PhotographyApi, PreparationProgress, ReconcileDeleteResult, ReconcileResult } from '../src/shared/contracts';
+import type { AppPreferences, CleanupProgress, PhotographyApi, PreparationProgress, ReconcileDeleteResult, ReconcileResult } from '../src/shared/contracts';
 
 const preferences: AppPreferences = {
   lastWorkspace: 'reconcile',
@@ -21,6 +21,7 @@ const result: ReconcileResult = {
   }] }], summary: { onlyA: 1, onlyB: 0, matched: 0, conflicts: 0 },
 };
 let root: Root;
+const cleanupListeners = new Set<(progress: CleanupProgress) => void>();
 const preparationListeners = new Set<(progress: PreparationProgress) => void>();
 const deleteFiles = vi.fn();
 function button(text: string) {
@@ -32,10 +33,12 @@ async function click(element: HTMLElement) { await act(async () => element.click
 function radio(mode: string) { return document.querySelector<HTMLInputElement>(`input[value="${mode}"]`)!; }
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IntersectionObserver: class { observe() {} disconnect() {} } });
-  preparationListeners.clear();
+  preparationListeners.clear(); cleanupListeners.clear();
   deleteFiles.mockReset().mockResolvedValue({ deletedPaths: ['/a/ONLY.JPG'], failures: [] });
   window.photography = {
     reconcile: vi.fn().mockResolvedValue(result),
+    cancelCleanup: vi.fn().mockResolvedValue(undefined),
+    onCleanupProgress: vi.fn(listener => { cleanupListeners.add(listener); return () => { cleanupListeners.delete(listener); }; }),
     cancelPreparation: vi.fn().mockResolvedValue(undefined),
     invalidateReconcile: vi.fn().mockResolvedValue(undefined),
     onPreparationProgress: vi.fn(listener => { preparationListeners.add(listener); return () => { preparationListeners.delete(listener); }; }),
@@ -233,7 +236,7 @@ test('只删除 A 侧勾选的部分文件，保留未选中项和 B 侧选中�
   expect(dialog.textContent).not.toContain('/a/THIRD.JPG');
   await click(button('移入回收站'));
   expect(deleteFiles).toHaveBeenCalledTimes(1);
-  expect(deleteFiles).toHaveBeenCalledWith({ planId: 'plan', paths: ['/a/ONLY.JPG', '/a/SECOND.JPG'], mode: 'trash' });
+  expect(deleteFiles).toHaveBeenCalledWith({ taskId: expect.any(String), planId: 'plan', paths: ['/a/ONLY.JPG', '/a/SECOND.JPG'], mode: 'trash' });
   expect(checkbox('选择 A 侧 SECOND.JPG').checked).toBe(true);
   expect(checkbox('选择 A 侧 THIRD.JPG').checked).toBe(false);
   expect(checkbox('选择 B 侧 B.RW2').checked).toBe(true);
@@ -414,7 +417,7 @@ test('取消不删除，重新打开恢复回收站默认值，单个删除传�
   await click(button('删除 A 侧'));
   expect(radio('trash').checked).toBe(true);
   await click(button('移入回收站'));
-  expect(deleteFiles).toHaveBeenCalledWith({ planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'trash' });
+  expect(deleteFiles).toHaveBeenCalledWith({ taskId: expect.any(String), planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'trash' });
   expect(document.body.textContent).toContain('1 个文件移入回收站');
 });
 
@@ -426,7 +429,7 @@ test('批量永久删除执行期间禁止切换和重复提交，失败项保�
   await click(button('永久删除'));
   expect(radio('trash').disabled).toBe(true);
   expect(button('取消').disabled).toBe(true);
-  expect(deleteFiles).toHaveBeenCalledWith({ planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'permanent' });
+  expect(deleteFiles).toHaveBeenCalledWith({ taskId: expect.any(String), planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'permanent' });
   expect([...document.querySelectorAll('.modal-actions button')].every((element) => (element as HTMLButtonElement).disabled)).toBe(true);
   await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
@@ -602,4 +605,36 @@ test('对账整侧清理确认分页不缩小实际清理范围，初始焦点�
   expect(document.querySelectorAll('.deletion-file-list li')).toHaveLength(5);
   await click(button('移入回收站'));
   expect(deleteFiles).toHaveBeenCalledWith(expect.objectContaining({ paths: rows.map(row => row.filesA[0].path) }));
+});
+
+test('清理进度按任务过滤，停止可重试，等待当前组结束时仍保留执行页', async () => {
+  let finish!: (value: ReconcileDeleteResult) => void;
+  deleteFiles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(button('删除 A 侧')); await click(button('移入回收站'));
+  const taskId = deleteFiles.mock.calls.at(-1)![0].taskId;
+  await act(async () => cleanupListeners.forEach(listener => listener({ taskId, stage: 'checking', completed: 0, total: 1, currentPath: '/a/ONLY.JPG' })));
+  expect(document.querySelector('.cleanup-status')?.textContent).toContain('/a/ONLY.JPG');
+  vi.mocked(window.photography.cancelCleanup).mockRejectedValueOnce(new Error('暂时失败'));
+  await click(button('停止清理'));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('停止清理失败：暂时失败');
+  await click(button('停止清理'));
+  expect(window.photography.cancelCleanup).toHaveBeenLastCalledWith(taskId);
+  expect(button('正在停止清理…').disabled).toBe(true);
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(button('取消').disabled).toBe(true);
+  await act(async () => finish({ stopped: true, deletedPaths: [], failures: [] }));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.body.textContent).toContain('清理已停止'); expect(document.body.textContent).toContain('剩余 1 个素材');
+  expect(document.querySelector('.diff-row--only-a')).not.toBeNull();
+});
+
+test('任务结束后迟到的停止请求失败不覆盖最终清理结果', async () => {
+  let finish!: (value: ReconcileDeleteResult) => void, rejectStop!: (reason: Error) => void;
+  deleteFiles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  vi.mocked(window.photography.cancelCleanup).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectStop = reject; }));
+  await click(button('删除 A 侧')); await click(button('移入回收站')); await click(button('停止清理'));
+  await act(async () => finish({ stopped: true, deletedPaths: [], failures: [] }));
+  await act(async () => rejectStop(new Error('迟到的失败')));
+  expect(document.body.textContent).toContain('清理已停止');
+  expect(document.body.textContent).not.toContain('迟到的失败');
 });

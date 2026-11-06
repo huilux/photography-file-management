@@ -456,3 +456,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 .classification-confirmation-dialog>.modal-actions {flex-shrink:0;}
 
 .list-pagination {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0;}
+
+.duplicate-trash-dialog__list[hidden] {display:none;}
+
+.deletion-modes[hidden],.confirmation-dialog dl[hidden] {display:none;}

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ReconcileService } from '../src/main/services/reconcile';
 import { FileOperationLock } from '../src/main/services/file-operation-lock';
 import { readDirectFiles } from '../src/main/services/filesystem';
@@ -525,4 +525,51 @@ test('cancellation at the final publication boundary prevents reconciliation aut
     signal: controller.signal, report: progress => { if (progress.stage === 'finalizing' && progress.completed === progress.total) controller.abort(); },
   })).rejects.toMatchObject({ name: 'AbortError' });
   expect(await fs.readdir(a)).toEqual(['ONLY.JPG']);
+});
+
+test.each(['checking', 'cleaning'])('stopping reconciliation cleanup during %s preserves every unstarted file', async stage => {
+  const a = await makeTemporaryDirectory('stop-a'), b = await makeTemporaryDirectory('stop-b');
+  const media = await writeFixture(a, 'ONLY.JPG'); const service = new ReconcileService();
+  const plan = await service.reconcile({ directoryA: a, directoryB: b, extensionsA: ['JPG'], extensionsB: ['RAW'], sidecarExtensions: [] });
+  const controller = new AbortController(); const removed: string[] = [];
+  const result = await service.delete({ planId: plan.planId, paths: [media] }, async p => { removed.push(p); }, {
+    signal: controller.signal, report: progress => { if (progress.stage === stage) controller.abort(); },
+  });
+  expect(result).toEqual({ stopped: true, deletedPaths: [], failures: [] }); expect(removed).toEqual([]);
+  expect(await fs.readFile(media, 'utf8')).toBe('ONLY.JPG');
+  expect((await service.delete({ planId: plan.planId, paths: [media] }, async p => { removed.push(p); })).deletedPaths).toEqual([media]);
+});
+
+test('stop after removing a reconciliation subject finishes its sidecars and preserves later groups', async () => {
+  const a = await makeTemporaryDirectory('stop-group-a'), b = await makeTemporaryDirectory('stop-group-b');
+  const first = await writeFixture(a, 'FIRST.JPG'), sidecar = await writeFixture(a, 'FIRST.JPG.xmp'), second = await writeFixture(a, 'SECOND.JPG');
+  const lock = new FileOperationLock(), service = new ReconcileService(lock);
+  const plan = await service.reconcile({ directoryA: a, directoryB: b, extensionsA: ['JPG'], extensionsB: ['RAW'], sidecarExtensions: ['XMP'] });
+  const controller = new AbortController();
+  const result = await service.delete({ planId: plan.planId, paths: [first, second] }, async p => {
+    expect(lock.currentOwner).toBe('reconcile'); await fs.rm(p); if (p === first) controller.abort();
+  }, { signal: controller.signal, report() {} });
+  expect(result).toEqual({ stopped: true, deletedPaths: [first, sidecar], failures: [] });
+  expect(await fs.readdir(a)).toEqual(['SECOND.JPG']); expect(lock.currentOwner).toBeNull();
+});
+
+
+test('reconciliation stop after the final file stat prevents the first destructive call', async () => {
+  const a = await makeTemporaryDirectory('final-stat-a'), b = await makeTemporaryDirectory('final-stat-b');
+  const media = await writeFixture(a, 'ONLY.JPG'); const service = new ReconcileService();
+  const plan = await service.reconcile({ directoryA: a, directoryB: b, extensionsA: ['JPG'], extensionsB: ['RAW'], sidecarExtensions: [] });
+  const controller = new AbortController(); let cleaning = false;
+  const original = fs.lstat.bind(fs);
+  const stat = vi.spyOn(fs, 'lstat').mockImplementation((async (...args: Parameters<typeof fs.lstat>) => {
+    const value = await original(...args);
+    if (cleaning && args[0] === media) controller.abort();
+    return value;
+  }) as typeof fs.lstat);
+  const removed: string[] = [];
+  try {
+    const result = await service.delete({ planId: plan.planId, paths: [media] }, async p => { removed.push(p); }, {
+      signal: controller.signal, report: progress => { if (progress.stage === 'cleaning') cleaning = true; },
+    });
+    expect(result.stopped).toBe(true); expect(removed).toEqual([]); expect(result.failures).toEqual([]);
+  } finally { stat.mockRestore(); }
 });

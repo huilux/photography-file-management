@@ -9,6 +9,8 @@ export const IPC = {
   reconcileRun: 'reconcile:run',
   reconcileInvalidate: 'reconcile:invalidate',
   reconcileDelete: 'reconcile:delete',
+  cleanupCancel: 'cleanup:cancel',
+  cleanupProgress: 'cleanup:progress',
   browserList: 'browser:list',
   mediaThumbnail: 'media:thumbnail',
   mediaThumbnailCancel: 'media:thumbnail-cancel',

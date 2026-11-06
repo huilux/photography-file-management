@@ -29,6 +29,7 @@ import type {
   AppPreferences,
   FileDescriptor,
   ReconcileDeleteRequest,
+  ReconcileDeleteResult,
   ReconcileResult,
   ReconcileRow,
   ReconcileStatus,
@@ -42,6 +43,8 @@ import { fileReadKey } from '../lib/metadata-file-info';
 import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
 import { PreviewPanel, initialCompareView, type CompareView } from '../components/PreviewPanel';
 import { DirectoryExtensions } from '../components/DirectoryExtensions';
+import { CleanupStatus } from '../components/CleanupStatus';
+import { useCleanupTask } from '../lib/useCleanupTask';
 import { PaginatedList } from '../components/PaginatedList';
 import { PreparationStatus } from '../components/PreparationStatus';
 import { usePreparationTask } from '../lib/usePreparationTask';
@@ -578,6 +581,8 @@ export function ReconcileWorkspace({
   const [error, setError] = useState('');
   const reconcileGeneration = useRef(0);
   const preparation = usePreparationTask();
+  const cleanup = useCleanupTask();
+  const [cleanupFailures, setCleanupFailures] = useState<ReconcileDeleteResult['failures']>([]);
 
   function invalidateReconcile() {
     reconcileGeneration.current += 1;
@@ -588,6 +593,7 @@ export function ReconcileWorkspace({
     setPreviewRow(null);
     setPendingDeletion(null);
     setDeletionNotice(null);
+    setCleanupFailures([]);
     setLoading(false);
     setError('');
   }
@@ -671,10 +677,14 @@ export function ReconcileWorkspace({
   async function executeDeletion() {
     if (!pendingDeletion || !result || deleting) return;
     lastConfirmedDeletionMode.current = deletionMode;
+    const taskId = cleanup.start();
+    if (!taskId) return;
     setDeleting(true);
     setError('');
+    setCleanupFailures([]);
     try {
       const request: ReconcileDeleteRequest = {
+        taskId,
         planId: result.planId,
         paths: pendingDeletion.files.map((file) => file.path),
         mode: deletionMode,
@@ -691,13 +701,14 @@ export function ReconcileWorkspace({
       setSelectedKey('');
       setPreviewRow(null);
       setPendingDeletion(null);
+      setCleanupFailures(response.failures);
+      const deleted = new Set(response.deletedPaths);
+      const remaining = pendingDeletion.files.filter(file => !deleted.has(file.path)).length;
       setDeletionNotice(
-        response.failures.length > 0
+        response.stopped ? { tone: response.failures.length ? 'danger' : 'success', text: `清理已停止。已处理 ${response.deletedPaths.length} 个文件，${response.failures.length} 个失败；剩余 ${remaining} 个素材未完成清理，可重新检查后继续。` } : response.failures.length > 0
           ? {
               tone: 'danger',
-              text: `${response.deletedPaths.length} 个文件已${deletionMode === 'permanent' ? '永久删除' : '移入回收站'}，${response.failures.length} 个失败：${response.failures
-                .map((failure) => `${failure.path}（${failure.reason}）`)
-                .join('；')}`,
+              text: `${response.deletedPaths.length} 个文件已${deletionMode === 'permanent' ? '永久删除' : '移入回收站'}，${response.failures.length} 个失败，详情如下。`,
             }
           : {
               tone: 'success',
@@ -709,7 +720,7 @@ export function ReconcileWorkspace({
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
-      setDeleting(false);
+      setDeleting(false); cleanup.finish(taskId);
     }
   }
 
@@ -848,6 +859,8 @@ export function ReconcileWorkspace({
         <Notice tone={deletionNotice.tone}>{deletionNotice.text}</Notice>
       ) : null}
 
+      {cleanupFailures.length ? <PaginatedList items={cleanupFailures} label="对账清理失败">{failures => failures.map(failure => <Notice key={failure.path} tone="warning">{failure.path}（{failure.reason}）</Notice>)}</PaginatedList> : null}
+
       {!result ? (
         <EmptyState
           icon={<Columns2 />}
@@ -976,7 +989,7 @@ export function ReconcileWorkspace({
             </div>
             <span className="eyebrow">删除确认</span>
             <h2 id="reconcile-delete-title">{pendingDeletion.headline}</h2>
-            <fieldset className="deletion-modes" disabled={deleting}>
+            <fieldset hidden={deleting} className="deletion-modes" disabled={deleting}>
               <legend>删除方式</legend>
               <label>
                 <input type="radio" name="deletion-mode" value="trash" checked={deletionMode === 'trash'} disabled={deleting} onChange={() => setDeletionMode('trash')} />
@@ -987,16 +1000,16 @@ export function ReconcileWorkspace({
                 永久删除
               </label>
             </fieldset>
-            <p aria-live="polite">
+            <p hidden={deleting} aria-live="polite">
               {deletionMode === 'permanent'
                 ? '直接删除文件，无法从回收站恢复。'
                 : '文件将移入系统回收站，清空回收站前可以找回。'}
             </p>
-            <p>本次进入目录对账期间，将沿用上次确认的删除方式。</p>
-            <p>
+            <p hidden={deleting}>本次进入目录对账期间，将沿用上次确认的删除方式。</p>
+            <p hidden={deleting}>
               能够唯一归属的附属文件（例如 XMP）会按所选方式一并处理；归属不明确的附属文件保持原位。
             </p>
-            <dl>
+            <dl hidden={deleting}>
               <div>
                 <dt>位置</dt>
                 <dd>{pendingDeletion.targetLabel}</dd>
@@ -1014,19 +1027,23 @@ export function ReconcileWorkspace({
                 </dd>
               </div>
             </dl>
-            <details className="deletion-file-list" open>
+            <details hidden={deleting} className="deletion-file-list" open>
               <summary>本次删除的素材文件（{pendingDeletion.files.length} 个）</summary>
               <PaginatedList items={pendingDeletion.files} label="对账清理明细" disabled={deleting}>{files => <ul tabIndex={0} aria-label="本页对账清理路径">
                 {files.map((file) => <li key={file.path}>{file.path}</li>)}
               </ul>}</PaginatedList>
             </details>
+            {deleting ? <>
+              {error ? <Notice tone="danger">{error}</Notice> : null}
+              <CleanupStatus progress={cleanup.progress} stopping={cleanup.stopping} permanent={deletionMode === 'permanent'} onStop={() => { setError(''); void cleanup.stop().catch(cause => setError(`停止清理失败：${errorMessage(cause)}`)); }} />
+            </> : null}
             <div className="modal-actions">
               <Button data-confirmation-cancel tone="quiet" disabled={deleting} onClick={() => setPendingDeletion(null)}>
                 取消
               </Button>
               <Button tone="danger" disabled={deleting} onClick={() => void executeDeletion()}>
                 {deleting ? (
-                  <Spinner label={deletionMode === 'permanent' ? '正在永久删除' : '正在移入回收站'} />
+                  <Spinner label={cleanup.stopping ? '正在停止' : '清理执行中'} />
                 ) : (
                   <>
                     <Trash2 size={16} />

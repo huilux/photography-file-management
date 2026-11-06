@@ -217,3 +217,27 @@ test('tracked reconciliation IPC validates task ownership and wires progress, ca
   electronMocks.handlers.get(IPC.reconcileInvalidate)!(event);
   expect(services.reconcile.clearPreparedPlans).toHaveBeenCalled();
 });
+
+test.each([IPC.reconcileDelete, IPC.duplicatesTrash])('%s scopes cleanup progress and stop without discarding completed results', async channel => {
+  const sender = Object.assign(new EventEmitter(), { mainFrame: {}, send: vi.fn() });
+  const event = { sender, senderFrame: sender.mainFrame };
+  let release!: () => void;
+  let signal!: AbortSignal;
+  const cleanup = vi.fn(async (_request, _remove, context) => {
+    signal = context.signal; context.report({ stage: 'cleaning', completed: 0, total: 2 });
+    await new Promise<void>(resolve => { release = resolve; });
+    return { stopped: signal.aborted, completed: ['/finished'] };
+  });
+  const services = makeServices(); services.reconcile.delete = cleanup as never;
+  registerIpcHandlers(() => ({ webContents: sender, isDestroyed: () => false }) as never, { ...services, duplicates: { trash: cleanup } } as never);
+  const id = '11111111-1111-4111-8111-111111111111';
+  const request = { taskId: id, paths: ['/a/photo.JPG'], ...(channel === IPC.reconcileDelete ? { planId: id } : { scanId: id }) };
+  const handler = electronMocks.handlers.get(channel)!;
+  await expect(handler({ ...event, senderFrame: {} }, request)).rejects.toThrow('主窗口');
+  const result = handler(event, request);
+  expect(sender.send).toHaveBeenCalledWith(IPC.cleanupProgress, expect.objectContaining({ taskId: id }));
+  expect(() => electronMocks.handlers.get(IPC.cleanupCancel)!({ ...event, senderFrame: {} }, id)).toThrow('主窗口');
+  electronMocks.handlers.get(IPC.cleanupCancel)!(event, id); release();
+  await expect(result).resolves.toEqual({ stopped: true, completed: ['/finished'] });
+  expect(sender.eventNames()).toEqual([]);
+});

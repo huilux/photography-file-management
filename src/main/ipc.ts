@@ -1,3 +1,4 @@
+import { createCleanupTasks } from './cleanup-ipc';
 import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { unlink } from 'node:fs/promises';
 import { z } from 'zod';
@@ -57,6 +58,8 @@ export function registerIpcHandlers(
   services: IpcServices,
 ): void {
   const preparations = createPreparationTasks(getWindow);
+  const cleanups = createCleanupTasks(getWindow);
+  ipcMain.handle(IPC.cleanupCancel, (event, raw: unknown) => cleanups.cancel(event, parseOrThrow(z.string().uuid(), raw)));
   ipcMain.handle(IPC.preparationCancel, (event, raw: unknown) => preparations.cancel(event, parseOrThrow(z.string().uuid(), raw)));
   const desktopApplications = new DesktopApplications();
   const assertMaintenanceRequest = (event: Electron.IpcMainInvokeEvent, raw: unknown) => {
@@ -193,9 +196,9 @@ export function registerIpcHandlers(
     assertMaintenanceRequest(event, raw);
     services.reconcile.clearPreparedPlans();
   });
-  ipcMain.handle(IPC.reconcileDelete, async (_event, raw: unknown) => {
+  ipcMain.handle(IPC.reconcileDelete, async (event, raw: unknown) => {
     const request = parseOrThrow(reconcileDeleteRequestSchema, raw);
-    return services.reconcile.delete(request, async (filePath) => {
+    const remove = async (filePath: string) => {
       try {
         if (request.mode === 'permanent') {
           await unlink(filePath);
@@ -214,8 +217,10 @@ export function registerIpcHandlers(
               : '永久删除失败';
         throw new Error(`${hint}：${reason}`);
       }
-    });
+    };
+    return cleanups.run(event, request.taskId, task => task ? services.reconcile.delete(request, remove, task) : services.reconcile.delete(request, remove));
   });
+
   ipcMain.handle(IPC.browserList, async (_event, raw: unknown) => {
     const request = parseOrThrow(browserListSchema, raw);
     return listDirectory(request.directory, request.sidecarExtensions);
@@ -252,9 +257,9 @@ export function registerIpcHandlers(
     const scanId = parseOrThrow(duplicateScanCancelSchema, raw);
     services.duplicates.cancel(scanId);
   });
-  ipcMain.handle(IPC.duplicatesTrash, async (_event, raw: unknown) => {
+  ipcMain.handle(IPC.duplicatesTrash, async (event, raw: unknown) => {
     const request = parseOrThrow(duplicateTrashSchema, raw);
-    return services.duplicates.trash(request, async (filePath) => {
+    const move = async (filePath: string) => {
       try {
         await shell.trashItem(filePath);
       } catch (error) {
@@ -267,8 +272,10 @@ export function registerIpcHandlers(
             : '移入回收站失败，请检查磁盘写入权限及回收站支持情况';
         throw new Error(`${hint}：${reason}`);
       }
-    });
+    };
+    return cleanups.run(event, request.taskId, task => task ? services.duplicates.trash(request, move, task) : services.duplicates.trash(request, move));
   });
+
   ipcMain.handle(IPC.importScanStart, async (_event, raw: unknown) =>
     services.importer.startScan(parseOrThrow(importScanStartSchema, raw)),
   );

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   ClassificationProgress,
+  CleanupProgress,
   PreparationProgress,
   DuplicateScanProgress,
   ImportProgress,
@@ -36,6 +37,12 @@ const api: PhotographyApi = {
     ipcRenderer.invoke(IPC.directoryChoose, { title, defaultPath }),
   reconcile: (request) => ipcRenderer.invoke(IPC.reconcileRun, request),
   invalidateReconcile: () => ipcRenderer.invoke(IPC.reconcileInvalidate),
+  cancelCleanup: (taskId) => ipcRenderer.invoke(IPC.cleanupCancel, taskId),
+  onCleanupProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, progress: CleanupProgress) => listener(progress);
+    ipcRenderer.on(IPC.cleanupProgress, handler);
+    return () => ipcRenderer.removeListener(IPC.cleanupProgress, handler);
+  },
   reconcileDelete: (request) => invokeFileOperation(IPC.reconcileDelete, request),
   listDirectory: (directory, sidecarExtensions) =>
     ipcRenderer.invoke(IPC.browserList, { directory, sidecarExtensions }),

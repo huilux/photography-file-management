@@ -19,6 +19,13 @@ fs.mkdirSync(photos); fs.mkdirSync(userData);
 fs.mkdirSync(importSource); fs.mkdirSync(importDestination);
 dialog.showOpenDialog = async () => choices.length ? { canceled: false, filePaths: [choices.shift()] } : { canceled: true, filePaths: [] };
 dialog.showSaveDialog = async () => exportChoices.length ? { canceled: false, filePath: exportChoices.shift() } : { canceled: true };
+// Pause only a synthetic fixture's root stat to inspect a pending cleanup safely.
+let heldRoot = null, releaseReads = null, heldRead = Promise.resolve();
+const originalLstat = fs.promises.lstat.bind(fs.promises);
+fs.promises.lstat = async (target, ...args) => {
+  if (heldRoot && path.resolve(String(target)) === heldRoot) await heldRead;
+  return originalLstat(target, ...args);
+};
 app.setPath('userData', userData);
 app.commandLine.appendSwitch('disable-gpu');
 app.commandLine.appendSwitch('ozone-platform', 'x11');
@@ -39,6 +46,15 @@ app.on('browser-window-created', (_event, window) => window.webContents.setBackg
         const directory = path.join(fixture, 'report-exports'); fs.mkdirSync(directory, { recursive: true });
         const file = path.join(directory, `report-${randomUUID()}.json`);
         exportChoices.push(file); response.end(file); return;
+      }
+      if (url.pathname === '/hold-reads') {
+        const named = url.searchParams.get('fixture');
+        if (!Object.hasOwn(namedFixtures, named) || releaseReads) throw new Error('Invalid fixture or reads already held');
+        heldRoot = namedFixtures[named]; heldRead = new Promise(resolve => { releaseReads = resolve; });
+        response.end('held'); return;
+      }
+      if (url.pathname === '/release-reads') {
+        heldRoot = null; releaseReads?.(); releaseReads = null; response.end('released'); return;
       }
       if (url.pathname === '/choose') {
         const named = url.searchParams.get('fixture');

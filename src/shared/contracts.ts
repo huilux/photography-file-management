@@ -79,13 +79,25 @@ export interface ReconcileResult {
   };
 }
 
+export interface CleanupProgress {
+  taskId: string;
+  stage: 'checking' | 'comparing' | 'cleaning';
+  completed: number;
+  total: number;
+  currentPath?: string;
+  bytesRead?: number;
+  totalBytes?: number;
+}
+
 export interface ReconcileDeleteRequest {
+  taskId?: string;
   planId: string;
   paths: string[];
   mode?: 'trash' | 'permanent';
 }
 
 export interface ReconcileDeleteResult {
+  stopped?: boolean;
   deletedPaths: string[];
   failures: {
     path: string;
@@ -409,11 +421,13 @@ export interface DuplicateScanResult {
 }
 
 export interface DuplicateTrashRequest {
+  taskId?: string;
   scanId: string;
   paths: string[];
 }
 
 export interface DuplicateTrashResult {
+  stopped?: boolean;
   trashedPaths: string[];
   trashedSidecarPaths: string[];
   failures: ScanWarning[];
@@ -687,6 +701,8 @@ export interface PhotographyApi {
   chooseDirectory(title: string, defaultPath?: string): Promise<DirectoryChoice | null>;
   reconcile(request: ReconcileRequest): Promise<ReconcileResult>;
   invalidateReconcile(): Promise<void>;
+  cancelCleanup(taskId: string): Promise<void>;
+  onCleanupProgress(listener: (progress: CleanupProgress) => void): () => void;
   reconcileDelete(request: ReconcileDeleteRequest): Promise<ReconcileDeleteResult>;
   listDirectory(directory: string, sidecarExtensions: string[]): Promise<DirectoryListing>;
   cancelThumbnail(requestId: string): Promise<void>;
