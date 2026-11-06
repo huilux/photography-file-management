@@ -232,27 +232,55 @@ function ConfirmationDialog({
   onConfirm: () => void;
 }) {
   const total = plan.summary.mediaMoves + plan.summary.sidecarMoves;
+  const [previousUndo, setPreviousUndo] = useState<UndoSummary | null>(null);
+  const [undoReadError, setUndoReadError] = useState('');
+  const [readAttempt, setReadAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setPreviousUndo(null); setUndoReadError('');
+    void window.photography.getUndoSummary().then(value => { if (active) setPreviousUndo(value); })
+      .catch(cause => { if (active) setUndoReadError(errorMessage(cause)); });
+    return () => { active = false; };
+  }, [plan.id, readAttempt]);
   return (
     <ConfirmationModal labelledBy="classification-confirm-title" onCancel={onCancel}>
-      <div className="confirmation-dialog">
-        <div className="confirmation-dialog__mark"><FolderInput size={25} /></div>
-        <span className="eyebrow">最终确认</span>
-        <h2 id="classification-confirm-title">把素材移动到归类文件夹</h2>
-        <p>
-          这一步执行的是移动，不是复制或备份。开始前会重新检查每个来源、目标和文件身份。
-        </p>
-        <dl>
-          <div><dt>素材目录</dt><dd>{plan.root}</dd></div>
-          <div><dt>来源</dt><dd>{plan.sourceFolders.length + (plan.includeRootFiles === false ? 0 : 1)} 处（{plan.includeRootFiles === false ? '不含' : '含'}素材目录第一层）</dd></div>
-          <div><dt>创建文件夹</dt><dd>{plan.summary.foldersToCreate}</dd></div>
-          <div><dt>素材文件</dt><dd>{plan.summary.mediaMoves}</dd></div>
-          <div><dt>跟随附属文件</dt><dd>{plan.summary.sidecarMoves}</dd></div>
-          <div><dt>保持原位</dt><dd>{plan.summary.staying}</dd></div>
-          <div><dt>空来源文件夹</dt><dd>{plan.keepEmptySourceFolders === false ? '清理本次勾选且为空的目录' : '保留'}</dd></div>
-        </dl>
+      <div className="confirmation-dialog classification-confirmation-dialog">
+        <div className="classification-confirmation-body" role="region" aria-label="归类确认详情" tabIndex={0}>
+          <div className="confirmation-dialog__mark"><FolderInput size={25} /></div>
+          <span className="eyebrow">最终确认</span>
+          <h2 id="classification-confirm-title">把素材移动到归类文件夹</h2>
+          <p>
+            这一步执行的是移动，不是复制或备份。开始前会重新检查每个来源、目标和文件身份。
+          </p>
+          <dl>
+            <div><dt>素材目录</dt><dd>{plan.root}</dd></div>
+            <div><dt>来源</dt><dd>{plan.sourceFolders.length + (plan.includeRootFiles === false ? 0 : 1)} 处（{plan.includeRootFiles === false ? '不含' : '含'}素材目录第一层）</dd></div>
+            <div><dt>创建文件夹</dt><dd>{plan.summary.foldersToCreate}</dd></div>
+            <div><dt>素材文件</dt><dd>{plan.summary.mediaMoves}</dd></div>
+            <div><dt>跟随附属文件</dt><dd>{plan.summary.sidecarMoves}</dd></div>
+            <div><dt>保持原位</dt><dd>{plan.summary.staying}</dd></div>
+            <div><dt>空来源文件夹</dt><dd>{plan.keepEmptySourceFolders === false ? '清理本次勾选且为空的目录' : '保留'}</dd></div>
+          </dl>
+          <div className="classification-undo-replacement">
+            {!previousUndo && !undoReadError ? <Spinner label="正在核对上一条撤销记录" /> : null}
+            {previousUndo?.available ? <Notice tone="warning">
+              <strong>本次归类成功提交后，将替换上一条撤销记录</strong>
+              <p>替换后无法再通过应用撤销上一批归类。取消本次确认或完整回滚会保留旧记录。</p>
+              <dl>
+                <div><dt>上一批目录</dt><dd><code>{previousUndo.root ?? '未记录'}</code></dd></div>
+                <div><dt>完成时间</dt><dd>{formatDate(previousUndo.completedAt)}</dd></div>
+                <div><dt>文件数量</dt><dd>{previousUndo.moveCount === undefined ? '未记录' : `${previousUndo.moveCount} 个文件`}</dd></div>
+              </dl>
+            </Notice> : null}
+            {undoReadError ? <Notice tone="warning">
+              <p>无法读取旧撤销信息：{undoReadError}。本次成功提交会写入新的撤销记录；若已有旧记录，将被替换。</p>
+              <Button tone="quiet" onClick={() => { setPreviousUndo(null); setUndoReadError(''); setReadAttempt(value => value + 1); }}>重新读取撤销信息</Button>
+            </Notice> : null}
+          </div>
+        </div>
         <div className="modal-actions">
           <Button tone="quiet" onClick={onCancel}>返回检查</Button>
-          <Button tone="primary" onClick={onConfirm}>
+          <Button tone="primary" disabled={!previousUndo && !undoReadError} onClick={onConfirm}>
             <ShieldCheck size={17} />
             移动 {total} 个文件
           </Button>

@@ -44,6 +44,59 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
 
+async function reachConfirmationPlan() {
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
+  await click(document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!);
+  await click(button('配置归类规则')); await click(button('生成可编辑的建议')); await click(button('检查移动计划'));
+}
+
+test('最终确认重新读取并展示将被替换的旧撤销记录，提示不触发文件操作', async () => {
+  window.photography.executeClassification = vi.fn(() => new Promise(() => undefined));
+  await reachConfirmationPlan();
+  const oldRoot = '/archive/上一批素材/长目录/'.repeat(4);
+  vi.mocked(window.photography.getUndoSummary).mockResolvedValue({ available: true, root: oldRoot, completedAt: '2026-11-06T00:00:00Z', moveCount: 1234 });
+  await click(button('确认并开始归类'));
+  const warning = document.querySelector('.classification-undo-replacement')!;
+  expect(warning.textContent).toContain('替换上一条撤销记录');
+  expect(warning.textContent).toContain(oldRoot); expect(warning.textContent).toContain('1234 个文件');
+  expect(warning.textContent).toContain('2026'); expect(warning.textContent).toContain('取消本次确认或完整回滚会保留旧记录');
+  expect(document.querySelector<HTMLElement>('[aria-label="归类确认详情"]')?.tabIndex).toBe(0);
+  expect(window.photography.getUndoSummary).toHaveBeenCalledTimes(2);
+  expect(window.photography.executeClassification).not.toHaveBeenCalled(); expect(window.photography.discardUndo).not.toHaveBeenCalled();
+  await click(button('移动 0 个文件'));
+  expect(window.photography.executeClassification).toHaveBeenCalledOnce();
+  expect(window.photography.executeClassification).toHaveBeenCalledWith('plan');
+});
+
+test('核对旧撤销信息时仍可取消，旧回包不会污染下次无旧记录的确认', async () => {
+  window.photography.executeClassification = vi.fn();
+  await reachConfirmationPlan();
+  let resolveOld!: (value: Awaited<ReturnType<PhotographyApi['getUndoSummary']>>) => void;
+  vi.mocked(window.photography.getUndoSummary).mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
+  await click(button('确认并开始归类'));
+  expect(button('移动 0 个文件').disabled).toBe(true); expect(button('返回检查').disabled).toBe(false);
+  await click(button('返回检查'));
+  await click(button('确认并开始归类'));
+  expect(button('移动 0 个文件').disabled).toBe(false);
+  await act(async () => resolveOld({ available: true, root: '/stale', moveCount: 999 }));
+  expect(document.querySelector('.classification-undo-replacement')?.textContent).not.toContain('/stale');
+  expect(document.querySelector('.classification-undo-replacement')?.textContent).not.toContain('替换上一条');
+  expect(window.photography.executeClassification).not.toHaveBeenCalled();
+});
+
+test('旧撤销信息读取失败明确告知替换影响，允许重试而不额外增加确认步骤', async () => {
+  await reachConfirmationPlan();
+  vi.mocked(window.photography.getUndoSummary).mockRejectedValueOnce(new Error('磁盘暂时不可读'));
+  await click(button('确认并开始归类'));
+  expect(document.querySelector('.classification-undo-replacement')?.textContent).toContain('磁盘暂时不可读');
+  expect(document.querySelector('.classification-undo-replacement')?.textContent).toContain('若已有旧记录，将被替换');
+  expect(button('移动 0 个文件').disabled).toBe(false);
+  vi.mocked(window.photography.getUndoSummary).mockResolvedValueOnce({ available: true, root: '/recovered', moveCount: 5 });
+  await click(button('重新读取撤销信息'));
+  expect(document.querySelector('.classification-undo-replacement')?.textContent).toContain('/recovered');
+  expect(document.querySelector('.classification-undo-replacement')?.textContent).not.toContain('磁盘暂时不可读');
+});
+
 test('撤销记录读取失败会显示错误，放弃失败时仍保留撤销入口', async () => {
   vi.mocked(window.photography.getUndoSummary).mockRejectedValueOnce(new Error('记录暂时不可读'));
   await act(async () => root.render(<ClassificationWorkspace preferences={preferences} />));
@@ -123,7 +176,7 @@ test('启动时迟到的旧撤销摘要不能覆盖新归类的撤销入口', as
   let finishInitial!: (value: Awaited<ReturnType<PhotographyApi['getUndoSummary']>>) => void;
   vi.mocked(window.photography.getUndoSummary)
     .mockImplementationOnce(() => new Promise((resolve) => { finishInitial = resolve; }))
-    .mockResolvedValueOnce({ available: true, root: '/photos', completedAt: '2026-09-18', moveCount: 2 });
+    .mockResolvedValue({ available: true, root: '/photos', completedAt: '2026-09-18', moveCount: 2 });
   window.photography.executeClassification = vi.fn().mockResolvedValue({
     status: 'completed', moved: 2, issues: [], message: '归类完成',
   });
