@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { readFileBuffer } from './file-content';
 import type { FileIdentity, ThumbnailCacheSummary } from '../../shared/contracts';
 
 export const THUMBNAIL_BUCKETS = [256, 512, 1024, 2048] as const;
 export type ThumbnailBucket = (typeof THUMBNAIL_BUCKETS)[number];
 
 const FAIL_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_CACHED_IMAGE_BYTES = 16 * 1024 * 1024;
 // Bump when the rendering pipeline changes so old pixels cannot mask a fix.
 const RENDER_VERSION = 2;
 export const THUMBNAIL_CACHE_LIMIT_BYTES = 1024 ** 3;
@@ -156,10 +158,8 @@ export function createThumbnailCache(cacheDirectory: string, limitBytes = THUMBN
 
   async function readJson<T>(file: string): Promise<T | null> {
     try {
-      const { size } = await fs.stat(file);
-      if (size > 65536) return null;
-      const raw = await fs.readFile(file, 'utf8');
-      return JSON.parse(raw) as T;
+      const raw = await readFileBuffer(file, 65536);
+      return JSON.parse(raw.toString('utf8')) as T;
     } catch {
       return null;
     }
@@ -204,7 +204,8 @@ export function createThumbnailCache(cacheDirectory: string, limitBytes = THUMBN
       const index = await readJson<IndexRecord>(indexPath(key, bucket));
       if (index && sameThumbnailSource(index, stats) && index.renderVersion === RENDER_VERSION) {
         try {
-          const buffer = await fs.readFile(dataPath(key, bucket));
+          const buffer = await readFileBuffer(dataPath(key, bucket), MAX_CACHED_IMAGE_BYTES);
+          if (!buffer.length) throw new Error('预览缓存为空');
           return {
             kind: 'hit',
             dataUrl: `data:image/jpeg;base64,${buffer.toString('base64')}`,
@@ -223,7 +224,8 @@ export function createThumbnailCache(cacheDirectory: string, limitBytes = THUMBN
         const largerIndex = await readJson<IndexRecord>(indexPath(key, larger));
         if (!largerIndex || !sameThumbnailSource(largerIndex, stats) || largerIndex.renderVersion !== RENDER_VERSION) continue;
         try {
-          const buffer = await fs.readFile(dataPath(key, larger));
+          const buffer = await readFileBuffer(dataPath(key, larger), MAX_CACHED_IMAGE_BYTES);
+          if (!buffer.length) throw new Error('预览缓存为空');
           const largerEntry = entries.get(`${key}_${larger}`);
           if (largerEntry) { largerEntry.usedAt = Date.now(); entries.delete(`${key}_${larger}`); entries.set(`${key}_${larger}`, largerEntry); }
           return { kind: 'upscale-source', buffer, width: largerIndex.width, height: largerIndex.height };

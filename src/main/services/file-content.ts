@@ -44,6 +44,15 @@ async function readBlock(handle: FileHandle, buffer: Buffer, position: number, s
   return filled;
 }
 
+export async function readFileBuffer(file: string, maxBytes: number): Promise<Buffer> {
+  return readFile(file, undefined, async (handle, stats) => {
+    if (stats.size > maxBytes) throw new Error('文件超过读取大小限制');
+    const buffer = Buffer.allocUnsafe(stats.size);
+    if (await readBlock(handle, buffer, 0) !== buffer.length) throw new Error('文件在内容读取期间缩短');
+    return buffer;
+  });
+}
+
 export async function fingerprintFile(file: ContentFile, signal?: AbortSignal): Promise<string> {
   return readFile(file, signal, async handle => {
     const buffer = Buffer.allocUnsafe(FINGERPRINT_BYTES);

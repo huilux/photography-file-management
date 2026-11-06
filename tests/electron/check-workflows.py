@@ -224,4 +224,16 @@ inspect('duplicates-byte-progress');js("document.documentElement.dataset.theme='
 click('停止扫描');waitfor("document.body.textContent.includes('扫描已停止')");native('release-bytes')
 check('查重字节进度中停止保留全部素材且不发布半份结果',manifest(paths['byte-scan'])==byte_before and js("!document.querySelector('.duplicates-results')"))
 
+# Corrupt only this fixture's generated cache; originals and external link targets stay unchanged.
+cache_source=paths['photos']/'IMG_0000.JPG';cache_before=(hashlib.sha256(cache_source.read_bytes()).hexdigest(),cache_source.stat().st_mtime_ns)
+thumbnail_request="photography.getThumbnail(%s,2048).then(r=>!!r.dataUrl)"%json.dumps(str(cache_source))
+check('真实主进程生成独立缓存档位',js(thumbnail_request))
+cache_image=root/'userdata'/'thumbnail-cache'/f'{hashlib.md5(str(cache_source).encode()).hexdigest()}_2048.jpg'
+cache_outside=root/'cache-link-target.jpg';cache_bytes=cache_image.read_bytes();cache_outside.write_bytes(cache_bytes)
+cache_image.unlink();cache_image.symlink_to(cache_outside)
+check('真实缓存读取拒绝链接并重建自身条目',js(thumbnail_request) and not cache_image.is_symlink() and cache_outside.read_bytes()==cache_bytes)
+cache_image.unlink();os.mkfifo(cache_image)
+check('真实缓存FIFO不阻塞预览重建与用量刷新',js(thumbnail_request) and cache_image.is_file() and js('photography.getThumbnailCacheSummary().then(r=>r.files>0)'))
+check('缓存异常恢复保持原片字节和修改时间',cache_before==(hashlib.sha256(cache_source.read_bytes()).hexdigest(),cache_source.stat().st_mtime_ns))
+
 cli('close')

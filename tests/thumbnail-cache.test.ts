@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +15,44 @@ async function tmp(): Promise<string> {
 afterEach(async () => {
   vi.restoreAllMocks();
   await Promise.all(dirs.splice(0).map((d) => fs.rm(d, { recursive: true, force: true })));
+});
+
+async function cachedEntry(kind: 'index' | 'failure' | 'image' | 'larger-image') {
+  const root = await tmp(), directory = path.join(root, 'cache');
+  const cache = createThumbnailCache(directory), file = '/source.jpg';
+  if (kind === 'failure') await cache.writeFail(file, 256, 'unavailable', stats(1000));
+  else await cache.write(file, kind === 'larger-image' ? 512 : 256, { buffer: Buffer.from('preview'), width: 1, height: 1 }, stats(1000));
+  const suffix = kind === 'index' ? '.json' : kind === 'failure' ? '.fail' : '.jpg';
+  const entry = path.join(directory, (await fs.readdir(directory)).find(name => name.endsWith(suffix))!);
+  return { root, directory, entry, file, cache: createThumbnailCache(directory) };
+}
+
+test.each(['index', 'failure', 'image', 'larger-image'] as const)('cache reads reject symbolic links in %s files', async kind => {
+  const { root, entry, file, cache } = await cachedEntry(kind);
+  const original = await fs.readFile(entry), outside = path.join(root, 'outside');
+  await fs.writeFile(outside, original); await fs.unlink(entry); await fs.symlink(outside, entry);
+  expect((await cache.read(file, 256, stats(1000))).kind).toBe('miss');
+  expect(await fs.readFile(outside)).toEqual(original);
+  await expect(cache.getSummary()).resolves.toHaveProperty('limitBytes');
+});
+
+test.runIf(process.platform === 'linux').each(['index', 'failure', 'image', 'larger-image'] as const)('a FIFO %s cannot block subsequent cache requests', async kind => {
+  const { entry, file, cache } = await cachedEntry(kind);
+  await fs.unlink(entry); execFileSync('mkfifo', [entry]);
+  expect((await cache.read(file, 256, stats(1000))).kind).toBe('miss');
+  await cache.write('/next.jpg', 256, { buffer: Buffer.from('next preview'), width: 1, height: 1 }, stats(1000));
+  expect((await cache.read('/next.jpg', 256, stats(1000))).kind).toBe('hit');
+  await expect(cache.getSummary()).resolves.toHaveProperty('limitBytes');
+});
+
+test.each([
+  ['image', 0], ['larger-image', 0], ['image', 16 * 1024 * 1024 + 1], ['larger-image', 16 * 1024 * 1024 + 1],
+] as const)('a %s cache file with %i bytes is treated as a miss and can be regenerated', async (kind, size) => {
+  const { entry, file, cache } = await cachedEntry(kind);
+  await fs.truncate(entry, size);
+  expect((await cache.read(file, 256, stats(1000))).kind).toBe('miss');
+  await cache.write(file, 256, { buffer: Buffer.from('rebuilt'), width: 1, height: 1 }, stats(1000));
+  expect((await cache.read(file, 256, stats(1000))).kind).toBe('hit');
 });
 
 test('cache usage counts managed files and clearing preserves source, settings, recovery and unknown entries', async () => {
