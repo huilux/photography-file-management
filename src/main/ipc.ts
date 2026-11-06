@@ -11,7 +11,7 @@ import { ClassificationService } from './services/classification';
 import { ImportService } from './services/import-service';
 import { DuplicateService } from './services/duplicate-service';
 import { detectExtensions, scanSourceFolders } from './services/scan';
-import { getMediaMetadata } from './services/metadata';
+import { createMetadataService, type MetadataService } from './services/metadata-service';
 import { PreferencesStore } from './services/preferences';
 import { ReconcileService } from './services/reconcile';
 import { DesktopApplications } from './services/open-with';
@@ -50,6 +50,7 @@ export interface IpcServices {
   thumbnail: ThumbnailService;
   thumbnailCache: ThumbnailCache;
   taskReports: TaskReportStore;
+  metadata?: MetadataService;
 }
 
 export function registerIpcHandlers(
@@ -57,6 +58,7 @@ export function registerIpcHandlers(
   services: IpcServices,
 ): void {
   const preparations = createPreparationTasks(getWindow);
+  const metadata = services.metadata ?? createMetadataService();
   const cleanups = createCleanupTasks(getWindow);
   ipcMain.handle(IPC.cleanupCancel, (event, raw: unknown) => cleanups.cancel(event, parseOrThrow(z.string().uuid(), raw)));
   ipcMain.handle(IPC.preparationCancel, (event, raw: unknown) => preparations.cancel(event, parseOrThrow(z.string().uuid(), raw)));
@@ -231,10 +233,12 @@ export function registerIpcHandlers(
       : services.thumbnail.getThumbnail(request.path, request.size, request.regenerate));
   });
   ipcMain.handle(IPC.mediaThumbnailCancel, (event, raw: unknown) => preparations.cancel(event, parseOrThrow(z.string().uuid(), raw)));
-  ipcMain.handle(IPC.mediaMetadata, async (_event, raw: unknown) => {
+  ipcMain.handle(IPC.mediaMetadata, (event, raw: unknown) => {
+    assertMaintenanceRequest(event, undefined);
     const request = parseOrThrow(metadataRequestSchema, raw);
-    return getMediaMetadata(request.path);
+    return preparations.run(event, request.requestId, task => metadata.get(request.path, task?.signal, request.refresh));
   });
+  ipcMain.handle(IPC.mediaMetadataCancel, (event, raw: unknown) => preparations.cancel(event, parseOrThrow(z.string().uuid(), raw)));
   ipcMain.handle(IPC.extensionsDetect, (event, raw: unknown) => {
     const request = parseOrThrow(detectExtensionsSchema, raw);
     return preparations.run(event, request.taskId, task => detectExtensions(request, task));

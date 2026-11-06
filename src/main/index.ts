@@ -17,6 +17,7 @@ import { VIDEO_SCHEME, VideoPlaybackService } from './services/video-playback';
 import { registerVideoPlayback, registerOriginalImage } from './video-playback-ipc';
 import { installViewerPermissions } from './viewer-permissions';
 import { ORIGINAL_SCHEME, OriginalImageService } from './services/original-image';
+import { createMetadataService } from './services/metadata-service';
 import { TimelapseAuditService } from './services/timelapse-audit';
 import { registerTimelapseAudit } from './timelapse-audit-ipc';
 
@@ -29,7 +30,8 @@ if (!primaryInstance) app.quit();
 let mainWindow: BrowserWindow | null = null;
 const videoPlayback = new VideoPlaybackService();
 const originalImages = new OriginalImageService();
-const timelapseAudit = new TimelapseAuditService();
+const metadata = createMetadataService();
+const timelapseAudit = new TimelapseAuditService((file, signal) => metadata.get(file, signal));
 function clearViewerResources() { timelapseAudit.clear(); videoPlayback.clear(); originalImages.clear(); }
 
 export function installImportCloseGuard(
@@ -162,6 +164,7 @@ if (primaryInstance) {
         thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
         thumbnailCache,
         taskReports,
+        metadata,
       },
     );
     createWindow(importService, classificationService);

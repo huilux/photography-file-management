@@ -371,3 +371,30 @@ test('清除查询后旧的失败项重试不能提交筛选结果', async () =>
   expect(document.body.textContent).not.toContain('正在按元数据筛选');
   expect(document.body.textContent).not.toContain('个文件的元数据未能完整读取');
 });
+
+test('换图释放旧读取，显式重试强制读取，新文件恢复普通共享语义', async () => {
+  window.photography.cancelMetadata = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(warning(files[0].path)).mockImplementationOnce(() => new Promise(() => undefined));
+  await act(async () => root.render(<SingleFilePreview file={files[0]} compact />));
+  await clickText('重试读取元数据');
+  const retry = vi.mocked(window.photography.getMetadata).mock.calls.at(-1)!;
+  expect(retry[2]).toBe(true);
+  await act(async () => root.render(<SingleFilePreview file={files[1]} compact />));
+  expect(window.photography.cancelMetadata).toHaveBeenCalledWith(retry[1]);
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.at(-1)![2]).toBe(false);
+});
+
+test('取消筛选只释放筛选消费者，检查器仍需的读取不中断，换图再释放最后消费者', async () => {
+  window.photography.cancelMetadata = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(window.photography.getMetadata).mockImplementation(() => new Promise(() => undefined));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await query('Lumix');
+  const calls = vi.mocked(window.photography.getMetadata).mock.calls;
+  const selected = calls.find(([p]) => p === files[0].path)!;
+  expect(calls.filter(([p]) => p === files[0].path)).toHaveLength(1);
+  await query('');
+  expect(window.photography.cancelMetadata).not.toHaveBeenCalledWith(selected[1]);
+  for (const call of calls.filter(([p]) => p !== files[0].path)) expect(window.photography.cancelMetadata).toHaveBeenCalledWith(call[1]);
+  await select(files[1].name);
+  expect(window.photography.cancelMetadata).toHaveBeenCalledWith(selected[1]);
+});

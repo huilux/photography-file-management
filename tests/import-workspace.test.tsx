@@ -1119,7 +1119,7 @@ describe('mounted-media import workspace', () => {
 
     const videoCard = document.querySelector<HTMLElement>('[data-file-id="A/clip.MP4"]');
     expect(videoCard?.textContent).toContain('01:23');
-    expect(api.getMetadata).toHaveBeenCalledWith('/media/CARD/A/clip.MP4');
+    expect(api.getMetadata).toHaveBeenCalledWith('/media/CARD/A/clip.MP4', expect.any(String), false);
 
     await act(async () => {
       videoCard?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));

@@ -402,7 +402,7 @@ test('双击冲突行的具体文件，预览和打开应用针对该文件', as
   await loadMultipleFiles();
   const card = checkbox('选择 A 侧 CONFLICT.JPEG').closest('.diff-file-choice')!.querySelector('button')!;
   await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
-  expect(window.photography.getMetadata).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
+  expect(window.photography.getMetadata).toHaveBeenCalledWith('/a/CONFLICT.JPEG', expect.any(String), false);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
   expect(window.photography.listOpenApplications).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
 });

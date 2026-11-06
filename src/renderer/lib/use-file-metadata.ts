@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { requestMetadata } from './metadata-request';
 import type { MediaMetadata } from '../../shared/contracts';
 import { metadataReadFailure, retainMetadataOnFailure } from './metadata-read-failure';
 
@@ -6,6 +7,7 @@ export function useFileMetadata(filePath?: string, onRead?: (metadata: MediaMeta
   const onReadRef = useRef(onRead);
   onReadRef.current = onRead;
   const [attempt, setAttempt] = useState(0);
+  const previousRead = useRef<{ key?: string; attempt: number } | null>(null);
   const key = filePath ? `${filePath}\0${revision}` : undefined;
   const [state, setState] = useState<{ key?: string; metadata: MediaMetadata | null; loading: boolean }>({ metadata: null, loading: false });
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
@@ -13,7 +15,9 @@ export function useFileMetadata(filePath?: string, onRead?: (metadata: MediaMeta
     if (!filePath) return;
     let active = true;
     setState((current) => ({ key, metadata: current.key === key ? current.metadata : null, loading: true }));
-    void window.photography.getMetadata(filePath).then((metadata) => {
+    const request = requestMetadata(filePath, previousRead.current?.key === key && previousRead.current?.attempt !== attempt);
+    previousRead.current = { key, attempt };
+    void request.promise.then((metadata) => {
       if (active) {
         setState((current) => ({ key, metadata: retainMetadataOnFailure(metadata, current.key === key ? current.metadata : null), loading: false }));
         onReadRef.current?.(metadata);
@@ -24,7 +28,7 @@ export function useFileMetadata(filePath?: string, onRead?: (metadata: MediaMeta
         onReadRef.current?.(metadataReadFailure(filePath, null, error));
       }
     });
-    return () => { active = false; };
+    return () => { active = false; request.cancel(); };
   }, [filePath, revision, attempt]);
   return {
     metadata: state.key === key ? state.metadata : null,

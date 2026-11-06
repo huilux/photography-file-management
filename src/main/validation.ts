@@ -144,7 +144,7 @@ export const thumbnailRequestSchema = z
   })
   .strict();
 
-export const metadataRequestSchema = z.object({ path: absolutePathSchema }).strict();
+export const metadataRequestSchema = z.object({ path: absolutePathSchema, requestId: z.string().uuid().optional(), refresh: z.boolean().optional() }).strict();
 
 export const detectExtensionsSchema = z
   .object({

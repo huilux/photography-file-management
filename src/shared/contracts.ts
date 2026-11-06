@@ -713,7 +713,8 @@ export interface PhotographyApi {
   listTaskReports(): Promise<TaskReportList>;
   getTaskReport(id: string): Promise<TaskReport>;
   exportTaskReport(id: string): Promise<string | null>;
-  getMetadata(path: string): Promise<MediaMetadata>;
+  getMetadata(path: string, requestId?: string, refresh?: boolean): Promise<MediaMetadata>;
+  cancelMetadata(requestId: string): Promise<void>;
   auditTimelapse(request: TimelapseAuditRequest): Promise<TimelapseAuditReport>;
   cancelTimelapseAudit(id: string): Promise<void>;
   onTimelapseAuditProgress(listener: (progress: TimelapseAuditProgress) => void): () => void;

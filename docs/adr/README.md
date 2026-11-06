@@ -18,3 +18,4 @@ ADR 记录决策原因与代价，当前行为以[功能规格](../functional-sp
 | [0012](0012-incremental-classification-recovery.md) | 归类计划快照与增量恢复日志 | 已接受 |
 | [0013](0013-cancellable-preparation-tasks.md) | 可取消的计划检查与目录预扫描 | 已接受 |
 | [0014](0014-stoppable-batch-cleanup.md) | 批量清理按素材组停止，保留完成前缀 | 已接受 |
+| [0015](0015-shared-metadata-readers.md) | 共享且可取消的元数据读取 | 已接受 |

@@ -1,3 +1,5 @@
+import { requestMetadata } from '../lib/metadata-request';
+import { shareRead, type SharedRead } from '../../shared/shared-read';
 import {
   ArrowDown,
   ArrowUp,
@@ -221,10 +223,12 @@ export function BrowserWorkspace({
   const metadataRequests = useRef<{
     listing: DirectoryListing | null;
     pending: Map<string, Promise<MediaMetadata>>;
+    reads: Map<Promise<MediaMetadata>, SharedRead<MediaMetadata>>;
+    refresh: Set<string>;
     recent: Map<string, MediaMetadata>;
     superseded: Map<string, { latest?: MediaMetadata; readers: Set<Promise<MediaMetadata>> }>;
   }>({
-    listing: null, pending: new Map(), recent: new Map(), superseded: new Map(),
+    listing: null, pending: new Map(), reads: new Map(), refresh: new Set(), recent: new Map(), superseded: new Map(),
   });
   const navigationGeneration = useRef(0);
   const sortGeneration = useRef(0);
@@ -266,9 +270,10 @@ export function BrowserWorkspace({
     }
   }
 
-  const getCachedMetadata = useCallback((filePath: string, currentListing: DirectoryListing) => {
+  const getCachedMetadata = useCallback((filePath: string, currentListing: DirectoryListing, signal: AbortSignal) => {
+    signal.throwIfAborted();
     if (metadataRequests.current.listing !== currentListing) {
-      metadataRequests.current = { listing: currentListing, pending: new Map(), recent: new Map(), superseded: new Map() };
+      metadataRequests.current = { listing: currentListing, pending: new Map(), reads: new Map(), refresh: new Set(), recent: new Map(), superseded: new Map() };
     }
     const cache = metadataRequests.current;
     const recent = cache.recent.get(filePath);
@@ -289,7 +294,8 @@ export function BrowserWorkspace({
         }
         return result;
       };
-      request = window.photography.getMetadata(filePath).then((details) => {
+      const read = requestMetadata(filePath, cache.refresh.delete(filePath));
+      request = read.promise.then((details) => {
         if (metadataRequests.current === cache) {
           if (cache.pending.get(filePath) !== request) return supersedingResult();
           const superseded = cache.superseded.get(filePath);
@@ -311,9 +317,16 @@ export function BrowserWorkspace({
         }
         throw error;
       });
-      cache.pending.set(filePath, request);
+      const current = request;
+      const shared = shareRead(current, () => {
+        if (cache.pending.get(filePath) === current) cache.pending.delete(filePath);
+        read.cancel();
+      });
+      cache.reads.set(current, shared);
+      void current.then(() => cache.reads.delete(current), () => cache.reads.delete(current));
+      cache.pending.set(filePath, current);
     }
-    return request;
+    return cache.reads.get(request)!.read(signal);
   }, []);
 
   function supersedeMetadataRequest(filePath: string, latest?: MediaMetadata) {
@@ -462,7 +475,8 @@ export function BrowserWorkspace({
     setMetadataLoading(true);
     let active = true;
     const generation = ++metadataReadGeneration.current;
-    void getCachedMetadata(selectedPath, listing)
+    const controller = new AbortController();
+    void getCachedMetadata(selectedPath, listing, controller.signal)
       .then((value) => {
         if (active && generation === metadataReadGeneration.current) applyMetadataResult(value);
       })
@@ -473,7 +487,7 @@ export function BrowserWorkspace({
         }
       });
     return () => {
-      active = false;
+      active = false; controller.abort();
     };
   }, [getCachedMetadata, listing, selectedPath, metadataAttempt]);
 
@@ -525,6 +539,7 @@ export function BrowserWorkspace({
     if (!listing || !selectedPath || metadataLoading) return;
     if (metadataRequests.current.listing === listing) metadataRequests.current.recent.delete(selectedPath);
     supersedeMetadataRequest(selectedPath);
+    metadataRequests.current.refresh.add(selectedPath);
     setMetadataAttempt((current) => current + 1);
   }
 
@@ -533,7 +548,7 @@ export function BrowserWorkspace({
       setCaptureLoading(false);
       return;
     }
-    let active = true;
+    let active = true; const controller = new AbortController();
     let cursor = 0;
     if (captureCache.current.listing !== listing) {
       captureCache.current = { listing, values: {}, complete: false };
@@ -546,7 +561,7 @@ export function BrowserWorkspace({
         const file = listing.files[cursor++];
         if (file.path in values) continue;
         try {
-          const details = await getCachedMetadata(file.path, listing);
+          const details = await getCachedMetadata(file.path, listing, controller.signal);
           if (!(file.path in values)) values[file.path] = captureTimestamp(details);
         } catch {
           if (!(file.path in values)) values[file.path] = null;
@@ -560,7 +575,7 @@ export function BrowserWorkspace({
         setCaptureLoading(false);
       }
     });
-    return () => { active = false; };
+    return () => { active = false; controller.abort(); };
   }, [getCachedMetadata, listing, sortField]);
 
   useEffect(() => {
@@ -572,7 +587,7 @@ export function BrowserWorkspace({
       setMetadataFilterProgress(null);
       return;
     }
-    let active = true;
+    let active = true; const controller = new AbortController();
     let cursor = 0;
     const retry = filterRetry.current?.listing === listing && filterRetry.current.query === query ? filterRetry.current : null;
     filterRetry.current = null;
@@ -597,7 +612,7 @@ export function BrowserWorkspace({
       while (active && cursor < files.length) {
         const file = files[cursor++];
         try {
-          const details = await getCachedMetadata(file.path, listing);
+          const details = await getCachedMetadata(file.path, listing, controller.signal);
           if (!active) return;
           accept(updates.values.get(file.path) ?? details);
         } catch (error) {
@@ -625,7 +640,7 @@ export function BrowserWorkspace({
         setCaptureTimes({ ...captureCache.current.values });
       }
     });
-    return () => { active = false; if (filterReadUpdates.current === updates) filterReadUpdates.current = null; };
+    return () => { active = false; controller.abort(); if (filterReadUpdates.current === updates) filterReadUpdates.current = null; };
   }, [getCachedMetadata, listing, metadataQuery, metadataFilterAttempt]);
 
   function retryIncompleteFilter() {

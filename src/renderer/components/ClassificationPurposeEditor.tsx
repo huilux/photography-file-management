@@ -1,3 +1,4 @@
+import { requestMetadata } from '../lib/metadata-request';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { BrowserFile, ClassificationExclusion, ClassificationAssignment, ClassificationFileSortField, ClassificationPurpose, ClassificationPurposeConfig, SortDirection, TimeLapseGroup } from '../../shared/contracts';
@@ -98,6 +99,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   useEffect(() => {
     if (sort !== 'capture' || !loaded || !showFiles) { setReadingTimes(false); captureBusy.current = false; captureRetryPaths.current = null; return; }
     let active = true; let index = 0;
+    const requests = new Set<ReturnType<typeof requestMetadata>>();
     const values: Record<string, number | null> = { ...times };
     const errors = { ...captureErrors };
     const retryPaths = captureRetryPaths.current;
@@ -121,7 +123,9 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
       while (active && index < pending.length) {
         const file = pending[index++];
         try {
-          const metadata = await window.photography.getMetadata(file.path);
+          const request = requestMetadata(file.path, Boolean(retryPaths)); requests.add(request);
+          let metadata;
+          try { metadata = await request.promise; } finally { requests.delete(request); }
           if (!active) return;
           const raw = metadata.summary.find((item) => item.label === '拍摄时间')?.value;
           const value = raw ? new Date(raw.replace(/^(\d{4}):(\d{2}):(\d{2})/u, '$1-$2-$3')).getTime() : NaN;
@@ -155,7 +159,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
         if (!retryPaths) { setPage(0); anchor.current = undefined; }
       }
     });
-    return () => { active = false; captureBusy.current = false; };
+    return () => { active = false; captureBusy.current = false; for (const request of requests) request.cancel(); };
   }, [sort, listing, loaded, showFiles, times, cache, captureAttempt]);
 
   const failedCapturePaths = listing.filter((file) => file.path in captureErrors).map((file) => file.path);

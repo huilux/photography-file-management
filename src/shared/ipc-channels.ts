@@ -21,6 +21,7 @@ export const IPC = {
   taskReportGet: 'reports:get',
   taskReportExport: 'reports:export',
   mediaMetadata: 'media:metadata',
+  mediaMetadataCancel: 'media:metadata-cancel',
   timelapseAudit: 'timelapse:audit',
   timelapseCancel: 'timelapse:cancel',
   timelapseProgress: 'timelapse:progress',
