@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { ReconcileService } from '../src/main/services/reconcile';
 import { FileOperationLock } from '../src/main/services/file-operation-lock';
+import { readDirectFiles } from '../src/main/services/filesystem';
 
 const temporaryDirectories: string[] = [];
 
@@ -43,6 +44,60 @@ afterEach(async () => {
 });
 
 describe('ReconcileService deletion plans', () => {
+  test.each(['RAW 接管', '新增歧义', '新增附属', '附属消失'])('清理前发现%s时保留整个素材组', async change => {
+    const directoryA = await makeTemporaryDirectory('ownership-a');
+    const directoryB = await makeTemporaryDirectory('ownership-b');
+    const media = await writeFixture(directoryA, 'SHOOT.JPG');
+    const sidecar = await writeFixture(directoryA, 'SHOOT.xmp', 'editing metadata');
+    const service = new ReconcileService();
+    const plan = await service.reconcile({ directoryA, directoryB, extensionsA: ['JPG'], extensionsB: ['RW2'], sidecarExtensions: ['XMP'] });
+    if (change === 'RAW 接管') await writeFixture(directoryA, 'SHOOT.RW2');
+    if (change === '新增歧义') await writeFixture(directoryA, 'SHOOT.JPEG');
+    if (change === '新增附属') await writeFixture(directoryA, 'SHOOT.JPG.xmp');
+    if (change === '附属消失') await fs.rm(sidecar);
+    const spy = await createTrashSpy();
+    const result = await service.delete({ planId: plan.planId, paths: [media], mode: 'permanent' }, spy.trashFile);
+    expect(result).toEqual({ deletedPaths: [], failures: [{ path: media, reason: expect.stringContaining('归属') }] });
+    expect(spy.trashed).toEqual([]);
+    expect(await fs.readFile(media, 'utf8')).toBe('SHOOT.JPG');
+    if (change !== '附属消失') expect(await fs.readFile(sidecar, 'utf8')).toBe('editing metadata');
+  });
+
+  test('清理前目录读取不完整时保留主体与附属，其他目录仍可清理', async () => {
+    const directoryA = await makeTemporaryDirectory('unreadable-a');
+    const directoryB = await makeTemporaryDirectory('unreadable-b');
+    const media = await writeFixture(directoryA, 'SHOOT.JPG');
+    const sidecar = await writeFixture(directoryA, 'SHOOT.xmp');
+    const other = await writeFixture(directoryB, 'OTHER.RW2');
+    let incomplete = false;
+    const service = new ReconcileService(new FileOperationLock(), async (directory, extensions) => {
+      const scan = await readDirectFiles(directory, extensions);
+      return incomplete && directory === directoryA ? { ...scan, warnings: [{ path: sidecar, reason: 'unreadable' }] } : scan;
+    });
+    const plan = await service.reconcile({ directoryA, directoryB, extensionsA: ['JPG'], extensionsB: ['RW2'], sidecarExtensions: ['XMP'] });
+    incomplete = true;
+    const spy = await createTrashSpy();
+    const result = await service.delete({ planId: plan.planId, paths: [media, other] }, spy.trashFile);
+    expect(result.deletedPaths).toEqual([other]);
+    expect(result.failures).toEqual([{ path: media, reason: expect.stringContaining('不完整') }]);
+    expect(await fs.readFile(sidecar, 'utf8')).toBe('SHOOT.xmp');
+    expect(await fs.readFile(media, 'utf8')).toBe('SHOOT.JPG');
+  });
+
+  test('批次内先固定归属，不因删除其他候选而接管原本有歧义的附属文件', async () => {
+    const directoryA = await makeTemporaryDirectory('batch-a');
+    const directoryB = await makeTemporaryDirectory('batch-b');
+    const jpg = await writeFixture(directoryA, 'SHOOT.JPG');
+    const jpeg = await writeFixture(directoryA, 'SHOOT.JPEG');
+    const sidecar = await writeFixture(directoryA, 'SHOOT.xmp');
+    const service = new ReconcileService();
+    const plan = await service.reconcile({ directoryA, directoryB, extensionsA: ['JPG', 'JPEG'], extensionsB: ['RW2'], sidecarExtensions: ['XMP'] });
+    const spy = await createTrashSpy();
+    const result = await service.delete({ planId: plan.planId, paths: [jpg, jpeg] }, spy.trashFile);
+    expect(result).toEqual({ deletedPaths: [jpg, jpeg], failures: [] });
+    expect(await fs.readFile(sidecar, 'utf8')).toBe('SHOOT.xmp');
+  });
+
   test('目录扫描不完整时不签发可执行的删除计划', async () => {
     const directoryA = await makeTemporaryDirectory('warning-a');
     const directoryB = await makeTemporaryDirectory('warning-b');

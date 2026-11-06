@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type {
   FileDescriptor,
   ReconcileDeleteRequest,
@@ -20,16 +21,23 @@ import {
   readDirectFiles,
 } from './filesystem';
 import { FileOperationLock } from './file-operation-lock';
-import { matchSidecars } from './sidecars';
+import { matchSidecars, type SidecarOwnership } from './sidecars';
 
 interface PreparedReconcilePlan {
+  sidecarExtensions: string[];
   files: Map<
     string,
     {
       file: FileDescriptor;
       sidecars: FileDescriptor[];
+      possibleSidecars: FileDescriptor[];
     }
   >;
+}
+
+function samePaths(left: readonly FileDescriptor[], right: readonly FileDescriptor[]): boolean {
+  const paths = new Set(left.map(file => file.path));
+  return left.length === right.length && right.every(file => paths.has(file.path));
 }
 
 function groupByStem(
@@ -131,23 +139,27 @@ export class ReconcileService {
     const filesB = scanB.files;
     const planId = randomUUID();
     const result = resultFromFiles(request, filesA, filesB, planId);
-    const attachedA = matchSidecars(filesA, request.sidecarExtensions).attached;
-    const attachedB = matchSidecars(filesB, request.sidecarExtensions).attached;
+    const ownershipA = matchSidecars(filesA, request.sidecarExtensions);
+    const ownershipB = matchSidecars(filesB, request.sidecarExtensions);
     const files = new Map(
       result.rows
         .filter((row) => row.status !== 'matched')
         .flatMap((row) => [...row.filesA, ...row.filesB])
-        .map((file) => [
-          file.path,
-          {
-            file,
-            sidecars: (isDirectChild(request.directoryA, file.path) ? attachedA : attachedB)
-              .get(file.path) ?? [],
-          },
-        ] as const),
+        .map((file) => {
+          const ownership = isDirectChild(request.directoryA, file.path) ? ownershipA : ownershipB;
+          return [
+            file.path,
+            {
+              file,
+              sidecars: ownership.attached.get(file.path) ?? [],
+              possibleSidecars: ownership.ambiguous.get(file.path) ?? [],
+            },
+          ] as const;
+        }),
     );
     this.preparedPlans.set(planId, {
       files,
+      sidecarExtensions: [...request.sidecarExtensions],
     });
     return result;
   }
@@ -168,6 +180,8 @@ export class ReconcileService {
       }
 
       const failures: ReconcileDeleteResult['failures'] = [];
+      // Freeze ownership before any deletion so this batch cannot claim newly orphaned sidecars.
+      const ownershipByDirectory = new Map<string, SidecarOwnership | Error>();
       const authorized = [] as Array<{
         file: FileDescriptor;
         sidecars: FileDescriptor[];
@@ -179,6 +193,22 @@ export class ReconcileService {
           continue;
         }
         try {
+          const directory = path.dirname(filePath);
+          if (!ownershipByDirectory.has(directory)) {
+            try {
+              const scan = await this.readDirectory(directory, plan.sidecarExtensions);
+              if (scan.warnings.length) throw new Error('目录读取不完整，请重新对账');
+              ownershipByDirectory.set(directory, matchSidecars(scan.files, plan.sidecarExtensions));
+            } catch (error) {
+              ownershipByDirectory.set(directory, error instanceof Error ? error : new Error(String(error)));
+            }
+          }
+          const ownership = ownershipByDirectory.get(directory)!;
+          if (ownership instanceof Error) throw ownership;
+          if (!samePaths(planned.sidecars, ownership.attached.get(filePath) ?? [])
+            || !samePaths(planned.possibleSidecars, ownership.ambiguous.get(filePath) ?? [])) {
+            throw new Error('附属文件归属在对账后发生变化，请重新对账');
+          }
           const current = await assertRealFile(filePath);
           if (!identitiesEqual(identityFromStats(current), planned.file.identity)) {
             failures.push({ path: filePath, reason: '文件在对账后发生变化，请重新对账' });
