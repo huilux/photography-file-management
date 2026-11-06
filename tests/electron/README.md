@@ -1,0 +1,49 @@
+# 原生 Electron 工作台回归
+
+这些脚本是手动发起的集成检查，不属于 Vitest 的 jsdom 测试。需要 Linux、Python 3、已安装的 `agent-browser` CLI，以及可用显示环境或 Xvfb。
+
+先执行 `npm run package` 生成生产资源，再在一个终端运行：
+
+```sh
+xvfb-run -a node_modules/.bin/electron tests/electron/workbench-harness.cjs
+```
+
+已有可用的 X11 显示时，可直接运行 Electron 命令。`prepare-workbench-fixture.cjs` 在 Electron 启动前生成全新的 `/tmp/photography-workbench-qa-*`，包含隔离设置、600 张带 EXIF 的示例图片，以及对账、导入、归类、查重和混合格式夹具。不会读取或修改用户偏好与素材。`PHOTO_QA_SAMPLE=/absolute/sample.jpg` 可指定只读样例图片，脚本仅把其字节复制进临时目录；混合格式中的一秒视频需要 `/usr/bin/ffmpeg`。
+
+在另一个终端运行：
+
+```sh
+python3 tests/electron/check-workbench.py /tmp/photography-workbench-results
+```
+
+检查覆盖六工作区的快捷键、1440×900 / 1280×800 深浅主题、axe 明确违规、125% / 150% 缩放、连续十二轮缩略图/检查器/窗口重排，以及真实 IPC 生成的导入冲突计划与固定操作栏。导入只扫描与生成计划，不执行复制；已有不同目标必须阻止最终确认。
+
+另外可运行以下检查，各脚本分别保存 JSON 与实际原生截图：
+
+```sh
+python3 tests/electron/check-viewer.py /tmp/photography-viewer-results
+python3 tests/electron/check-workflows.py /tmp/photography-workflow-results
+python3 tests/electron/check-auxiliary.py viewer /tmp/photography-auxiliary-viewer
+```
+
+`check-viewer.py` 验证长 EXIF 字段几何、字段搜索、空结果、滚动固定搜索、原图模式、换图焦点及胶片条。`check-workflows.py` 必须连接新启动的隔离环境：它实际复制四个合成文件、执行归类及撤销，并核对来源和恢复后的字节、路径与 mtime；对账和查重仅检查及取消清理，不删除文件。`check-auxiliary.py viewer` 检查视频解码、损坏 RAW、未知格式、应用选择、2/3/4 图和大量体检报告。应用选择只检索和取消，不启动外部应用或保存关联。
+
+恢复检查须先关闭旧测试窗口，并以相应变量重新启动环境，再运行匹配的检查模式。例如：
+
+```sh
+PHOTO_QA_RECOVERY=classification xvfb-run -a node_modules/.bin/electron tests/electron/workbench-harness.cjs
+# 另一终端
+python3 tests/electron/check-auxiliary.py classification /tmp/photography-recovery-classification
+```
+
+可用模式为 `classification`、`import`、`settings`。前两者重试并放弃合成的损坏记录；设置模式核对备份字节后恢复默认值。脚本拒绝非 `/tmp/photography-workbench-qa-*` 环境。恢复页没有主题按钮，辅助检查直接切换根主题属性以验证同一套深浅令牌，随后还原；不把这种样式检查等同于偏好保存验证。
+
+端口默认 CDP 9229、原生尺寸与截图服务 9230；需要更换时，两个终端使用相同的 `PHOTO_QA_CDP_PORT` 和 `PHOTO_QA_HTTP_PORT`。所有服务只用于隔离测试，运行后关闭测试窗口即可结束 Electron 与截图服务。结果保留 JSON 和截图；失败检查会返回非零退出码。axe 的 `incomplete` 仍需人工复核，零明确违规不等于完整无障碍认证。
+
+拍摄参数与目录树效率的专门检查使用包含快门、光圈和 ISO 的样例，以及带直接素材和嵌套目录的中文文件夹。连接新启动的普通隔离环境运行：
+
+```sh
+python3 tests/electron/check-viewing-tree.py /tmp/photography-viewing-tree
+```
+
+该检查不复制、归类或清理文件；验证未打开目录的数量、名称单击/双击、树方向键、单图双击/旋转/焦点，以及浏览、四图、导入和对账的共享参数条。两种尺寸与深浅主题保存原生截图和 axe 结果；主题样式直接切换根属性，偏好保存另由现有测试覆盖。

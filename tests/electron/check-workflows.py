@@ -1,0 +1,70 @@
+"""Opt-in real workflows on fresh synthetic workbench-harness fixtures only."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+output=Path(sys.argv[1] if len(sys.argv)>1 else '/tmp/photography-workflow-results');output.mkdir(parents=True,exist_ok=True)
+session=f'workflow-qa-{os.getpid()}'
+port=os.environ.get('PHOTO_QA_CDP_PORT','9229');http_port=os.environ.get('PHOTO_QA_HTTP_PORT','9230')
+checks=[]
+def native(route,**args):return urllib.request.urlopen(f'http://127.0.0.1:{http_port}/{route}?'+urllib.parse.urlencode(args),timeout=15).read()
+fixture=json.loads(native('fixture'));root=Path(fixture['root'])
+assert root.name.startswith('photography-workbench-qa-') and root.parent==Path('/tmp'), 'Only isolated synthetic fixtures are allowed'
+paths={name:Path(value) for name,value in fixture['paths'].items()}
+assert not any(paths['import-empty-target'].iterdir()), 'Restart the fixture harness before this workflow run'
+def cli(*args):
+ p=subprocess.run(['agent-browser','--session',session,'--cdp',port,*args],capture_output=True,text=True,timeout=30)
+ if p.returncode:raise RuntimeError(p.stderr or p.stdout)
+ return p.stdout
+def js(code):return json.loads(cli('eval',code))
+def check(name,value):
+ checks.append({'check':name,'passed':bool(value)});(output/'checks.json').write_text(json.dumps(checks,ensure_ascii=False,indent=2)+'\n');assert value,name;print(name,'passed',flush=True)
+def click(text):
+ js('(()=>{const e=[...document.querySelectorAll("button")].find(e=>e.textContent.trim()==='+json.dumps(text)+');if(!e||e.disabled)throw new Error("Unavailable button");e.click();return true})()')
+def waitfor(code):
+ for _ in range(60):
+  if js(code):return
+  time.sleep(.1)
+ raise AssertionError('Timed out: '+code)
+def choose(name,selector):native('choose',fixture=name);cli('click',selector);time.sleep(.2)
+def inspect(name):
+ for width,height in [(1440,900),(1280,800)]:
+  native('size',width=width,height=height)
+  check(f'{name} {width} 无横向溢出',js('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'))
+ (output/f'{name}.png').write_bytes(native('capture',width=1280,height=800))
+ audit=json.loads(cli('a11y','--json'))['data'];(output/f'{name}-a11y.json').write_text(json.dumps(audit,ensure_ascii=False,indent=2)+'\n')
+ check(f'{name} axe 明确违规为零',audit['counts']['violations']==0)
+def manifest(directory):return {str(p.relative_to(directory)):(hashlib.sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in directory.rglob('*') if p.is_file()}
+
+cli('press','Alt+1');choose('reconcile-a','[aria-label="选择目录 A"]');choose('reconcile-b','[aria-label="选择目录 B"]')
+js("[...document.querySelectorAll('[aria-label*=\"参与\"]')].filter(e=>e.getAttribute('aria-pressed')!=='true').forEach(e=>e.click());true")
+click('开始对账');waitfor("document.querySelectorAll('.diff-row').length===3")
+check('对账实际展示两侧差异与命名冲突',js("document.querySelectorAll('.diff-row--conflict').length===1&&document.querySelectorAll('.diff-row--only-a').length===1&&document.querySelectorAll('.diff-row--only-b').length===1"));inspect('reconcile-results')
+click('全部');js("document.querySelector('.diff-row--matched .diff-file').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));true")
+waitfor("!!document.querySelector('.preview-overlay')");check('对账双图隔离背景',js("document.querySelector('.sidebar').inert"));inspect('reconcile-viewer');cli('press','Escape')
+cli('press','Alt+3');choose('import-source','[aria-label="选择素材来源 · 只读"]');choose('import-empty-target','[aria-label="选择拍摄批次目录 · 电脑"]');click('开始扫描');waitfor("!!document.querySelector('[aria-label=\"选择文件夹 来源根目录\"]')")
+cli('click','[aria-label="选择文件夹 来源根目录"]');inspect('import-selection');click('检查复制计划');waitfor("!!document.querySelector('.import-plan')");inspect('import-plan')
+before=manifest(paths['import-source']);click('最终确认');click('复制 4 个文件');waitfor("!!document.querySelector('.import-result')")
+check('复制后来源内容及修改时间不变',manifest(paths['import-source'])==before)
+check('四个副本字节一致',all((paths['import-empty-target']/name).read_bytes()==(paths['import-source']/name).read_bytes() for name in before));inspect('import-result')
+cli('press','Alt+4');native('choose',fixture='classification');click('选择素材目录');waitfor("!!document.querySelector('.classification-purpose-layout')")
+inspect('classification-source')
+check('归类当前目录和下一步常驻',js("(()=>{const a=document.querySelector('.classification-source>.stage-actions').getBoundingClientRect(),p=document.querySelector('.classification-purpose-layout').getBoundingClientRect(),h=document.querySelector('.classification-source>.path-picker').getBoundingClientRect();return a.bottom<=innerHeight+1&&p.bottom<=a.top+1&&h.top>=48&&h.bottom<=p.top+1})()"))
+before=manifest(paths['classification']);click('配置归类规则');click('生成可编辑的建议');click('检查移动计划');waitfor("document.body.textContent.includes('确认并开始归类')");inspect('classification-plan')
+click('确认并开始归类');cli('press','Escape');check('归类确认取消不移动文件',manifest(paths['classification'])==before)
+click('确认并开始归类');click('移动 2 个文件');waitfor("document.body.textContent.includes('归类完成')");inspect('classification-result')
+click('撤销本次归类');click('检查并撤销');waitfor("document.body.textContent.includes('撤销完成')||document.body.textContent.includes('已撤销')")
+check('撤销完整恢复路径内容和修改时间',manifest(paths['classification'])==before)
+cli('press','Alt+5');choose('duplicates','[aria-label="选择扫描目录（包含子目录）"]');click('开始扫描');waitfor("document.querySelectorAll('[aria-label^=\"选择清理 /\"]').length===2");inspect('duplicates-results')
+click('勾选待清理副本');check('保留带附属文件的副本',js("document.querySelector('[aria-label$=\"/a/COPY.JPG\"]').checked&&!document.querySelector('[aria-label$=\"/b/COPY.JPG\"]').checked"))
+click('移入回收站');cli('press','Escape');check('取消重复清理保留两份',(paths['duplicates']/'a/COPY.JPG').exists() and (paths['duplicates']/'b/COPY.JPG').exists())
+cli('press','Alt+6');inspect('settings-defaults');cli('fill','.classification-default-rules__row input','JPG');check('设置显示未保存状态',js("document.querySelector('.settings-save-bar').textContent.includes('未保存')"))
+check('设置保存栏在视口内',js("document.querySelector('.settings-save-bar').getBoundingClientRect().bottom<=innerHeight+1"))
+click('恢复归类默认值');js("document.querySelectorAll('.settings-sidebar button')[1].click();true")
+cli('fill','[aria-label="新增附属文件后缀"]','.cos,COS');click('添加');check('附属后缀去重',js("document.querySelectorAll('[aria-label=\"删除 COS\"]').length===1"));click('保存更改');waitfor("document.body.textContent.includes('附属文件后缀已保存')");inspect('settings-sidecars')

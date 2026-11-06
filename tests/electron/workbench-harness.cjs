@@ -1,0 +1,58 @@
+// Opt-in native UI harness. Run with Electron after `npm run package`.
+const { app, BrowserWindow, dialog } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const http = require('node:http');
+const { execFileSync } = require('node:child_process');
+const repo = path.resolve(__dirname, '../..');
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'photography-workbench-qa-'));
+const photos = path.join(fixture, 'photos');
+const userData = path.join(fixture, 'userdata');
+const choices = [];
+const importSource = path.join(fixture, 'import-source'), importDestination = path.join(fixture, 'import-destination');
+const namedFixtures = Object.fromEntries(['reconcile-a','reconcile-b','classification','duplicates','mixed-media','import-empty-target'].map(name => [name,path.join(fixture,name)]));
+Object.assign(namedFixtures, { photos, 'import-source': importSource, 'import-destination': importDestination });
+fs.mkdirSync(photos); fs.mkdirSync(userData);
+fs.mkdirSync(importSource); fs.mkdirSync(importDestination);
+dialog.showOpenDialog = async () => choices.length ? { canceled: false, filePaths: [choices.shift()] } : { canceled: true, filePaths: [] };
+app.setPath('userData', userData);
+app.commandLine.appendSwitch('disable-gpu');
+app.commandLine.appendSwitch('ozone-platform', 'x11');
+app.commandLine.appendSwitch('remote-debugging-port', process.env.PHOTO_QA_CDP_PORT || '9229');
+app.on('browser-window-created', (_event, window) => window.webContents.setBackgroundThrottling(false));
+
+(async () => {
+  execFileSync('node', [path.join(__dirname, 'prepare-workbench-fixture.cjs'), fixture], { stdio: 'inherit' });
+  require(path.join(repo, '.vite/build/main.js'));
+  await app.whenReady();
+  const server = http.createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url, 'http://127.0.0.1');
+      const window = BrowserWindow.getAllWindows()[0];
+      if (!window) throw new Error('Window not ready');
+      if (url.pathname === '/fixture') { response.setHeader('Content-Type','application/json');response.end(JSON.stringify({root:fixture,paths:namedFixtures}));return; }
+      if (url.pathname === '/choose') {
+        const named = url.searchParams.get('fixture');
+        if (!Object.hasOwn(namedFixtures,named)) throw new Error('Invalid fixture');
+        choices.push(namedFixtures[named]); response.end('queued'); return;
+      }
+      if (url.pathname === '/zoom') {
+        const factor = Number(url.searchParams.get('factor'));
+        if (factor < 1 || factor > 1.5 || !Number.isFinite(factor)) throw new Error('Invalid zoom');
+        window.webContents.setZoomFactor(factor); response.end('ok'); return;
+      }
+      const width = Number(url.searchParams.get('width') || 1280), height = Number(url.searchParams.get('height') || 800);
+      if (width < 1080 || width > 1920 || height < 680 || height > 1200 || !Number.isFinite(width + height)) throw new Error('Invalid size');
+      window.setContentSize(width, height);
+      await new Promise(resolve => setTimeout(resolve, 250));
+      if (url.pathname === '/size') { response.end(JSON.stringify(window.getContentSize())); return; }
+      if (url.pathname !== '/capture') { response.statusCode = 404; response.end(); return; }
+      const screenshot = await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+      response.setHeader('Content-Type', 'image/png'); response.end(screenshot.toPNG());
+    } catch (error) { response.statusCode = 500; response.end(String(error)); }
+  });
+  server.listen(Number(process.env.PHOTO_QA_HTTP_PORT || 9230), '127.0.0.1');
+  app.on('will-quit', () => server.close());
+  console.log(`Isolated UI fixture: ${fixture}`);
+})().catch(error => { console.error(error); app.exit(1); });
