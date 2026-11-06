@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 const electronMocks = vi.hoisted(() => ({ showMessageBox: vi.fn() }));
 vi.mock('electron', () => ({
-  app: { enableSandbox: vi.fn(), on: vi.fn(), whenReady: vi.fn(() => new Promise<void>(() => undefined)) },
+  app: { enableSandbox: vi.fn(), requestSingleInstanceLock: vi.fn(() => true), on: vi.fn(), whenReady: vi.fn(() => new Promise<void>(() => undefined)) },
   BrowserWindow: class {}, dialog: { showMessageBox: electronMocks.showMessageBox },
   ipcMain: { handle: vi.fn() }, session: { defaultSession: {} }, protocol: { registerSchemesAsPrivileged: vi.fn() },
 }));

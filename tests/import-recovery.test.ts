@@ -22,6 +22,7 @@ const electronMocks = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: {
     enableSandbox: vi.fn(),
+    requestSingleInstanceLock: vi.fn(() => true),
     on: vi.fn(),
     whenReady: vi.fn(() => new Promise<void>(() => undefined)),
   },

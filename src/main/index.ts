@@ -23,6 +23,9 @@ import { registerTimelapseAudit } from './timelapse-audit-ipc';
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([VIDEO_SCHEME, ORIGINAL_SCHEME].map((scheme) => ({ scheme, privileges: { standard: true, secure: true, stream: true } })));
 
+const primaryInstance = app.requestSingleInstanceLock();
+if (!primaryInstance) app.quit();
+
 let mainWindow: BrowserWindow | null = null;
 const videoPlayback = new VideoPlaybackService();
 const originalImages = new OriginalImageService();
@@ -119,51 +122,60 @@ function createWindow(importService: ImportService, classification: Classificati
   });
 }
 
-app.whenReady().then(() => {
-  installViewerPermissions(session.defaultSession, () => mainWindow);
-
-  const storageDirectory = app.getPath('userData');
-  const fileOperationLock = new FileOperationLock({
-    classification: () => classificationService.assertNoPendingRecovery(),
-    importer: () => importService.assertNoPendingRecovery(),
+if (primaryInstance) {
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
   });
-  registerWindowUnloadGuard(fileOperationLock);
-  registerVideoPlayback(() => mainWindow, videoPlayback);
-  registerOriginalImage(() => mainWindow, originalImages);
-  registerTimelapseAudit(() => mainWindow, timelapseAudit);
-  const thumbnailQueue = createThumbnailQueue(
-    Math.max(2, Math.min(8, os.cpus().length - 1)),
-  );
-  const thumbnailCache = createThumbnailCache(
-    path.join(storageDirectory, 'thumbnail-cache'),
-  );
-  const taskReports = new TaskReportStore(storageDirectory, fileOperationLock);
-  const importService = new ImportService(storageDirectory, fileOperationLock, undefined, taskReports);
-  const classificationService = new ClassificationService(storageDirectory, fileOperationLock, taskReports);
-  registerIpcHandlers(
-    () => mainWindow,
-    {
-      preferences: new PreferencesStore(storageDirectory),
-      classification: classificationService,
-      importer: importService,
-      reconcile: new ReconcileService(fileOperationLock),
-      duplicates: new DuplicateService(fileOperationLock),
-      thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
-      thumbnailCache,
-      taskReports,
-    },
-  );
-  createWindow(importService, classificationService);
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow(importService, classificationService);
+  app.whenReady().then(() => {
+    installViewerPermissions(session.defaultSession, () => mainWindow);
+
+    const storageDirectory = app.getPath('userData');
+    const fileOperationLock = new FileOperationLock({
+      classification: () => classificationService.assertNoPendingRecovery(),
+      importer: () => importService.assertNoPendingRecovery(),
+    });
+    registerWindowUnloadGuard(fileOperationLock);
+    registerVideoPlayback(() => mainWindow, videoPlayback);
+    registerOriginalImage(() => mainWindow, originalImages);
+    registerTimelapseAudit(() => mainWindow, timelapseAudit);
+    const thumbnailQueue = createThumbnailQueue(
+      Math.max(2, Math.min(8, os.cpus().length - 1)),
+    );
+    const thumbnailCache = createThumbnailCache(
+      path.join(storageDirectory, 'thumbnail-cache'),
+    );
+    const taskReports = new TaskReportStore(storageDirectory, fileOperationLock);
+    const importService = new ImportService(storageDirectory, fileOperationLock, undefined, taskReports);
+    const classificationService = new ClassificationService(storageDirectory, fileOperationLock, taskReports);
+    registerIpcHandlers(
+      () => mainWindow,
+      {
+        preferences: new PreferencesStore(storageDirectory),
+        classification: classificationService,
+        importer: importService,
+        reconcile: new ReconcileService(fileOperationLock),
+        duplicates: new DuplicateService(fileOperationLock),
+        thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
+        thumbnailCache,
+        taskReports,
+      },
+    );
+    createWindow(importService, classificationService);
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow(importService, classificationService);
+      }
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
     }
   });
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
+}
