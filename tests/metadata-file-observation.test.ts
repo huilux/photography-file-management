@@ -98,3 +98,12 @@ test('an aborted metadata read forwards cancellation to the tool and does not re
   const pending = getMediaMetadata(filePath, controller.signal); await started; controller.abort(new Error('cancel metadata'));
   await expect(pending).rejects.toThrow('cancel metadata');
 });
+
+test.each(['container', 'stream'] as const)('video %s creation time is available to the shared capture parser', async (source) => {
+  const filePath = await fixture('MP4');
+  const tags = { creation_time: '2026-11-06T04:00:00.250000Z' };
+  tool.read.mockResolvedValueOnce({ stdout: JSON.stringify({ streams: [{ codec_type: 'video', ...(source === 'stream' ? { tags } : {}) }],
+    format: source === 'container' ? { tags } : {} }), stderr: '' });
+  const result = await getMediaMetadata(filePath);
+  expect(result.summary).toContainEqual({ group: '视频', label: '拍摄时间', value: tags.creation_time });
+});

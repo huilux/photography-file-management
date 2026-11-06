@@ -1,4 +1,5 @@
 /** @vitest-environment jsdom */
+import type { CaptureTime } from '../src/shared/capture-time';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -26,7 +27,7 @@ async function changeSort(value: string) {
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
 }
-async function render(directory = '/media/mixed', cache = new Map<string, number | null>()) {
+async function render(directory = '/media/mixed', cache = new Map<string, CaptureTime | null>()) {
   await act(async () => root.render(<ClassificationPurposeEditor root="/media" directory={directory}
     selectedFolders={new Set([directory])} sidecarExtensions={[]} assignments={[]} groups={[]}
     config={DEFAULT_PURPOSE_CONFIG} onAssignments={vi.fn()} onGroups={vi.fn()} captureTimeCache={cache} />));
@@ -51,7 +52,7 @@ test.each(['warning', 'rejection'] as const)('capture sorting distinguishes %s f
     }
     return metadata(filePath);
   });
-  const cache = new Map<string, number | null>();
+  const cache = new Map<string, CaptureTime | null>();
   await render('/media/mixed', cache); await changeSort('capture');
   expect(document.querySelector('[aria-label="选择文件 1.JPG"]')?.closest('.purpose-file-card')?.textContent).toContain('拍摄时间读取失败');
   expect(document.querySelector('[aria-label="选择文件 2.JPG"]')?.closest('.purpose-file-card')?.textContent).toContain('无拍摄时间');
@@ -91,7 +92,7 @@ test('retry reads only failed files, keeps selection, and applies recovered capt
 });
 
 test('failed capture reads are retried when the list is reopened while successful missing times are cached', async () => {
-  const cache = new Map<string, number | null>();
+  const cache = new Map<string, CaptureTime | null>();
   vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => filePath === files[0].path ? warning(filePath) : metadata(filePath));
   await render('/media/mixed', cache); await changeSort('capture');
   expect(window.photography.getMetadata).toHaveBeenCalledTimes(3);
@@ -103,7 +104,7 @@ test('failed capture reads are retried when the list is reopened while successfu
 });
 
 test('a late retry from the previous directory cannot change the new directory or cache', async () => {
-  const cache = new Map<string, number | null>();
+  const cache = new Map<string, CaptureTime | null>();
   vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => filePath === files[0].path ? warning(filePath) : metadata(filePath));
   await render('/media/mixed', cache); await changeSort('capture');
   let finish!: (value: MediaMetadata) => void;
@@ -122,7 +123,7 @@ test('a late retry from the previous directory cannot change the new directory o
 });
 
 test('a repeated retry failure keeps its reason and can be retried again', async () => {
-  const cache = new Map<string, number | null>();
+  const cache = new Map<string, CaptureTime | null>();
   vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => filePath === files[0].path ? warning(filePath) : metadata(filePath));
   await render('/media/mixed', cache); await changeSort('capture');
   vi.mocked(window.photography.getMetadata).mockRejectedValueOnce(new Error('介质暂时不可读'));
@@ -136,7 +137,7 @@ test('a repeated retry failure keeps its reason and can be retried again', async
 });
 
 test('capture cache expires when ctime changes even if inode, size and mtime are unchanged', async () => {
-  const cache = new Map<string, number | null>();
+  const cache = new Map<string, CaptureTime | null>();
   vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: [{ ...files[0], ctimeMs: 1 }], warnings: [], directories: [] });
   await render('/media/mixed', cache); await changeSort('capture');
   await act(async () => root.render(null));
@@ -149,7 +150,7 @@ test('capture cache expires when ctime changes even if inode, size and mtime are
 
 test('retry limits concurrent reads and switching sort cancels queued work and late results', async () => {
   const manyFiles = Array.from({ length: 6 }, (_, index) => ({ ...files[0], path: `/media/mixed/${index + 1}.JPG`, name: `${index + 1}.JPG` }));
-  const cache = new Map<string, number | null>();
+  const cache = new Map<string, CaptureTime | null>();
   vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: manyFiles, warnings: [], directories: [] });
   vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => warning(filePath));
   await render('/media/mixed', cache); await changeSort('capture');
@@ -196,4 +197,14 @@ test('a degraded retry retains an available capture time until a successful read
   await act(async () => retryButton()!.click());
   expect(document.querySelector('[aria-label="选择文件 1.JPG"]')?.closest('.purpose-file-card')?.textContent).toContain('无拍摄时间');
   expect(retryButton()).toBeUndefined();
+});
+
+test('classification capture sorting shares strict EXIF parsing with subsecond and timezone support', async () => {
+  vi.mocked(window.photography.getMetadata).mockImplementation(async path => ({ ...metadata(path), fields: Object.entries({
+    'Exif.Photo.DateTimeOriginal': '2026:11:06 12:00:00',
+    'Exif.Photo.SubSecTimeOriginal': path === files[0].path ? '900' : '100',
+    'Exif.Photo.OffsetTimeOriginal': path === files[2].path ? '+09:00' : '+08:00',
+  }).map(([label, value]) => ({ group: 'Exif', label, value })) }));
+  await render(); await changeSort('capture');
+  expect(names()).toEqual(['选择文件 1.JPG', '选择文件 2.JPG', '选择文件 3.JPG']);
 });

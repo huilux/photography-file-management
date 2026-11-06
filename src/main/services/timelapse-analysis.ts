@@ -1,9 +1,10 @@
 import path from 'node:path';
 import type { FileDescriptor, MediaMetadata, TimelapseIssue } from '../../shared/contracts';
 
+import { auditCaptureTime, type CaptureTime } from '../../shared/capture-time';
+export { auditCaptureTime } from '../../shared/capture-time';
+
 export interface AuditObservation { file: FileDescriptor; metadata?: MediaMetadata }
-interface CaptureTime { ms: number; precision: number; basis: 'absolute' | 'local' }
-const value = (metadata: MediaMetadata | undefined, label: string) => metadata?.fields.find(field => field.label === label)?.value;
 const summary = (metadata: MediaMetadata | undefined, label: string) => metadata?.summary.find(field => field.label === label)?.value;
 
 /** Compare common EXIF display forms without treating equivalent fractions as changed settings. */
@@ -20,29 +21,6 @@ function parameterKey(label: string, value: string): string {
     if (Number.isFinite(result) && result > 0) return `number:${result.toPrecision(12)}`;
   }
   return `text:${text}`;
-}
-
-/** EXIF wall time, never host-timezone parsing or filesystem mtime. */
-export function auditCaptureTime(metadata?: MediaMetadata): CaptureTime | null {
-  if (!metadata || metadata.warning) return null;
-  const text = value(metadata, 'Exif.Photo.DateTimeOriginal');
-  const match = text && /^(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?$/u.exec(text.trim());
-  if (!match) return null;
-  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
-  if (year < 1900 || month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return null;
-  let ms = Date.UTC(year, month - 1, day, hour, minute, second);
-  const date = new Date(ms);
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
-  const subseconds = match[7] ?? value(metadata, 'Exif.Photo.SubSecTimeOriginal');
-  if (subseconds && !/^\d{1,9}$/u.test(subseconds)) return null;
-  if (subseconds) ms += Number(`0.${subseconds}`) * 1000;
-  const zone = match[8] ?? value(metadata, 'Exif.Photo.OffsetTimeOriginal');
-  if (zone && zone !== 'Z') {
-    const offset = /^([+-])(\d{2}):(\d{2})$/u.exec(zone);
-    if (!offset || Number(offset[2]) > 14 || Number(offset[3]) > 59 || (Number(offset[2]) === 14 && Number(offset[3]) !== 0)) return null;
-    ms -= (offset[1] === '+' ? 1 : -1) * (Number(offset[2]) * 60 + Number(offset[3])) * 60_000;
-  }
-  return { ms, precision: subseconds ? 1000 * 10 ** -subseconds.length : 1000, basis: zone ? 'absolute' : 'local' };
 }
 
 export function analyzeTimelapse(observations: AuditObservation[], expected?: number) {

@@ -1,3 +1,4 @@
+import type { CaptureTime } from '../../shared/capture-time';
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { PreparationStatus } from '../components/PreparationStatus';
 import { useClassificationViewport } from '../lib/useClassificationViewport';
@@ -302,7 +303,7 @@ export function ClassificationWorkspace({
 }: {
   preferences: AppPreferences;
   setPreferences?: Dispatch<SetStateAction<AppPreferences | null>>;
-  captureTimeCache?: Map<string, number | null>;
+  captureTimeCache?: Map<string, CaptureTime | null>;
   initialRoot?: string;
   onInitialRootConsumed?: () => void;
   onRecoveryChange?: (summary: RecoverySummary) => void;
@@ -325,7 +326,7 @@ export function ClassificationWorkspace({
   const [fileSortField, setFileSortField] = useState<ClassificationFileSortField>(rememberedViewOptions.fileSortField ?? preferences.classification?.fileSortField ?? 'name');
   const [fileSortDirection, setFileSortDirection] = useState<SortDirection>(rememberedViewOptions.fileSortDirection ?? preferences.classification?.fileSortDirection ?? 'desc');
   const [timeLapseLayout, setTimeLapseLayout] = useState<TimeLapseGroup['layout']>(rememberedViewOptions.timeLapseLayout ?? preferences.classification?.timeLapseLayout ?? 'preserve');
-  const localCaptureTimeCache = useRef(new Map<string, number | null>());
+  const localCaptureTimeCache = useRef(new Map<string, CaptureTime | null>());
   const purposeConfig = preferences.classification?.purposeConfig ?? DEFAULT_PURPOSE_CONFIG;
   const [rules, setRules] = useState<ClassificationRule[]>([]);
   const [keepEmptySourceFolders, setKeepEmptySourceFolders] = useState(preferences.classification?.keepEmptySourceFolders ?? true);

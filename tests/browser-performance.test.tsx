@@ -57,3 +57,18 @@ test('同一目录切回拍摄时间排序复用已读取结果', async () => {
   await act(async () => { sort.value = 'captureTime'; sort.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(vi.mocked(window.photography.getMetadata).mock.calls.length).toBe(count);
 });
+
+test('拍摄时间排序使用独立子秒和时区，无效日期末尾显示', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/large', parent: '/', files: files.slice(0, 4), directories: [], warnings: [] } as never);
+  vi.mocked(window.photography.getMetadata).mockImplementation(async path => {
+    const index = Number(path.match(/(\d+)\.jpg$/u)![1]);
+    return { path, source: 'exiv2', summary: [], fields: Object.entries({
+      'Exif.Photo.DateTimeOriginal': index === 3 ? '2026:02:30 12:00:00' : '2026:11:06 12:00:00',
+      'Exif.Photo.SubSecTimeOriginal': index === 0 ? '900' : '100',
+      'Exif.Photo.OffsetTimeOriginal': index === 2 ? '+09:00' : '+08:00',
+    }).map(([label, value]) => ({ group: 'Exif', label, value })) };
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={{ ...preferences, browser: { ...preferences.browser, sortField: 'captureTime' } }} setPreferences={vi.fn()} />));
+  expect([...document.querySelectorAll('.media-card strong')].map(item => item.textContent)).toEqual(['2.jpg', '1.jpg', '0.jpg', '3.jpg']);
+  expect(document.querySelectorAll('.media-card')[3].textContent).toContain('无拍摄时间');
+});

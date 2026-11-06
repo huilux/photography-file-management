@@ -1,3 +1,4 @@
+import { compareCaptureTimes, metadataCaptureTime, type CaptureTime } from '../../shared/capture-time';
 import { requestDirectoryListing } from '../lib/directory-request';
 import { requestMetadata } from '../lib/metadata-request';
 import { shareRead, type SharedRead } from '../../shared/shared-read';
@@ -75,17 +76,6 @@ function isWithinBrowserRoot(directory: string, root: string): boolean {
   return directory === root || directory.startsWith(root === '/' ? '/' : `${root}/`);
 }
 
-function captureTimestamp(metadata: MediaMetadata): number | null {
-  const capture = metadata.summary.find((field) => field.label === '拍摄时间');
-  if (!capture) return null;
-  const normalized = capture.value.replace(
-    /^(\d{4}):(\d{2}):(\d{2})/u,
-    '$1-$2-$3',
-  );
-  const value = new Date(normalized).getTime();
-  return Number.isNaN(value) ? null : value;
-}
-
 function MetadataList({
   metadata,
   mode,
@@ -134,7 +124,7 @@ export function BrowserWorkspace({
   const [sortDirection, setSortDirection] = useState<SortDirection>(
     preferences.browser.sortDirection,
   );
-  const [captureTimes, setCaptureTimes] = useState<Record<string, number | null>>({});
+  const [captureTimes, setCaptureTimes] = useState<Record<string, CaptureTime | null>>({});
   const [captureLoading, setCaptureLoading] = useState(false);
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [search, setSearch] = useState('');
@@ -220,7 +210,7 @@ export function BrowserWorkspace({
   useEffect(() => { if (pathDetailsRef.current) pathDetailsRef.current.open = false; }, [listing?.directory]);
   const draggingTreeRef = useRef(false);
   const treeWidthCustomized = useRef(false);
-  const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, number | null>; complete: boolean }>({ listing: null, values: {}, complete: false });
+  const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, CaptureTime | null>; complete: boolean }>({ listing: null, values: {}, complete: false });
   const metadataRequests = useRef<{
     listing: DirectoryListing | null;
     pending: Map<string, Promise<MediaMetadata>>;
@@ -503,7 +493,7 @@ export function BrowserWorkspace({
     setMetadataError('');
     setMetadataLoading(false);
     if (!value.warning && captureCache.current.listing === listing) {
-      const timestamp = captureTimestamp(value);
+      const timestamp = metadataCaptureTime(value);
       captureCache.current.values[value.path] = timestamp;
       if (captureCache.current.complete) setCaptureTimes((current) => current[value.path] === timestamp ? current : { ...current, [value.path]: timestamp });
     }
@@ -568,7 +558,7 @@ export function BrowserWorkspace({
         if (file.path in values) continue;
         try {
           const details = await getCachedMetadata(file.path, listing, controller.signal);
-          if (!(file.path in values)) values[file.path] = captureTimestamp(details);
+          if (!(file.path in values)) values[file.path] = metadataCaptureTime(details);
         } catch {
           if (!(file.path in values)) values[file.path] = null;
         }
@@ -609,7 +599,7 @@ export function BrowserWorkspace({
       paths.delete(details.path);
       failedPaths.delete(details.path);
       if (details.warning) failedPaths.add(details.path);
-      else if (captureCache.current.listing === listing) captureCache.current.values[details.path] = captureTimestamp(details);
+      else if (captureCache.current.listing === listing) captureCache.current.values[details.path] = metadataCaptureTime(details);
       if (details.summary.some((field) => `${field.label} ${field.value}`.toLocaleLowerCase('zh-CN').includes(query))) paths.add(details.path);
     };
     setMetadataFilterLoading(true);
@@ -704,13 +694,8 @@ export function BrowserWorkspace({
         return (left.mtimeMs - right.mtimeMs) * direction;
       }
       if (sortField === 'captureTime') {
-        const leftTime = captureTimes[left.path];
-        const rightTime = captureTimes[right.path];
-        if (leftTime === null || leftTime === undefined) {
-          return rightTime === null || rightTime === undefined ? naturalCollator.compare(left.name, right.name) : 1;
-        }
-        if (rightTime === null || rightTime === undefined) return -1;
-        return (leftTime - rightTime) * direction;
+        return compareCaptureTimes(captureTimes[left.path], captureTimes[right.path], sortDirection)
+          || naturalCollator.compare(left.name, right.name) * direction;
       }
       return naturalCollator.compare(left.name, right.name) * direction;
     });
@@ -837,6 +822,7 @@ export function BrowserWorkspace({
           </details>
         </Notice>
       ) : null}
+      {sortField === 'captureTime' && listing ? <small>有时区的时间先按实际时刻排序；未知时区另组按相机时间排序，缺失时间排末尾。</small> : null}
       {captureLoading ? <div className="background-status"><Spinner label="读取当前目录的拍摄时间，完成后统一排序" /></div> : null}
       {metadataFilterQuery && metadataFilter && !metadataFilterPending && metadataFilter.errors > 0 ? (
         <Notice tone="warning"><div className="metadata-read-warning">

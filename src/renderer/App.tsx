@@ -1,3 +1,4 @@
+import type { CaptureTime } from '../shared/capture-time';
 import {
   ArchiveRestore,
   Aperture,
@@ -93,7 +94,7 @@ const navigation: Array<{
 
 export function App() {
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
-  const classificationCaptureTimeCache = useRef(new Map<string, number | null>());
+  const classificationCaptureTimeCache = useRef(new Map<string, CaptureTime | null>());
   const [recovery, setRecovery] = useState<RecoverySummary | null>(null);
   const [importRecovery, setImportRecovery] = useState<ImportRecoverySummary | null>(null);
   const [fileTask, setFileTask] = useState<FileTaskSnapshot | null>(null);

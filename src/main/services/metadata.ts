@@ -169,6 +169,9 @@ async function videoMetadata(
     const video = data.streams?.find((stream) => stream.codec_type === 'video');
     const audio = data.streams?.find((stream) => stream.codec_type === 'audio');
     const summary: MetadataField[] = [...base];
+    const videoTags = video?.tags as Record<string, unknown> | undefined;
+    const creationTime = data.format?.tags?.creation_time ?? videoTags?.creation_time;
+    if (typeof creationTime === 'string') summary.push({ group: '视频', label: '拍摄时间', value: creationTime });
     if (video) {
       const dimensions =
         video.width && video.height ? `${video.width} × ${video.height}` : '';

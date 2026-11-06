@@ -1,3 +1,4 @@
+import { compareCaptureTimes, metadataCaptureTime, type CaptureTime } from '../../shared/capture-time';
 import { requestDirectoryListing } from '../lib/directory-request';
 import { requestMetadata } from '../lib/metadata-request';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -14,6 +15,12 @@ const captureTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit', minute: '2-digit', second: '2-digit',
 });
 
+const localCaptureTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'UTC',
+});
+const formatCaptureTime = (time: CaptureTime) => time.basis === 'local'
+  ? `${localCaptureTimeFormatter.format(time.ms)} · 时区未知` : captureTimeFormatter.format(time.ms);
+
 function captureCacheKey(file: BrowserFile): string {
   const { dev, ino, size, mtimeMs } = file.identity;
   return `${file.path}\0${dev}:${ino}:${size}:${mtimeMs}:${file.ctimeMs ?? ''}`;
@@ -25,7 +32,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   onSortFieldChange?: (value: ClassificationFileSortField) => void;
   onSortDirectionChange?: (value: SortDirection) => void;
   onTimeLapseLayoutChange?: (value: TimeLapseGroup['layout']) => void;
-  captureTimeCache?: Map<string, number | null>;
+  captureTimeCache?: Map<string, CaptureTime | null>;
   root: string; directory: string; selectedFolders: Set<string>; sidecarExtensions: string[];
   assignments: ClassificationAssignment[]; groups: TimeLapseGroup[]; config: ClassificationPurposeConfig;
   onAssignments: (next: ClassificationAssignment[]) => void; onGroups: (next: TimeLapseGroup[]) => void;
@@ -51,9 +58,9 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   const anchor = useRef<string | undefined>(undefined);
   const [sort, setSort] = useState<ClassificationFileSortField>(initialSortField);
   const [sortDirection, setSortDirection] = useState<SortDirection>(initialSortDirection);
-  const localCaptureTimeCache = useRef(new Map<string, number | null>());
+  const localCaptureTimeCache = useRef(new Map<string, CaptureTime | null>());
   const cache = captureTimeCache ?? localCaptureTimeCache.current;
-  const [times, setTimes] = useState<Record<string, number | null>>({});
+  const [times, setTimes] = useState<Record<string, CaptureTime | null>>({});
   const [readingTimes, setReadingTimes] = useState(false);
   const [captureErrors, setCaptureErrors] = useState<Record<string, string>>({});
   const [captureAttempt, setCaptureAttempt] = useState(0);
@@ -102,7 +109,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
     if (sort !== 'capture' || !loaded || !showFiles) { setReadingTimes(false); captureBusy.current = false; captureRetryPaths.current = null; return; }
     let active = true; let index = 0;
     const requests = new Set<ReturnType<typeof requestMetadata>>();
-    const values: Record<string, number | null> = { ...times };
+    const values: Record<string, CaptureTime | null> = { ...times };
     const errors = { ...captureErrors };
     const retryPaths = captureRetryPaths.current;
     const pending = listing.filter((file) => {
@@ -129,9 +136,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
           let metadata;
           try { metadata = await request.promise; } finally { requests.delete(request); }
           if (!active) return;
-          const raw = metadata.summary.find((item) => item.label === '拍摄时间')?.value;
-          const value = raw ? new Date(raw.replace(/^(\d{4}):(\d{2}):(\d{2})/u, '$1-$2-$3')).getTime() : NaN;
-          const captured = Number.isFinite(value) ? value : null;
+          const captured = metadataCaptureTime(metadata);
           values[file.path] = metadata.warning ? captured ?? values[file.path] ?? null : captured;
           const key = captureCacheKey(file);
           cache.delete(key);
@@ -179,10 +184,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
     if (sort === 'modified') return (a.mtimeMs - b.mtimeMs) * direction || byName;
     if (sort === 'capture') {
       if (captureReady) {
-        const left = times[a.path]; const right = times[b.path];
-        if (left == null) return right == null ? byName : 1;
-        if (right == null) return -1;
-        return (left - right) * direction || byName;
+        return compareCaptureTimes(times[a.path], times[b.path], sortDirection) || byName;
       }
       return (a.mtimeMs - b.mtimeMs) * direction || byName;
     }
@@ -280,14 +282,14 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
             <Button tone="quiet" disabled={readingTimes} onClick={retryCaptureTimes}>重试未读取的拍摄时间</Button>
           </div>
         </Notice></div> : null}
-        {sort === 'capture' ? <small>无拍摄时间的文件排在末尾，按文件名排序。</small> : null}
+        {sort === 'capture' ? <small>有时区的时间先按实际时刻排序；未知时区另组按相机时间排序，缺失时间排末尾。</small> : null}
         <div className="purpose-file-grid">{ordered.slice(page * 60, page * 60 + 60).map((file) => {
           const role = resolveClassificationPurpose(root, directory, file.path, assignments, config);
           return <div className={`purpose-file-card ${chosen.has(file.path) ? 'is-selected' : ''}`} key={file.path}>
             <button type="button" aria-label={`预览 ${file.name}`} onClick={() => setPreview(file.path)}><Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={160} lazy /><span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span></button>
             <label><input type="checkbox" aria-label={`选择文件 ${file.name}`} checked={selectedFiles.includes(file.path)} disabled={effectiveExclusions.has(file.extension)} onClick={(event) => { toggleFile(file.path, event.shiftKey); }} onChange={() => {}} /><span title={file.path}>{file.name}</span></label>
             <small title={effectiveExclusions.has(file.extension) ? '后缀已排除，保持原位' : role.reason}>{effectiveExclusions.has(file.extension) ? '已排除' : role.purpose === 'timelapse' ? groups.find((item) => item.id === role.timeLapseGroupId)?.name : PURPOSE_LABELS[role.purpose]}</small>
-            {sort === 'capture' ? <small title={captureErrors[file.path]}>{!captureReady ? '读取拍摄时间中' : captureErrors[file.path] ? `拍摄时间读取失败${times[file.path] == null ? '' : ` · ${captureTimeFormatter.format(times[file.path]!)}`}` : times[file.path] == null ? '无拍摄时间' : captureTimeFormatter.format(times[file.path]!)}</small> : null}
+            {sort === 'capture' ? <small title={captureErrors[file.path]}>{!captureReady ? '读取拍摄时间中' : captureErrors[file.path] ? `拍摄时间读取失败${times[file.path] == null ? '' : ` · ${formatCaptureTime(times[file.path]!)}`}` : times[file.path] == null ? '无拍摄时间' : formatCaptureTime(times[file.path]!)}</small> : null}
           </div>;
         })}</div>
         {ordered.length > 60 ? <div className="purpose-file-tools"><Button tone="quiet" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</Button><span>{page + 1} / {Math.ceil(ordered.length / 60)}</span><Button tone="quiet" disabled={(page + 1) * 60 >= ordered.length} onClick={() => setPage(page + 1)}>下一页</Button></div> : null}</> : <p className="purpose-files__empty">本层没有文件。点击左侧子文件夹名称查看其中的文件。</p>}
