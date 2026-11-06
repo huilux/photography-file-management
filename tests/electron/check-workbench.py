@@ -51,22 +51,37 @@ def click_text(text):
 
 measurements = []
 audits = []
+extension = '[aria-label="目录 A 参与 JPG"]'
 try:
     for theme in ['dark', 'light']:
         if js('document.documentElement.dataset.theme') != theme: cli('click', '[aria-label="切换主题"]')
         for index, name in enumerate(['目录对账', '素材浏览', '素材导入', '导入归类', '重复文件扫描', '设置'], 1):
             cli('press', f'Alt+{index}')
             check(f'{name} 快捷键', js('document.querySelector("h1").textContent') == name)
+            if index == 1:
+                native('choose', fixture='photos'); cli('click', '.reconcile-side--a .path-picker button')
+                waitfor('document.querySelector(\'[aria-label="目录 A 参与 JPG"] small\')?.textContent==="600"')
+                check(f'{theme} 三位数后缀计数默认选中', js(f'document.querySelector({json.dumps(extension)}).getAttribute("aria-pressed")==="true"'))
             for width, height in [(1440, 900), (1280, 800)]:
                 native('size', width=width, height=height)
                 r = js("""(()=>{const g=document.querySelector('.media-grid');return {overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,navVisible:[...document.querySelectorAll('.nav-item,.theme-toggle')].every(e=>e.getBoundingClientRect().bottom<=innerHeight+1),gridHeight:g?.clientHeight,mounted:g?.querySelectorAll('.media-card').length}})()""")
                 check(f'{name} {theme} {width}×{height}', not r['overflow'] and r['navVisible'])
                 if index == 2: check('网格保持视口虚拟化', r['gridHeight'] < height and r['mounted'] < 60)
                 measurements.append({'workspace': name, 'theme': theme, 'width': width, 'height': height, **r})
+                if index == 1: (output / f'extensions-{theme}-{width}.png').write_bytes(native('capture', width=width, height=height))
             audit = json.loads(cli('a11y', '--json'))['data']
             audits.append({'workspace': name, 'theme': theme, **audit})
             (output / 'accessibility.json').write_text(json.dumps(audits, ensure_ascii=False, indent=2) + '\n')
             check(f'{name} {theme} axe 明确违规为零', audit['counts']['violations'] == 0)
+            if index == 1:
+                cli('click', extension)
+                check(f'{theme} 后缀取消选择保留计数', js(f'document.querySelector({json.dumps(extension)}).getAttribute("aria-pressed")==="false" && document.querySelector({json.dumps(extension + " small")}).textContent==="600"'))
+                audit = json.loads(cli('a11y', '--json'))['data']
+                audits.append({'workspace': name, 'theme': theme, 'selection': 'unselected', **audit})
+                (output / 'accessibility.json').write_text(json.dumps(audits, ensure_ascii=False, indent=2) + '\n')
+                check(f'后缀未选中 {theme} axe 明确违规为零', audit['counts']['violations'] == 0)
+                cli('press', 'Space')
+                check(f'{theme} 后缀空格键恢复选择与焦点', js(f'document.activeElement===document.querySelector({json.dumps(extension)}) && document.activeElement.getAttribute("aria-pressed")==="true"'))
     cli('press', 'Alt+2')
     for factor in [1.25, 1.5]:
         native('zoom', factor=factor); time.sleep(.2)

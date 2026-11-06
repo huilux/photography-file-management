@@ -4088,7 +4088,7 @@ button.diff-file:hover {
   color: var(--accent-hover);
   background: var(--accent-soft);
 }
-.extension-tag[aria-pressed="true"] small { color: inherit; opacity: 0.8; }
+.extension-tag[aria-pressed="true"] small { color: inherit; }
 
 .workspace--reconcile .reconcile-results {
   min-height: 180px;
