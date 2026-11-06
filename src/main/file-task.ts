@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ClassificationProgress, FileTaskSnapshot, ImportProgress } from '../shared/contracts';
+import type { FileTaskSnapshot } from '../shared/contracts';
 
 /** Only the latest task is retained; durable recovery remains the services' responsibility. */
 export class FileTask {
@@ -31,7 +31,7 @@ export class FileTask {
     }
   }
 
-  progress(progress: ImportProgress | ClassificationProgress): void {
+  progress(progress: NonNullable<FileTaskSnapshot['progress']>): void {
     if (this.snapshot?.running) this.snapshot.progress = progress;
   }
 

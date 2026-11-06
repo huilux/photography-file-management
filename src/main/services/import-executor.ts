@@ -13,6 +13,7 @@ import type {
   ImportProgress,
   ImportRecoveryResult,
   ImportRecoverySummary,
+  RecoveryProgress,
 } from '../../shared/contracts';
 import type { FileOperationLock } from './file-operation-lock';
 import { identitiesEqual, identityFromStats, isWithin } from './filesystem';
@@ -705,12 +706,13 @@ export class ImportExecutor {
     return this.recoveryStore.getSummary();
   }
 
-  async recover(): Promise<ImportRecoveryResult> {
+  async recover(onProgress?: (progress: RecoveryProgress) => void): Promise<ImportRecoveryResult> {
     if (this.running) throw new Error('素材复制正在执行，不能清理恢复状态');
     const releaseOperationLock = this.operationLock.acquire('import');
     if (!releaseOperationLock) throw new Error('已有文件操作正在执行');
     this.running = true;
     try {
+      onProgress?.({ operation: 'recovery', phase: 'checking', completed: 0, total: null });
       await this.operationLock.assertWritesAllowed('import');
       let state: ImportRecoveryState | null;
       try {
@@ -730,7 +732,7 @@ export class ImportExecutor {
           summary: { required: false },
         };
       }
-      const attentionPaths = await this.cleanupState(state);
+      const attentionPaths = await this.cleanupState(state, false, onProgress);
       if (attentionPaths.length > 0) {
         state.checkpoint.phase = 'needs-attention';
         const materialAndRecordPaths = [...attentionPaths];
@@ -759,6 +761,7 @@ export class ImportExecutor {
         };
       }
       try {
+        onProgress?.({ operation: 'recovery', phase: 'finalizing', completed: 0, total: null });
         await this.recoveryStore.clear();
       } catch {
         return {
@@ -898,11 +901,15 @@ export class ImportExecutor {
   private async cleanupState(
     state: ImportRecoveryState,
     activeExecution = false,
+    onProgress?: (progress: RecoveryProgress) => void,
   ): Promise<string[]> {
     const attentionPaths = this.validateRecoveryState(state);
     if (attentionPaths.length > 0) return attentionPaths;
     const { checkpoint, plan } = state;
     const copyEntries = plan.entries.filter((entry) => entry.action === 'copy');
+    const totalChecks = state.createdFolders.length + checkpoint.completedCopyCount + (checkpoint.current ? 1 : 0);
+    let checked = 0;
+    const checking = (currentPath: string) => onProgress?.({ operation: 'recovery', phase: 'checking', completed: checked++, total: totalChecks, currentPath });
     const directoryIdentities = new Map(
       state.createdFolders.map((folder) => [path.resolve(folder.path), folder.identity]),
     );
@@ -914,6 +921,7 @@ export class ImportExecutor {
 
     // Validate every owned directory and every completed target before the first mutation.
     for (const folder of state.createdFolders) {
+      checking(folder.path);
       const stats = await lstatIfPresent(folder.path).catch(() => null);
       if (!stats) continue;
       if (stats.isSymbolicLink() || !stats.isDirectory()
@@ -926,6 +934,7 @@ export class ImportExecutor {
     }
     for (let copyIndex = 0; copyIndex < checkpoint.completedCopyCount; copyIndex += 1) {
       const entry = copyEntries[copyIndex];
+      checking(entry?.target ?? this.recoveryStore.checkpointPath);
       if (!entry || !await this.validatePlannedTarget(state, entry, directoryIdentities)) {
         attentionPaths.push(entry?.target ?? this.recoveryStore.checkpointPath);
       }
@@ -935,6 +944,7 @@ export class ImportExecutor {
     let temporaryStats: Stats | null = null;
     let targetStats: Stats | null = null;
     if (current) {
+      checking(current.temporaryPath);
       try {
         [temporaryStats, targetStats] = await Promise.all([
           lstatIfPresent(current.temporaryPath),
@@ -974,9 +984,11 @@ export class ImportExecutor {
         attentionPaths.push(current.target);
       }
     }
+    onProgress?.({ operation: 'recovery', phase: 'checking', completed: totalChecks, total: totalChecks });
     if (attentionPaths.length > 0) return uniquePaths(attentionPaths);
 
     if (current) {
+      onProgress?.({ operation: 'recovery', phase: 'cleaning', completed: 0, total: 1, currentPath: current.temporaryPath });
       if (temporaryStats && targetStats) {
         if (!sameInode(temporaryStats, targetStats)) {
           if (!current.temporaryIdentity || !await this.unlinkRecordedTemporary(
@@ -1009,7 +1021,8 @@ export class ImportExecutor {
       await this.recoveryStore.writeCheckpoint(checkpoint).catch(() => undefined);
     }
 
-    for (const folder of [...state.createdFolders].reverse()) {
+    for (const [index, folder] of [...state.createdFolders].reverse().entries()) {
+      onProgress?.({ operation: 'recovery', phase: 'cleaning', completed: index, total: state.createdFolders.length, currentPath: folder.path });
       const stats = await lstatIfPresent(folder.path).catch(() => null);
       if (!stats) continue;
       if (stats.isSymbolicLink() || !stats.isDirectory()
@@ -1032,6 +1045,7 @@ export class ImportExecutor {
         }
       }
     }
+    onProgress?.({ operation: 'recovery', phase: 'cleaning', completed: state.createdFolders.length, total: state.createdFolders.length });
     return uniquePaths(attentionPaths);
   }
 }

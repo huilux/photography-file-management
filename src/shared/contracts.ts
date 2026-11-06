@@ -576,8 +576,16 @@ export interface FileTaskSnapshot {
   kind: 'import' | 'classification' | 'undo' | 'import-recovery' | 'classification-recovery';
   running: boolean;
   stopRequested: boolean;
-  progress?: ImportProgress | ClassificationProgress;
+  progress?: ImportProgress | ClassificationProgress | RecoveryProgress;
   outcome?: { message: string; failed: boolean; reportId?: string; reportError?: string };
+}
+
+export interface RecoveryProgress {
+  operation: 'recovery';
+  phase: 'checking' | 'restoring' | 'cleaning' | 'finalizing';
+  completed: number;
+  total: number | null;
+  currentPath?: string;
 }
 
 export type TaskFileStatus = 'copied' | 'skipped' | 'moved' | 'unchanged' | 'rolled-back' | 'failed' | 'stopped' | 'not-started' | 'needs-attention';

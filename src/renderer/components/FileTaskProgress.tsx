@@ -1,8 +1,16 @@
-import type { ClassificationProgress, ImportProgress } from '../../shared/contracts';
+import type { FileTaskSnapshot } from '../../shared/contracts';
 import { formatBytes } from '../lib/format';
 
-export function FileTaskProgress({ progress }: { progress?: ImportProgress | ClassificationProgress }) {
+export function FileTaskProgress({ progress }: { progress?: FileTaskSnapshot['progress'] }) {
   if (!progress) return <p role="status">正在准备任务…</p>;
+  if ('operation' in progress && progress.operation === 'recovery') {
+    const stages = { checking: '检查恢复文件', restoring: '回滚文件与目录', cleaning: '清理半成品与空目录', finalizing: '安全收尾' };
+    return <div className="preparation-status" role="status">
+      <span>{stages[progress.phase]} · {progress.completed}{progress.total === null ? ' 项已处理' : ` / ${progress.total}`}</span>
+      <progress aria-label="恢复任务进度" value={progress.total ? progress.completed : undefined} max={progress.total || undefined} />
+      {progress.currentPath ? <code title={progress.currentPath}>{progress.currentPath}</code> : null}
+    </div>;
+  }
   const importing = 'completedFiles' in progress;
   const completed = importing ? progress.completedFiles : progress.completed;
   const total = importing ? progress.totalFiles : progress.total;

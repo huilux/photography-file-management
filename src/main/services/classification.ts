@@ -19,6 +19,7 @@ import type {
   ClassificationRule,
   FileDescriptor,
   RecoverySummary,
+  RecoveryProgress,
   ScanWarning,
   TimeLapseGroup,
   UndoSummary,
@@ -1155,13 +1156,14 @@ export class ClassificationService {
     }
   }
 
-  private async rollbackRecord(record: RecoveryRecord): Promise<RollbackResult> {
+  private async rollbackRecord(record: RecoveryRecord, onProgress?: (progress: RecoveryProgress) => void): Promise<RollbackResult> {
     const result: RollbackResult = { succeeded: false, moved: 0, issues: [] };
     try {
       record.phase = 'rolling-back';
       record.updatedAt = new Date().toISOString();
       await this.recovery.start(record);
       for (const folder of [...record.removedSourceFolders].sort((a, b) => a.path.split(path.sep).length - b.path.split(path.sep).length)) {
+        onProgress?.({ operation: 'recovery', phase: 'restoring', completed: 0, total: null, currentPath: folder.path });
         await assertSourceChain(record.root, path.dirname(folder.path));
         if (!(await pathExists(folder.path))) await fs.mkdir(folder.path, { mode: folder.mode });
         await assertSourceChain(record.root, folder.path);
@@ -1172,11 +1174,13 @@ export class ClassificationService {
       const completedIds = new Set(record.completedMoveIds);
       const candidates = record.currentMoveId === undefined ? record.moves : record.moves.filter((move) =>
         completedIds.has(move.id) || move.id === record.currentMoveId);
-      for (const move of candidates) {
+      for (const [index, move] of candidates.entries()) {
+        onProgress?.({ operation: 'recovery', phase: 'checking', completed: index, total: candidates.length, currentPath: move.source });
         const state = await this.recoveryMoveState(record.root, move);
         if (state === 'moved') pending.push(move);
         else if (state !== 'returned') result.issues.push(state);
       }
+      onProgress?.({ operation: 'recovery', phase: 'checking', completed: candidates.length, total: candidates.length });
       if (result.issues.length > 0) return result;
       record.completedMoveIds = pending.map((move) => move.id);
       record.currentMoveId = null;
@@ -1189,6 +1193,7 @@ export class ClassificationService {
           operation: 'rollback', phase: 'rolling-back', completed: index,
           total: moves.length, source: move.target, target: move.source,
         });
+        onProgress?.({ operation: 'recovery', phase: 'restoring', completed: index, total: moves.length, currentPath: move.target });
         const state = await this.recoveryMoveState(record.root, move);
         if (typeof state !== 'string') {
           result.issues.push(state);
@@ -1202,8 +1207,10 @@ export class ClassificationService {
         record.updatedAt = new Date().toISOString();
         await this.recovery.write(record);
       }
+      onProgress?.({ operation: 'recovery', phase: 'restoring', completed: moves.length, total: moves.length });
 
       for (const folder of [...record.createdFolders].reverse()) {
+        onProgress?.({ operation: 'recovery', phase: 'cleaning', completed: 0, total: null, currentPath: folder });
         try {
           await assertSourceChain(record.root, path.dirname(folder));
           await fs.rmdir(folder);
@@ -1211,6 +1218,7 @@ export class ClassificationService {
           // Only directories created by this operation are considered; non-empty ones stay.
         }
       }
+      onProgress?.({ operation: 'recovery', phase: 'finalizing', completed: 0, total: null });
       await this.syncMovedDirectories(record);
       await this.recovery.clear(record);
       result.succeeded = true;
@@ -1309,7 +1317,7 @@ export class ClassificationService {
     };
   }
 
-  async rollbackRecovery(): Promise<ClassificationExecutionResult> {
+  async rollbackRecovery(onProgress?: (progress: RecoveryProgress) => void): Promise<ClassificationExecutionResult> {
     if (this.running) {
       return {
         status: 'blocked',
@@ -1329,6 +1337,7 @@ export class ClassificationService {
     }
     this.running = true;
     try {
+      onProgress?.({ operation: 'recovery', phase: 'checking', completed: 0, total: null });
       await this.operationLock.assertWritesAllowed('classification');
       let recovery: RecoveryRecord | null;
       try { recovery = await this.recovery.load(); } catch {
@@ -1345,6 +1354,7 @@ export class ClassificationService {
       }
       if (recovery.phase === 'committed') {
         try {
+          onProgress?.({ operation: 'recovery', phase: 'finalizing', completed: 0, total: null });
           await this.finishCommittedRecord(recovery);
           return { status: 'completed', moved: 0, issues: [], message: '已完成的文件移动已完成安全收尾，素材位置保持不变' };
         } catch (error) {
@@ -1353,7 +1363,7 @@ export class ClassificationService {
             message: '安全收尾仍未完成，请检查恢复记录后重试' };
         }
       }
-      const rollback = await this.rollbackRecord(recovery);
+      const rollback = await this.rollbackRecord(recovery, onProgress);
       return {
         status: rollback.succeeded ? 'rolled-back' : 'failed',
         moved: rollback.moved,

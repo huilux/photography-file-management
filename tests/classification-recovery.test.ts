@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { ClassificationService } from '../src/main/services/classification';
-import type { ClassificationPlan } from '../src/shared/contracts';
+import type { ClassificationPlan, RecoveryProgress } from '../src/shared/contracts';
 
 let base: string;
 let root: string;
@@ -41,7 +41,11 @@ test('recovery returns a file moved just before its completion checkpoint was wr
   await fs.rename(move.source, move.target);
   await record(plan, []);
   const restarted = new ClassificationService(path.join(base, 'state'));
-  expect((await restarted.rollbackRecovery()).status).toBe('rolled-back');
+  const progress: RecoveryProgress[] = [];
+  expect((await restarted.rollbackRecovery(value => progress.push(value))).status).toBe('rolled-back');
+  expect(progress).toContainEqual(expect.objectContaining({ phase: 'checking', completed: 1, total: 1 }));
+  expect(progress).toContainEqual(expect.objectContaining({ phase: 'restoring', completed: 1, total: 1 }));
+  expect(progress.at(-1)?.phase).toBe('finalizing');
   expect(await fs.readFile(move.source, 'utf8')).toBe('original photo');
   await expect(fs.lstat(move.target)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await restarted.getRecoverySummary()).toEqual({ required: false });

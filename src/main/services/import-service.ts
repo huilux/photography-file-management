@@ -8,6 +8,7 @@ import type {
   ImportProgress,
   ImportRecoveryResult,
   ImportRecoverySummary,
+  RecoveryProgress,
   ImportScanEvent,
   ImportScanStarted,
   ImportScanStartRequest,
@@ -243,8 +244,8 @@ export class ImportService {
     return this.executor.getRecoverySummary();
   }
 
-  recover(): Promise<ImportRecoveryResult> {
-    return this.executor.recover();
+  recover(onProgress?: (progress: RecoveryProgress) => void): Promise<ImportRecoveryResult> {
+    return this.executor.recover(onProgress);
   }
 
   discardRecovery(): Promise<void> {

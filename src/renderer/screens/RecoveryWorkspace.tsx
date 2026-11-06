@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { ClassificationIssue, RecoverySummary } from '../../shared/contracts';
 import { Button, Notice, Spinner } from '../components/Ui';
 import { errorMessage, formatDate } from '../lib/format';
+import { useRecoveryProgress } from '../lib/use-recovery-progress';
+import { FileTaskProgress } from '../components/FileTaskProgress';
+import { PaginatedList } from '../components/PaginatedList';
 
 export function RecoveryWorkspace({
   summary,
@@ -12,6 +15,7 @@ export function RecoveryWorkspace({
   onRecovered: () => void;
 }) {
   const [busy, setBusy] = useState<'rollback' | 'discard' | null>(null);
+  const progress = useRecoveryProgress(busy === 'rollback', 'classification-recovery');
   const [message, setMessage] = useState('');
   const [issues, setIssues] = useState<ClassificationIssue[]>([]);
   const [messageTone, setMessageTone] = useState<'success' | 'danger'>('success');
@@ -89,17 +93,18 @@ export function RecoveryWorkspace({
         </dl>
 
         {summary.reason && !message && !error ? <Notice tone="danger">{summary.reason}</Notice> : null}
-        {summary.paths?.length && issues.length === 0 ? <ul className="recovery-paths" aria-label="恢复记录路径" tabIndex={0}>
-          {summary.paths.map((value) => <li key={value}><code>{value}</code></li>)}
-        </ul> : null}
+        {summary.paths?.length && issues.length === 0 ? <PaginatedList items={summary.paths} label="恢复记录路径">{paths => <ul className="recovery-paths" aria-label="恢复记录路径" tabIndex={0}>
+          {paths.map((value) => <li key={value}><code>{value}</code></li>)}
+        </ul>}</PaginatedList> : null}
 
         {error ? <Notice tone="danger">{error}</Notice> : null}
         {message ? <Notice tone={messageTone}>{message}</Notice> : null}
-        {issues.length > 0 ? <ul className="recovery-paths" aria-label="需要核对的恢复路径" tabIndex={0}>
-          {issues.map((item) => <li key={item.id}>{item.message !== message ? <strong>{item.message}</strong> : null}
+        {issues.length > 0 ? <PaginatedList items={issues} label="需要核对的恢复路径">{visible => <ul className="recovery-paths" aria-label="需要核对的恢复路径" tabIndex={0}>
+          {visible.map((item) => <li key={item.id}>{item.message !== message ? <strong>{item.message}</strong> : null}
             {[...new Set([...(item.candidates ?? []), ...(item.path ? [item.path] : [])])].map((value) => <code key={value}>{value}</code>)}
           </li>)}
-        </ul> : null}
+        </ul>}</PaginatedList> : null}
+        {busy === 'rollback' ? <FileTaskProgress progress={progress} /> : null}
 
         <div className="recovery-warning">
           <AlertTriangle size={17} />

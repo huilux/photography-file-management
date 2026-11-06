@@ -296,7 +296,7 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.importRecoverySummary, async () =>
     services.importer.getRecoverySummary(),
   );
-  ipcMain.handle(IPC.importRecoveryCleanup, async () => fileTask.run('import-recovery', () => services.importer.recover()));
+  ipcMain.handle(IPC.importRecoveryCleanup, async () => fileTask.run('import-recovery', () => services.importer.recover(progress => fileTask.progress(progress))));
   ipcMain.handle(IPC.importRecoveryDiscard, async () => services.importer.discardRecovery());
   ipcMain.handle(IPC.classificationPlan, (event, raw: unknown) => {
     const request = parseOrThrow(classificationPlanRequestSchema, raw);
@@ -338,7 +338,7 @@ export function registerIpcHandlers(
     services.classification.getRecoverySummary(),
   );
   ipcMain.handle(IPC.recoveryRollback, async () =>
-    fileTask.run('classification-recovery', () => services.classification.rollbackRecovery()),
+    fileTask.run('classification-recovery', () => services.classification.rollbackRecovery(progress => fileTask.progress(progress))),
   );
   ipcMain.handle(IPC.recoveryDiscard, async () =>
     services.classification.discardRecovery(),

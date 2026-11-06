@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { ImportPlan } from '../src/shared/contracts';
+import type { ImportPlan, RecoveryProgress } from '../src/shared/contracts';
 import { FileOperationLock } from '../src/main/services/file-operation-lock';
 import { ImportExecutor } from '../src/main/services/import-executor';
 import {
@@ -162,7 +162,11 @@ describe('import recovery cleanup', () => {
     const fixture = await makePlan();
     const { current } = await prepareCurrent(fixture);
 
-    const result = await executorFor(fixture.storage).recover();
+    const progress: RecoveryProgress[] = [];
+    const result = await executorFor(fixture.storage).recover(value => progress.push(value));
+    expect(progress).toContainEqual(expect.objectContaining({ phase: 'checking', completed: 2, total: 2 }));
+    expect(progress).toContainEqual(expect.objectContaining({ phase: 'cleaning', currentPath: current.temporaryPath }));
+    expect(progress.at(-1)?.phase).toBe('finalizing');
 
     expect(result).toEqual({
       status: 'cleared',
