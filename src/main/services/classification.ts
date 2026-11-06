@@ -1,3 +1,4 @@
+import { createSidecarMatcher } from './sidecars';
 import type { PreparationContext } from './preparation';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
@@ -25,7 +26,6 @@ import type {
   UndoSummary,
 } from '../../shared/contracts';
 import {
-  comparisonKey,
   RAW_EXTENSIONS,
   normalizeExtensionList,
 } from '../../shared/media-formats';
@@ -158,16 +158,6 @@ function makeSummary(plan: Omit<ClassificationPlan, 'summary'>): ClassificationP
     warnings: plan.issues.filter((item) => item.severity === 'warning').length,
     blocking: plan.issues.filter((item) => item.severity === 'blocking').length,
   };
-}
-
-function isDarktableVersionOf(sidecarBase: string, candidate: FileDescriptor): boolean {
-  const escapedStem = candidate.stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const escapedExtension = candidate.extension.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${escapedStem}_[0-9]+\\.${escapedExtension}$`, 'iu').test(sidecarBase);
-}
-
-function uniqueFiles(files: readonly FileDescriptor[]): FileDescriptor[] {
-  return [...new Map(files.map((file) => [file.path, file])).values()];
 }
 
 export class ClassificationService {
@@ -639,18 +629,10 @@ export class ClassificationService {
     const sidecars = allSidecars.filter((file) => !params.excludedExtensions.has(file.extension));
     staying.push(...allSidecars.filter((file) => params.excludedExtensions.has(file.extension)).map((file) => file.path));
     const mediaFiles = visibleFiles.filter((file) => !params.sidecarSet.has(file.extension));
-    const mediaByName = new Map<string, FileDescriptor[]>();
-    const mediaByStem = new Map<string, FileDescriptor[]>();
-
-    for (const file of mediaFiles) {
-      const nameKey = comparisonKey(file.name);
-      const stemKey = comparisonKey(file.stem);
-      mediaByName.set(nameKey, [...(mediaByName.get(nameKey) ?? []), file]);
-      mediaByStem.set(stemKey, [...(mediaByStem.get(stemKey) ?? []), file]);
-    }
+    const mediaByPath = new Map(mediaFiles.map(file => [file.path, file]));
+    const candidatesFor = createSidecarMatcher(mediaFiles);
 
     const attached = new Map<string, FileDescriptor[]>();
-    const handledSidecars = new Set<string>();
 
     for (const [index, sidecar] of sidecars.entries()) {
       params.task?.signal.throwIfAborted();
@@ -658,43 +640,25 @@ export class ClassificationService {
       params.task?.report({ stage: 'checking', completed: index, total: sidecars.length, currentPath: sidecar.path });
       const manual = params.sidecarResolutions?.[sidecar.path];
       if (manual === null) {
-        handledSidecars.add(sidecar.path);
         continue;
       }
       if (manual) {
-        const selected = mediaFiles.find((candidate) => candidate.path === manual);
+        const selected = mediaByPath.get(manual);
         if (selected) {
-          attached.set(selected.path, [...(attached.get(selected.path) ?? []), sidecar]);
-          handledSidecars.add(sidecar.path);
+          const siblings = attached.get(selected.path);
+          if (siblings) siblings.push(sidecar);
+          else attached.set(selected.path, [sidecar]);
           continue;
         }
       }
 
-      const suffixLength = sidecar.extension.length + 1;
-      const sidecarBase = sidecar.name.slice(0, -suffixLength);
-      const exactCandidates = uniqueFiles([
-        ...(mediaByName.get(comparisonKey(sidecarBase)) ?? []),
-        ...mediaFiles.filter((candidate) => isDarktableVersionOf(sidecarBase, candidate)),
-      ]);
-      let candidates = exactCandidates;
-
-      if (candidates.length === 0) {
-        const stemCandidates = uniqueFiles(
-          mediaByStem.get(comparisonKey(sidecarBase)) ?? [],
-        );
-        const rawCandidates = stemCandidates.filter((candidate) => candidate.kind === 'raw');
-        candidates =
-          rawCandidates.length === 1
-            ? rawCandidates
-            : stemCandidates.length === 1
-              ? stemCandidates
-              : stemCandidates;
-      }
+      const candidates = candidatesFor(sidecar);
 
       if (candidates.length === 1) {
         const owner = candidates[0];
-        attached.set(owner.path, [...(attached.get(owner.path) ?? []), sidecar]);
-        handledSidecars.add(sidecar.path);
+        const siblings = attached.get(owner.path);
+        if (siblings) siblings.push(sidecar);
+        else attached.set(owner.path, [sidecar]);
       } else if (candidates.length === 0) {
         issues.push(
           issue(
@@ -764,13 +728,12 @@ export class ClassificationService {
       }
     }
 
+    const attachedPaths = new Set([...attached.values()].flat().map(file => file.path));
     for (const [index, sidecar] of sidecars.entries()) {
       params.task?.signal.throwIfAborted();
       if (params.task && index % 128 === 0) await yieldToEventLoop(undefined, { signal: params.task.signal });
       params.task?.report({ stage: 'checking', completed: index, total: sidecars.length, currentPath: sidecar.path });
-      if (!handledSidecars.has(sidecar.path)) {
-        staying.push(sidecar.path);
-      } else if (![...attached.values()].flat().some((item) => item.path === sidecar.path)) {
+      if (!attachedPaths.has(sidecar.path)) {
         staying.push(sidecar.path);
       }
     }

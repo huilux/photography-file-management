@@ -752,3 +752,24 @@ describe('journaled classification', () => {
     });
   });
 });
+
+test('indexed classification keeps version ambiguity and explicit owner or keep-in-place resolutions', async () => {
+  const root = await makeTemporaryDirectory('indexed-classification');
+  const service = new ClassificationService(await makeTemporaryDirectory('indexed-classification-state'));
+  const raw = await writeFixture(root, 'photo.RW2');
+  await writeFixture(root, 'photo.JPG');
+  const version = await writeFixture(root, 'photo_01.RW2');
+  const sidecar = await writeFixture(root, 'photo_01.RW2.xmp');
+  const stemSidecar = await writeFixture(root, 'photo.xmp');
+  const request = { root, rules: [{ id: 'raw', folderName: 'RAW', extensions: ['RW2'] }], sidecarExtensions: ['XMP'] };
+  const ambiguous = await service.createPlan(request);
+  expect(ambiguous.issues).toContainEqual(expect.objectContaining({ code: 'ambiguous-sidecar', candidates: [version, raw] }));
+  const resolved = await service.createPlan({ ...request, sidecarResolutions: { [sidecar]: version } });
+  expect(resolved.summary.blocking).toBe(0);
+  expect(resolved.moves.find(move => move.source === sidecar)?.follows).toBe(version);
+  expect(resolved.moves.find(move => move.source === stemSidecar)?.follows).toBe(raw);
+  const skipped = await service.createPlan({ ...request, sidecarResolutions: { [sidecar]: null } });
+  expect(skipped.moves.some(move => move.source === sidecar)).toBe(false);
+  expect(skipped.staying).toContain(sidecar);
+  expect(await fs.readFile(raw, 'utf8')).toBe('photo.RW2');
+});
