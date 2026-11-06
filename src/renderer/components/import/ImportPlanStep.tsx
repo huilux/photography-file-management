@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ImportPlan, ImportPlanEntry } from '../../../shared/contracts';
 import { formatBytes } from '../../lib/format';
 import { Button, Notice } from '../Ui';
+import { PaginatedList } from '../PaginatedList';
 
 type PlanFilter = 'all' | ImportPlanEntry['action'] | 'blocking';
 
@@ -120,14 +121,7 @@ export function ImportPlanStep({
     if (filter === 'blocking') return entry.action === 'blocked' || entry.action === 'conflict';
     return entry.action === filter;
   }), [filter, plan.entries]);
-  const groups = useMemo(() => {
-    const grouped = new Map<string, ImportPlanEntry[]>();
-    for (const entry of visibleEntries) {
-      const parent = parentPath(entry.target);
-      grouped.set(parent, [...(grouped.get(parent) ?? []), entry]);
-    }
-    return [...grouped.entries()];
-  }, [visibleEntries]);
+
 
   return (
     <section className="import-plan" aria-label="检查复制计划">
@@ -162,11 +156,11 @@ export function ImportPlanStep({
       </div>
 
       <div className="import-plan__issues">
-        {plan.issues.map((issue) => (
+        <PaginatedList items={plan.issues} label="复制计划问题">{issues => issues.map((issue) => (
           <Notice key={issue.id} tone={issue.severity === 'blocking' ? 'danger' : 'warning'} title={issue.severity === 'blocking' ? '这项问题会阻止复制' : '计划注意事项'}>
             {issue.message}{issue.path ? <code>{issue.path}</code> : null}
           </Notice>
-        ))}
+        ))}</PaginatedList>
       </div>
 
       <div className="import-plan__filters" role="toolbar" aria-label="筛选计划条目">
@@ -177,10 +171,17 @@ export function ImportPlanStep({
         ))}
       </div>
 
-      <div className="import-plan__sheet">
-        {groups.length ? groups.map(([parent, entries]) => (
+      <div className="import-plan__sheet" role="region" aria-label="复制计划条目" tabIndex={0}>
+        <PaginatedList items={visibleEntries} label="复制计划明细">{visible => {
+          const grouped = new Map<string, ImportPlanEntry[]>();
+          for (const entry of visible) {
+            const parent = parentPath(entry.target);
+            const group = grouped.get(parent);
+            if (group) group.push(entry); else grouped.set(parent, [entry]);
+          }
+          return grouped.size ? [...grouped].map(([parent, entries]) => (
           <details key={parent} open>
-            <summary><ChevronDown size={15} /><FolderTree size={16} /><code>{parent}</code><span>{entries.length} 项</span></summary>
+            <summary><ChevronDown size={15} /><FolderTree size={16} /><code>{parent}</code><span>{visibleEntries.length > 100 ? '本页 ' : ''}{entries.length} 项</span></summary>
             <div>
               {entries.map((entry) => {
                 const copy = actionCopy[entry.action];
@@ -197,7 +198,7 @@ export function ImportPlanStep({
           </details>
         )) : (
           <div className="import-plan__empty">这个筛选下没有计划条目。</div>
-        )}
+        ); }}</PaginatedList>
       </div>
 
       </div>

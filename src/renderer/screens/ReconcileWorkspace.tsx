@@ -42,6 +42,7 @@ import { fileReadKey } from '../lib/metadata-file-info';
 import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
 import { PreviewPanel, initialCompareView, type CompareView } from '../components/PreviewPanel';
 import { DirectoryExtensions } from '../components/DirectoryExtensions';
+import { PaginatedList } from '../components/PaginatedList';
 import { PreparationStatus } from '../components/PreparationStatus';
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
@@ -1015,12 +1016,12 @@ export function ReconcileWorkspace({
             </dl>
             <details className="deletion-file-list" open>
               <summary>本次删除的素材文件（{pendingDeletion.files.length} 个）</summary>
-              <ul>
-                {pendingDeletion.files.map((file) => <li key={file.path}>{file.path}</li>)}
-              </ul>
+              <PaginatedList items={pendingDeletion.files} label="对账清理明细" disabled={deleting}>{files => <ul tabIndex={0} aria-label="本页对账清理路径">
+                {files.map((file) => <li key={file.path}>{file.path}</li>)}
+              </ul>}</PaginatedList>
             </details>
             <div className="modal-actions">
-              <Button tone="quiet" disabled={deleting} onClick={() => setPendingDeletion(null)}>
+              <Button data-confirmation-cancel tone="quiet" disabled={deleting} onClick={() => setPendingDeletion(null)}>
                 取消
               </Button>
               <Button tone="danger" disabled={deleting} onClick={() => void executeDeletion()}>

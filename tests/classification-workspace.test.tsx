@@ -316,3 +316,23 @@ test('settings module switch keeps unsaved classification draft', async () => {
   expect(document.querySelector<HTMLInputElement>('[aria-label="规则 1 目标目录"]')?.value).toBe('Photo/JPG');
   expect(window.photography.updatePreferences).not.toHaveBeenCalled();
 });
+
+test('万项归类计划按页展示，保持原位和来源列表有界，确认仍覆盖所有移动', async () => {
+  vi.mocked(window.photography.createClassificationPlan).mockImplementation(async request => ({
+    ...request, id: 'large-plan', createdAt: '', foldersToCreate: [], issues: [],
+    sourceFolders: Array.from({ length: 201 }, (_, i) => `/photos/source-${i}`),
+    moves: Array.from({ length: 10000 }, (_, i) => ({ id: String(i), source: `/photos/${i}.JPG`, target: `/photos/JPG/${i}.JPG`, targetFolder: '/photos/JPG', groupId: String(i), kind: 'media' as const, identity: { size: 1, mtimeMs: 1, dev: 1, ino: i } })),
+    staying: Array.from({ length: 201 }, (_, i) => `/photos/${i}.TXT`),
+    summary: { mediaMoves: 10000, sidecarMoves: 0, staying: 201, foldersToCreate: 0, warnings: 0, blocking: 0 },
+  }));
+  await reachConfirmationPlan();
+  expect(document.querySelectorAll('.plan-transfer')).toHaveLength(100);
+  expect(document.querySelectorAll('.plan-sources .plan-file')).toHaveLength(100);
+  expect(document.querySelectorAll('.plan-staying .plan-file')).toHaveLength(100);
+  await click(document.querySelector('[aria-label="归类移动明细下一页"]')!);
+  expect(document.querySelector('.plan-transfer')?.textContent).toContain('100.JPG');
+  expect(document.querySelectorAll('.plan-transfer')).toHaveLength(100);
+  await click(button('确认并开始归类'));
+  expect(button('移动 10000 个文件').disabled).toBe(false);
+  expect(window.photography.createClassificationPlan).toHaveBeenCalledOnce();
+});

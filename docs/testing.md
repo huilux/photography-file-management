@@ -61,6 +61,7 @@ npm test
 | 缩略图方向和组件 | EXIF 1～8 含镜像、RAW 方向回退与避免多余进程、临时目录清理；懒加载滚动根、IPC 前去重、缓存数量/字节淘汰、解码失败、重试不触发选择/拖动；IPC 布尔重建标记。 | [thumbnail-render](../tests/thumbnail-render.test.ts)、[thumbnail-raw-orientation](../tests/thumbnail-raw-orientation.test.ts)、[thumbnail-component](../tests/thumbnail-component.test.tsx)、[thumbnail-ipc](../tests/thumbnail-ipc.test.ts) |
 | 只读延时体检 | 目录顺序与相机回绕、frame_ 不豁免、JPG/RAW 一帧、EXIF 子秒/时区/精度、参数等值和矛盾、可选内容候选；任务/框架归属、取消、文件变化、报告上限及相关照片返回。 | [timelapse-analysis](../tests/timelapse-analysis.test.ts)、[timelapse-audit](../tests/timelapse-audit.test.ts)、[timelapse-audit-ipc](../tests/timelapse-audit-ipc.test.ts)、[timelapse-audit-dialog](../tests/timelapse-audit-dialog.test.tsx) |
 | 路径与外部应用 | 完整路径/明确对象/复制反馈及焦点；应用枚举、参数数组启动、拒绝未枚举应用、按后缀关联、失败原位重读及底层隔离。 | [path-picker](../tests/path-picker.test.tsx)、[open-with](../tests/open-with.test.ts)、[open-with-dialog](../tests/open-with-dialog.test.tsx) |
+| 计划与清理确认分页 | 万项导入/归类计划挂载有界、问题/来源/原位分页、筛选和数据变化重置、页外冲突仍阻止、确认全范围及取消初始焦点。 | [plan-pagination](../tests/plan-pagination.test.tsx)、[classification-workspace](../tests/classification-workspace.test.tsx)、[reconcile-workspace](../tests/reconcile-workspace.test.tsx)、[duplicates-workspace](../tests/duplicates-workspace.test.tsx) |
 | 大目录与重排 | 万张网格和胶片条挂载有界、排序有界派发；密度/窗口/检查器改变保持顶部锚点，结果集合变化重置；合成两万项导入索引/批次/虚拟行与固定流缓冲。 | [browser-performance](../tests/browser-performance.test.tsx)、[virtual-media-grid-viewport](../tests/virtual-media-grid-viewport.test.tsx)、[import-performance](../tests/import-performance.test.ts) |
 
 ## 故障注入与证据边界
@@ -82,7 +83,7 @@ npm test
 - 通用属性扫描的批次边界由 services 测试验证，递归层级不能使并发相乘。目录结果需要完整收集才能配对或授权，不能用截断隐藏失败。
 - 浏览性能测试用 10,000 项验证网格、胶片条和 IPC 请求有界，重排测试验证锚点不漂移；jsdom 不能证明真实 CSS 像素几何。
 - 导入性能测试使用合成 20,000 项、总大小字段为 200 GB 的目录模型，验证最多 250 项批次、事件循环让出、选择索引和虚拟行；另用重复缓冲计数验证 512 MiB 流一次仅一个在途块及进度节流。它没有实际复制 200 GB，也不能据此给出真实吞吐或进程总内存上限。
-- 耗时断言只是测试环境的回归阈值；实际速度取决于介质、解码工具及文件系统。已提交缩略图任务仍不随滚动取消；磁盘缓存有 1 GiB 上限，重复结果按 100 个文件分页，但完整扫描结果和清理确认仍随数据规模增长，不能据此声称进程总内存有固定上限。
+- 耗时断言只是测试环境的回归阈值；实际速度取决于介质、解码工具及文件系统。已提交缩略图任务仍不随滚动取消；磁盘缓存有 1 GiB 上限，重复结果按 100 个文件分页，但完整扫描结果和清理确认数据仍随规模增长；计划及清理确认的各路径列表每页只挂载 100 项，不能据此声称进程总内存有固定上限。
 
 ## 原生窗口与人工验收
 

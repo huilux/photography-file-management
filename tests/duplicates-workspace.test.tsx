@@ -62,7 +62,11 @@ test('result pagination bounds file rows even within a huge group and keeps cros
   await act(async () => button('移入回收站').click());
   const confirmation = document.querySelector('[role="dialog"]')!;
   expect(confirmation.textContent).toContain(result.groups[0].files[0].path);
+  expect(confirmation.querySelectorAll('.is-kept,.is-trashed')).toHaveLength(100);
+  expect(document.activeElement).toBe(button('返回检查'));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="重复清理明细下一页"]')!.click());
   expect(confirmation.textContent).toContain(result.groups[0].files[100].path);
+  expect(confirmation.querySelectorAll('.is-kept,.is-trashed')).toHaveLength(100);
   expect(trashDuplicates).not.toHaveBeenCalled();
   await act(async () => button('确认移入回收站').click());
   expect(trashDuplicates).toHaveBeenCalledWith(expect.objectContaining({ paths: [result.groups[0].files[0].path, result.groups[0].files[100].path] }));

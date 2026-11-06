@@ -454,3 +454,5 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 .classification-confirmation-dialog {display:flex;flex-direction:column;overflow:hidden;}
 .classification-confirmation-body {min-height:0;overflow:auto;}
 .classification-confirmation-dialog>.modal-actions {flex-shrink:0;}
+
+.list-pagination {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 0;}

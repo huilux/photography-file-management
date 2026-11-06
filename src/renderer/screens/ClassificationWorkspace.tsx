@@ -44,6 +44,7 @@ import type {
   RecoverySummary,
 } from '../../shared/contracts';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
+import { PaginatedList } from '../components/PaginatedList';
 import { ConfirmationModal } from '../components/ConfirmationModal';
 import { errorMessage, formatDate } from '../lib/format';
 import { DEFAULT_CLASSIFICATION_RULES, suggestClassificationRules } from '../../shared/classification-rules';
@@ -688,7 +689,8 @@ export function ClassificationWorkspace({
     </button>;
   }
 
-  const groupedMoves = useMemo(() => {
+  const orderedIssues = useMemo(() => [...(plan?.issues ?? [])].sort((a, b) => Number(b.severity === 'blocking') - Number(a.severity === 'blocking')), [plan?.issues]);
+  const orderedMoves = useMemo(() => {
     const groups = new Map<string, ClassificationPlan['moves']>();
     for (const move of plan?.moves ?? []) {
       const key = `${move.purposeLabel ?? '普通素材'} · ${move.targetFolder}`;
@@ -700,7 +702,7 @@ export function ClassificationWorkspace({
         moves.sort((a, b) => extensionCollator.compare(a.target, b.target));
       }
     }
-    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
+    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).flatMap(([, moves]) => moves);
   }, [plan, timeLapseGroups]);
 
   if (executing) {
@@ -934,7 +936,7 @@ export function ClassificationWorkspace({
           </div>
 
           {plan.issues.length ? <section id="classification-plan-issues" className="plan-issues" aria-label="计划问题"><h3>需要处理与核对</h3>
-          {[...plan.issues].sort((a, b) => Number(b.severity === 'blocking') - Number(a.severity === 'blocking')).map((item) => (
+          <PaginatedList items={orderedIssues} label="归类计划问题">{issues => issues.map((item) => (
             <div key={item.id} className={`plan-issue plan-issue--${item.severity}`}>
               {item.severity === 'blocking' ? <CircleAlert size={18} /> : <AlertTriangle size={18} />}
               <div>
@@ -955,7 +957,7 @@ export function ClassificationWorkspace({
                 ) : null}
               </div>
             </div>
-          ))}
+          ))}</PaginatedList>
           </section> : null}
           <div className="plan-purpose-summary" aria-label="按用途汇总（含附属文件）">
             {(['ordinary', 'timelapse', 'proxy'] as const).map((purpose) => <div key={purpose} className={`plan-purpose--${purpose}`}><span>{PURPOSE_LABELS[purpose]}</span><strong>{plan.moves.filter((move) => (move.purpose ?? 'ordinary') === purpose).length} 个文件</strong></div>)}
@@ -970,9 +972,9 @@ export function ClassificationWorkspace({
                 <span>{plan.sourceFolders.length} 处</span>
               </summary>
               <div>
-                {plan.sourceFolders.map((folder) => (
+                <PaginatedList items={plan.sourceFolders} label="归类来源目录">{folders => folders.map((folder) => (
                   <div className="plan-file" key={folder}><FolderInput size={14} /><span>{folder}</span></div>
-                ))}
+                ))}</PaginatedList>
               </div>
             </details>
           ) : null}
@@ -980,13 +982,20 @@ export function ClassificationWorkspace({
 
 
           <div className="plan-tree" id="classification-plan-moves"><h3 className="plan-section-title">移动明细 <small>按用途与目标目录分组 · 路径相对于素材目录</small></h3>
-            {groupedMoves.map(([folder, moves]) => (
+            <PaginatedList items={orderedMoves} label="归类移动明细">{visible => {
+              const groups = new Map<string, ClassificationPlan['moves']>();
+              for (const move of visible) {
+                const key = `${move.purposeLabel ?? '普通素材'} · ${move.targetFolder}`;
+                const group = groups.get(key);
+                if (group) group.push(move); else groups.set(key, [move]);
+              }
+              return [...groups].map(([folder, moves]) => (
               <details key={folder} open className={`plan-move-group plan-purpose--${moves[0]?.purpose ?? 'ordinary'}`}>
                 <summary>
                   <ChevronDown size={16} />
                   <FolderPlus size={17} />
                   <strong><span className="plan-group-purpose">{moves[0]?.purposeLabel ?? '普通素材'}</span><span className="plan-group-target">{moves[0]?.targetFolder.slice(root.length + 1)}</span></strong>
-                  <span>{moves.length} 个文件</span>
+                  <span>{orderedMoves.length > 100 ? '本页 ' : ''}{moves.length} 个文件</span>
                 </summary>
                 <div>
                   {moves.map((move) => (
@@ -998,7 +1007,7 @@ export function ClassificationWorkspace({
                   ))}
                 </div>
               </details>
-            ))}
+            )); }}</PaginatedList>
             {plan.staying.length > 0 ? (
               <details id="classification-plan-staying" className="plan-staying">
                 <summary>
@@ -1008,9 +1017,9 @@ export function ClassificationWorkspace({
                   <span>{plan.staying.length} 个文件</span>
                 </summary>
                 <div>
-                  {plan.staying.map((file) => (
+                  <PaginatedList items={plan.staying} label="归类保持原位">{files => files.map((file) => (
                     <div className="plan-file" key={file}><RotateCcw size={14} /><span>{file.split('/').at(-1)}</span><code>{file}</code></div>
-                  ))}
+                  ))}</PaginatedList>
                 </div>
               </details>
             ) : null}

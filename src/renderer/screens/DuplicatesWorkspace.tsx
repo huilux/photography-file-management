@@ -31,6 +31,7 @@ import type {
   ScanWarning,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
+import { PaginatedList } from '../components/PaginatedList';
 import { ConfirmationModal } from '../components/ConfirmationModal';
 import { MediaPreview } from '../components/MediaPreview';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
@@ -435,7 +436,12 @@ export function DuplicatesWorkspace({
     + selectedSidecars.reduce((total, sidecar) => total + sidecar.size, 0);
   const selectedWithUncertainSidecars = selectedFiles.filter((file) =>
     file.possibleSidecars.length > 0 || file.sidecarCheckIncomplete);
-  const affectedGroups = result?.groups.filter((group) => group.files.some((file) => selectedPaths.has(file.path))) ?? [];
+  const confirmationRows = useMemo(() => result?.groups.filter(group => group.files.some(file => selectedPaths.has(file.path))).flatMap(group =>
+    group.files.flatMap(file => selectedPaths.has(file.path) ? [
+      { group, path: file.path, kind: 'trashed', label: '移动' },
+      ...file.sidecars.map(sidecar => ({ group, path: sidecar.path, kind: 'sidecar', label: '附属' })),
+      ...file.possibleSidecars.map(sidecar => ({ group, path: sidecar.path, kind: 'uncertain', label: '不移动' })),
+    ] : [{ group, path: file.path, kind: 'kept', label: '保留' }])) ?? [], [result, selectedPaths]);
   const scopeStatus = scanning
     ? stopping ? '正在停止扫描，未完成的结果不会显示' : '正在读取文件内容；可随时停止扫描'
     : detecting ? '正在统计目录中的文件后缀'
@@ -716,21 +722,21 @@ export function DuplicatesWorkspace({
             <p>预计移动 {formatBytes(selectedBytes)}。每组保留的文件会在操作前重新核对，所选文件也会再次逐块比较。清空系统回收站前，磁盘空间不会立即释放。</p>
             <p>能够唯一归属的附属文件会随主体移动。移动前重新核对其归属和文件身份；归属不明确的附属文件留在原处。</p>
             {selectedWithUncertainSidecars.length > 0 ? <p className="duplicate-trash-dialog__warning">所选文件中有 {selectedWithUncertainSidecars.length} 个附属状态待确认。归属不明的附属文件留在原处，明确归属的附属文件仍会随主体移动；若目录无法重新核对，主体也不会移动。</p> : null}
-            <div className="duplicate-trash-dialog__list">
-              {affectedGroups.map((group) => (
-                <section key={group.id}>
-                  <strong>重复组 · 单文件 {formatBytes(group.size)}</strong>
-                  {group.files.filter((file) => !selectedPaths.has(file.path)).map((file) => <div className="is-kept" key={file.path}><span>保留</span><code>{file.path}</code></div>)}
-                  {group.files.filter((file) => selectedPaths.has(file.path)).flatMap((file) => [
-                    <div className="is-trashed" key={file.path}><span>移动</span><code>{file.path}</code></div>,
-                    ...file.sidecars.map((sidecar) => <div className="is-sidecar" key={sidecar.path}><span>附属</span><code>{sidecar.path}</code></div>),
-                    ...file.possibleSidecars.map((sidecar) => <div className="is-uncertain" key={sidecar.path}><span>不移动</span><code>{sidecar.path}</code></div>),
-                  ])}
-                </section>
-              ))}
+            <div className="duplicate-trash-dialog__list" role="region" aria-label="待清理与保留路径" tabIndex={0}>
+              <PaginatedList items={confirmationRows} label="重复清理明细" disabled={trashing}>{rows => {
+                const groups = new Map<string, Array<(typeof rows)[number]>>();
+                for (const row of rows) {
+                  const group = groups.get(row.group.id);
+                  if (group) group.push(row); else groups.set(row.group.id, [row]);
+                }
+                return [...groups].map(([id, entries]) => <section key={id}>
+                  <strong>重复组 · 单文件 {formatBytes(entries[0].group.size)}</strong>
+                  {entries.map(row => <div key={`${row.kind}:${row.path}`} className={`is-${row.kind}`}><span>{row.label}</span><code>{row.path}</code></div>)}
+                </section>);
+              }}</PaginatedList>
             </div>
             <div className="modal-actions">
-              <Button disabled={trashing} onClick={() => setConfirmTrash(false)}>返回检查</Button>
+              <Button data-confirmation-cancel disabled={trashing} onClick={() => setConfirmTrash(false)}>返回检查</Button>
               <Button tone="danger" disabled={trashing} onClick={() => void trashSelected()}>
                 {trashing ? <Spinner label="正在移动" /> : '确认移入回收站'}
               </Button>

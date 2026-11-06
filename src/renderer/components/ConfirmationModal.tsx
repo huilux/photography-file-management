@@ -23,7 +23,7 @@ export function ConfirmationModal({ children, labelledBy, onCancel, busy = false
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = dialogRef.current!;
     // The first button is the safe return/cancel action in these confirmations.
-    (focusable().find(element => element.tagName === 'BUTTON') ?? dialog).focus();
+    (dialog.querySelector<HTMLElement>('[data-confirmation-cancel]') ?? focusable().find(element => element.tagName === 'BUTTON') ?? dialog).focus();
     const keepFocus = (event: FocusEvent) => {
       if (!dialog.contains(event.target as Node)) (focusable()[0] ?? dialog).focus();
     };

@@ -589,3 +589,17 @@ test('对账主扫描显示当前进度，可取消与重试，迟到结果不�
   expect(document.querySelector('.reconcile-results')).not.toBeNull();
   expect(document.querySelector('.preparation-status')).toBeNull();
 });
+
+test('对账整侧清理确认分页不缩小实际清理范围，初始焦点仍在取消', async () => {
+  const rows = Array.from({ length: 205 }, (_, i) => ({ ...result.rows[0], key: String(i), displayStem: `photo-${i}`, filesA: [{ ...result.rows[0].filesA[0], path: `/a/${i}.JPG` }] }));
+  vi.mocked(window.photography.reconcile).mockResolvedValue({ ...result, rows, summary: { matched: 0, conflicts: 0, onlyA: 205, onlyB: 0 } });
+  await click(button('开始对账')); await click(button('清理 A 侧 205'));
+  expect(document.querySelectorAll('.deletion-file-list li')).toHaveLength(100);
+  expect(document.activeElement).toBe(button('取消'));
+  await click(document.querySelector('[aria-label="对账清理明细下一页"]')!);
+  expect(document.querySelector('.deletion-file-list')?.textContent).toContain('/a/100.JPG');
+  await click(document.querySelector('[aria-label="对账清理明细下一页"]')!);
+  expect(document.querySelectorAll('.deletion-file-list li')).toHaveLength(5);
+  await click(button('移入回收站'));
+  expect(deleteFiles).toHaveBeenCalledWith(expect.objectContaining({ paths: rows.map(row => row.filesA[0].path) }));
+});
