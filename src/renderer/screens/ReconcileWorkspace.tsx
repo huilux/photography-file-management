@@ -1,3 +1,4 @@
+import { TaskReportAction } from '../components/TaskReportDialog';
 import {
   AlertTriangle,
   ArrowDownAZ,
@@ -583,6 +584,7 @@ export function ReconcileWorkspace({
   const preparation = usePreparationTask();
   const cleanup = useCleanupTask();
   const [cleanupFailures, setCleanupFailures] = useState<ReconcileDeleteResult['failures']>([]);
+  const [cleanupReport, setCleanupReport] = useState<{ reportId?: string; reportError?: string }>({});
 
   function invalidateReconcile() {
     reconcileGeneration.current += 1;
@@ -594,6 +596,7 @@ export function ReconcileWorkspace({
     setPendingDeletion(null);
     setDeletionNotice(null);
     setCleanupFailures([]);
+    setCleanupReport({});
     setLoading(false);
     setError('');
   }
@@ -682,6 +685,7 @@ export function ReconcileWorkspace({
     setDeleting(true);
     setError('');
     setCleanupFailures([]);
+    setCleanupReport({});
     try {
       const request: ReconcileDeleteRequest = {
         taskId,
@@ -702,6 +706,7 @@ export function ReconcileWorkspace({
       setPreviewRow(null);
       setPendingDeletion(null);
       setCleanupFailures(response.failures);
+      setCleanupReport({ reportId: response.reportId, reportError: response.reportError });
       const deleted = new Set(response.deletedPaths);
       const remaining = pendingDeletion.files.filter(file => !deleted.has(file.path)).length;
       setDeletionNotice(
@@ -740,6 +745,7 @@ export function ReconcileWorkspace({
     setPreviewRow(null);
     setError('');
     setDeletionNotice(null);
+    setCleanupReport({});
     try {
       const nextResult = await window.photography.reconcile({
         taskId,
@@ -859,6 +865,7 @@ export function ReconcileWorkspace({
         <Notice tone={deletionNotice.tone}>{deletionNotice.text}</Notice>
       ) : null}
 
+      <TaskReportAction {...cleanupReport} />
       {cleanupFailures.length ? <PaginatedList items={cleanupFailures} label="对账清理失败">{failures => failures.map(failure => <Notice key={failure.path} tone="warning">{failure.path}（{failure.reason}）</Notice>)}</PaginatedList> : null}
 
       {!result ? (

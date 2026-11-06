@@ -149,4 +149,43 @@ click('停止清理');waitfor("[...document.querySelectorAll('button')].some(b=>
 waitfor("!document.querySelector('[role=dialog]')&&document.body.textContent.includes('清理已停止')")
 check('真实重复清理停止保留全部副本',manifest(paths['duplicates'])==before_cleanup)
 
+
+# Stopped cleanups remain inspectable after leaving their workspaces.
+cli('press','Alt+6');js("[...document.querySelectorAll('.settings-sidebar button')].find(e=>e.textContent.includes('任务报告')).click();true");waitfor("document.querySelectorAll('.task-report-history>li').length===4")
+check('清理历史保留对账和重复清理报告',js("document.querySelector('.task-report-history').textContent.includes('对账清理')&&document.querySelector('.task-report-history').textContent.includes('重复清理')"))
+js("[...document.querySelectorAll('.task-report-history>li')].find(e=>e.textContent.includes('重复清理')).querySelector('button').click();true")
+waitfor("!!document.querySelector('.task-report-dialog')")
+check('清理报告显示方式与未处理文件',js("document.querySelector('.task-report-facts').textContent.includes('系统回收站')&&document.querySelector('tbody').textContent.includes('未开始')"));inspect('cleanup-task-report')
+exported=Path(native('report-export').decode());click('导出报告（JSON）');waitfor("document.body.textContent.includes('报告已导出')")
+check('清理报告完整导出且无虚构回收站目标',all('target' not in f for f in json.loads(exported.read_text())['files']));cli('press','Escape')
+
+# Crash the actual renderer while a validated import is held in main-process I/O.
+source_before=manifest(paths['task-source']);target_before=manifest(paths['task-target'])
+js("""(async()=>{const scanId=crypto.randomUUID();await new Promise((resolve,reject)=>{const off=photography.onImportScanEvent(e=>{if(e.scanId!==scanId)return;if(e.type==='complete'){off();resolve()}if(e.type==='failed'){off();reject(new Error(e.issue.message))}});photography.startImportScan({scanId,sourceRoot:%s,destinationRoot:%s,includeHidden:false}).catch(reject)});window.crashPlan=await photography.createImportPlan({scanId,destinationRoot:%s,selectedFileIds:['0.JPG','1.JPG']});return true})()"""%(json.dumps(str(paths['task-source'])),json.dumps(str(paths['task-target'])),json.dumps(str(paths['task-target']))))
+native('hold-reads',fixture='task-source')
+js("photography.executeImport(window.crashPlan.id).catch(()=>undefined);true")
+waitfor("(async()=>!!(await photography.getFileTask())?.running)()")
+native('crash-renderer');native('reload-renderer')
+waitfor("document.body.textContent.includes('素材导入仍在执行')")
+check('真实渲染器崩溃后接回原任务并锁定工作区',js("!document.querySelector('.sidebar')&&[...document.querySelectorAll('button')].some(e=>e.textContent==='停止任务')"));inspect('active-import-reattached')
+click('停止任务');check('接回任务的停止保持等待界面',js("document.body.textContent.includes('正在安全停止')"))
+native('release-reads');waitfor("document.body.textContent.includes('素材导入已结束')")
+check('崩溃后安全停止保持来源与目标不变',manifest(paths['task-source'])==source_before and manifest(paths['task-target'])==target_before)
+click('重新检查本地状态');waitfor("!!document.querySelector('.sidebar')")
+check('接回任务结束后通过恢复检查才返回工作区',js("document.querySelector('.sidebar')!==null"))
+
+# Seed a valid interrupted classification using a real plan and synthetic files only.
+media_before=manifest(paths['task-classification'])
+plan=js("(async()=>await photography.createClassificationPlan({root:%s,rules:[{id:'jpg',folderName:'JPG',extensions:['JPG']}],sidecarExtensions:['XMP']}))()"%json.dumps(str(paths['task-classification'])))
+for directory in plan['foldersToCreate']:Path(directory).mkdir(parents=True,exist_ok=True)
+for move in plan['moves']:Path(move['source']).rename(move['target'])
+record={'version':1,'operation':'classify','root':plan['root'],'planId':plan['id'],'createdAt':plan['createdAt'],'updatedAt':plan['createdAt'],'moves':plan['moves'],'completedMoveIds':[m['id'] for m in plan['moves']],'currentMoveId':None,'createdFolders':plan['foldersToCreate'],'removedSourceFolders':[],'phase':'moving'}
+(root/'userdata'/'classification-recovery.json').write_text(json.dumps(record))
+cli('reload');waitfor("document.body.textContent.includes('检测到未完成的文件移动')")
+native('hold-reads',fixture='task-classification');click('检查并回滚')
+waitfor("document.body.textContent.includes('检查恢复文件')");inspect('classification-recovery-progress')
+check('原生恢复进度显示当前路径并锁定重复操作',js("document.querySelector('.preparation-status').textContent.includes('task-classification')&&[...document.querySelectorAll('.recovery-actions button')].every(e=>e.disabled)"))
+native('release-reads');waitfor("!!document.querySelector('.sidebar')")
+check('真实恢复保留素材字节和修改时间',manifest(paths['task-classification'])==media_before)
+
 cli('close')

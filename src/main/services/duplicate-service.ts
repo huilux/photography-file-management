@@ -21,6 +21,7 @@ import {
 import type { CleanupContext } from './cleanup';
 import { FileOperationLock } from './file-operation-lock';
 import { matchSidecars, type SidecarOwnership } from './sidecars';
+import type { TaskReportStore } from './task-reports';
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -70,7 +71,7 @@ export class DuplicateService {
   private prepared: { scanId: string; result: DuplicateScanResult; sidecarExtensions: string[] } | null = null;
   private trashing = false;
 
-  constructor(private readonly operationLock: FileOperationLock) {}
+  constructor(private readonly operationLock: FileOperationLock, private readonly reports?: TaskReportStore) {}
 
   async scan(
     request: DuplicateScanStartRequest,
@@ -122,6 +123,7 @@ export class DuplicateService {
     trashFile: (filePath: string) => Promise<void>,
     task?: CleanupContext,
   ): Promise<DuplicateTrashResult> {
+    const startedAt = new Date().toISOString();
     const release = this.operationLock.acquire('duplicates');
     if (!release) throw new Error('已有文件操作正在执行，暂时不能清理重复文件');
     this.trashing = true;
@@ -241,7 +243,15 @@ export class DuplicateService {
         }),
       };
       if (this.prepared === prepared) this.prepared = { ...prepared, result };
-      return { trashedPaths, trashedSidecarPaths, failures, result, ...(task?.signal.aborted ? { stopped: true } : {}) };
+      const outcome = { trashedPaths, trashedSidecarPaths, failures, result, ...(task?.signal.aborted ? { stopped: true } : {}) };
+      if (!this.reports) return outcome;
+      const planned = [...selected].flatMap(source => {
+        const file = filesByPath.get(source)!;
+        return [{ source, size: file.size, role: 'subject' as const },
+          ...file.sidecars.map(sidecar => ({ source: sidecar.path, size: sidecar.size, role: 'sidecar' as const }))];
+      });
+      return { ...outcome, ...await this.reports.recordCleanup('duplicate-cleanup', prepared.result.root, prepared.result.root, 'trash', planned,
+        { removedPaths: [...trashedPaths, ...trashedSidecarPaths], failures, stopped: outcome.stopped }, startedAt) };
     } finally {
       this.trashing = false;
       release();

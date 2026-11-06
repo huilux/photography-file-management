@@ -17,7 +17,8 @@ const MAX_SUMMARY_BYTES = 256 * 1024;
 const idSchema = z.string().uuid();
 const reportPath = z.string().min(1).max(32768).refine(value => path.isAbsolute(value) && !value.includes('\0'));
 const reportFields = {
-  id: idSchema, kind: z.enum(['import', 'classification']),
+  id: idSchema, kind: z.enum(['import', 'classification', 'reconcile-cleanup', 'duplicate-cleanup']),
+  deletionMode: z.enum(['trash', 'permanent']).optional(),
   status: z.enum(['completed', 'stopped', 'blocked', 'failed', 'rolled-back']),
   startedAt: z.string().datetime(), finishedAt: z.string().datetime(),
   sourceRoot: reportPath, destinationRoot: reportPath,
@@ -28,11 +29,20 @@ const reportSchema: z.ZodType<TaskReport> = z.object({
   version: z.literal(1), ...reportFields,
   issues: z.array(z.object({ message: z.string(), path: z.string().optional() }).strict()),
   files: z.array(z.object({
-    source: reportPath, target: reportPath,
-    status: z.enum(['copied', 'skipped', 'moved', 'unchanged', 'rolled-back', 'failed', 'stopped', 'not-started', 'needs-attention']),
+    source: reportPath, target: reportPath.optional(), role: z.enum(['subject', 'sidecar']).optional(),
+    status: z.enum(['copied', 'skipped', 'moved', 'unchanged', 'rolled-back', 'failed', 'stopped', 'not-started', 'needs-attention', 'trashed', 'deleted']),
     size: z.number().nonnegative().optional(), verification: z.enum(['size', 'sha256', 'existing-identical']).optional(),
   }).strict()),
-}).strict();
+}).strict().superRefine((report, context) => {
+  const cleanup = report.kind === 'reconcile-cleanup' || report.kind === 'duplicate-cleanup';
+  if (cleanup ? !report.deletionMode || report.files.some(file => !file.role || file.target !== undefined)
+    : report.files.some(file => !file.target) || report.deletionMode !== undefined) {
+    context.addIssue({ code: 'custom', message: '任务报告文件字段与任务类型不符' });
+  }
+  if (report.kind === 'duplicate-cleanup' && report.deletionMode !== 'trash') {
+    context.addIssue({ code: 'custom', message: '重复清理仅允许回收站方式' });
+  }
+});
 
 interface SummaryRecord {
   version: 1;
@@ -197,6 +207,25 @@ export class TaskReportStore {
     return this.save({ version: 1, id: randomUUID(), kind: 'classification', status: result.status, startedAt,
       finishedAt: new Date().toISOString(), sourceRoot: plan.root, destinationRoot: plan.root,
       message: result.message, issues: result.issues.map(({ message, path }) => ({ message, path })), files });
+  }
+
+  recordCleanup(
+    kind: 'reconcile-cleanup' | 'duplicate-cleanup', sourceRoot: string, destinationRoot: string,
+    deletionMode: 'trash' | 'permanent', planned: Array<Pick<TaskReportFile, 'source' | 'size' | 'role'>>,
+    result: { removedPaths: string[]; failures: Array<{ path: string; reason: string }>; stopped?: boolean }, startedAt: string,
+  ) {
+    const removed = new Set(result.removedPaths);
+    const failed = new Set(result.failures.map(file => file.path));
+    const files = [...new Map(planned.map(file => [file.source, file])).values()].map<TaskReportFile>(file => ({
+      ...file, status: (removed.has(file.source) ? deletionMode === 'trash' ? 'trashed' : 'deleted'
+        : failed.has(file.source) ? 'failed' : 'not-started'),
+    }));
+    return this.save({ version: 1, id: randomUUID(), kind, deletionMode, sourceRoot, destinationRoot,
+      status: result.stopped ? 'stopped' : result.failures.length ? 'failed' : 'completed',
+      startedAt, finishedAt: new Date().toISOString(), files,
+      message: `${result.stopped ? '清理已安全停止' : '清理结束'}：${removed.size} 个文件已${deletionMode === 'trash' ? '移入回收站' : '永久删除'}，${result.failures.length} 个失败，${files.filter(file => file.status === 'not-started').length} 个未处理。`,
+      issues: result.failures.map(file => ({ message: file.reason, path: file.path })),
+    });
   }
 
   async export(id: string, destination: string): Promise<string> {

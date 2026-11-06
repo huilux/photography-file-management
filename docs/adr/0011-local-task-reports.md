@@ -1,6 +1,6 @@
 # 有界的本地任务报告
 
-状态：已接受；扩展 [ADR-0007](0007-separate-mounted-media-import.md) 中不保留导入历史的约束，不改变素材库和恢复设计。
+状态：清理任务范围由 [ADR-0018](0018-cleanup-task-reports.md) 扩展；扩展 [ADR-0007](0007-separate-mounted-media-import.md) 中不保留导入历史的约束，不改变素材库和恢复设计。
 
 ## 决策
 

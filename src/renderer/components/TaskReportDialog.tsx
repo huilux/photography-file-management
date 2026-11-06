@@ -4,13 +4,17 @@ import type { TaskFileStatus, TaskReport } from '../../shared/contracts';
 import { errorMessage, formatDate } from '../lib/format';
 import { Button, Notice } from './Ui';
 import { ViewerDialog } from './ViewerDialog';
+import { PaginatedList } from './PaginatedList';
 
 export const taskFileLabels: Record<TaskFileStatus, string> = {
+  trashed: '已移入回收站', deleted: '已永久删除',
   copied: '已复制', skipped: '相同跳过', moved: '已移动', unchanged: '保持原位',
   'rolled-back': '已回滚／保持原位', failed: '失败', stopped: '已停止',
   'not-started': '未开始', 'needs-attention': '待人工核对',
 };
 export const taskStatusLabels = { completed: '完成', stopped: '已停止', blocked: '未开始', failed: '未完整完成', 'rolled-back': '已回滚' };
+
+export const taskKindLabels = { import: '素材导入', classification: '导入归类', 'reconcile-cleanup': '对账清理', 'duplicate-cleanup': '重复清理' };
 
 export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const [report, setReport] = useState<TaskReport | null>(null);
@@ -32,6 +36,7 @@ export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => v
   const files = useMemo(() => report?.files.filter(file => filter === 'all' || file.status === filter) ?? [], [report, filter]);
   const pages = Math.max(1, Math.ceil(files.length / 100));
   const currentPage = Math.min(page, pages - 1);
+  const cleanup = report?.kind === 'reconcile-cleanup' || report?.kind === 'duplicate-cleanup';
   async function exportReport() {
     setExporting(true); setError(''); setExported('');
     try { setExported(await window.photography.exportTaskReport(id) ?? ''); }
@@ -46,14 +51,16 @@ export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => v
       {!report && !error ? <p role="status">正在读取任务报告…</p> : null}
       {exported ? <Notice tone="success">报告已导出：<code>{exported}</code></Notice> : null}
       {report ? <>
-        <div><h2>{report.kind === 'import' ? '素材导入' : '导入归类'} · {taskStatusLabels[report.status]}</h2><p>{report.message}</p></div>
+        <div><h2>{taskKindLabels[report.kind]} · {taskStatusLabels[report.status]}</h2><p>{report.message}</p></div>
         <dl className="task-report-facts">
           <div><dt>开始</dt><dd>{formatDate(report.startedAt)}</dd></div><div><dt>结束</dt><dd>{formatDate(report.finishedAt)}</dd></div>
-          <div><dt>来源</dt><dd><code>{report.sourceRoot}</code></dd></div><div><dt>目标</dt><dd><code>{report.destinationRoot}</code></dd></div>
+          <div><dt>{report.kind === 'reconcile-cleanup' ? '目录 A' : cleanup ? '扫描目录' : '来源'}</dt><dd><code>{report.sourceRoot}</code></dd></div>
+          {report.kind !== 'duplicate-cleanup' ? <div><dt>{cleanup ? '目录 B' : '目标'}</dt><dd><code>{report.destinationRoot}</code></dd></div> : null}
+          {cleanup ? <div><dt>清理方式</dt><dd>{report.deletionMode === 'permanent' ? '永久删除' : '系统回收站'}</dd></div> : null}
           {report.kind === 'import' ? <div><dt>新副本校验</dt><dd>{report.verification === 'sha256' ? 'SHA-256 完整内容校验' : '写入与大小校验'}</dd></div> : null}
         </dl>
-        <p>报告记录任务结束时的结果，原路径与计划目标不代表当前磁盘状态，也不是恢复或撤销依据。失败和待核对项不能据此判断目标是否存在；相同跳过项沿用计划中的内容判断。</p>
-        {report.issues.map((issue, index) => <Notice tone="warning" key={index}>{issue.message}{issue.path ? <code>{issue.path}</code> : null}</Notice>)}
+        <p>{cleanup ? '报告记录当时实际清理结果，区分主体、附属文件及未处理项；不代表当前磁盘状态，也不能据此恢复文件或再次清理。回收站内部位置不在报告中。' : '报告记录任务结束时的结果，原路径与计划目标不代表当前磁盘状态，也不是恢复或撤销依据。失败和待核对项不能据此判断目标是否存在；相同跳过项沿用计划中的内容判断。'}</p>
+        {report.issues.length ? <PaginatedList items={report.issues} label="任务报告问题">{visible => visible.map((issue, index) => <Notice tone="warning" key={index}>{issue.message}{issue.path ? <code>{issue.path}</code> : null}</Notice>)}</PaginatedList> : null}
         <nav className="task-report-pagination" aria-label="任务报告分页">
           <label>结果筛选 <select value={filter} onChange={event => { setFilter(event.target.value as typeof filter); changePage(0); }}>
             <option value="all">全部结果</option>{Object.entries(taskFileLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -62,10 +69,10 @@ export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => v
           <Button tone="quiet" disabled={currentPage === 0} onClick={() => changePage(currentPage - 1)}>上一页报告</Button>
           <Button tone="quiet" disabled={currentPage + 1 >= pages} onClick={() => changePage(currentPage + 1)}>下一页报告</Button>
         </nav>
-        <table className="task-report-table"><thead><tr><th scope="col">原路径</th><th scope="col">计划目标</th><th scope="col">结果</th><th scope="col">内容校验</th></tr></thead><tbody>
+        <table className="task-report-table"><thead><tr><th scope="col">原路径</th><th scope="col">{cleanup ? '文件类型' : '计划目标'}</th><th scope="col">结果</th>{!cleanup ? <th scope="col">内容校验</th> : null}</tr></thead><tbody>
           {files.slice(currentPage * 100, (currentPage + 1) * 100).map((file, index) => <tr key={`${currentPage}:${index}`}>
-            <td><code>{file.source}</code></td><td><code>{file.target}</code></td><td>{taskFileLabels[file.status]}</td>
-            <td>{file.verification === 'sha256' ? 'SHA-256 通过' : file.verification === 'size' ? '写入与大小通过' : file.verification === 'existing-identical' ? '计划中内容相同' : '—'}</td>
+            <td><code>{file.source}</code></td><td>{cleanup ? file.role === 'sidecar' ? '附属文件' : '主体文件' : <code>{file.target}</code>}</td><td>{taskFileLabels[file.status]}</td>
+            {!cleanup ? <td>{file.verification === 'sha256' ? 'SHA-256 通过' : file.verification === 'size' ? '写入与大小通过' : file.verification === 'existing-identical' ? '计划中内容相同' : '—'}</td> : null}
           </tr>)}
         </tbody></table>
         {!files.length ? <p>当前筛选下没有文件记录。</p> : null}

@@ -17,6 +17,7 @@ npm test
 
 | 范围 | 回归约束 | 测试入口 |
 | --- | --- | --- |
+| 清理任务报告 | 永久删除/回收站、主体与附属、真实失败及停止后的未处理项、重启历史与排他导出、报告保存失败保留文件结果、问题分页及筛选。 | [cleanup-reports](../tests/cleanup-reports.test.ts)、[task-reports-ui](../tests/task-reports-ui.test.tsx) |
 | 恢复进度与长列表 | 导入检查/清理及归类回滚阶段和完成数量、原片保留；一万条异常路径仅渲染 100 项、翻页、更新后重置、恢复期间操作门禁。 | [recovery-progress-ui](../tests/recovery-progress-ui.test.tsx)、[import-recovery](../tests/import-recovery.test.ts)、[classification-recovery](../tests/classification-recovery.test.ts) |
 | 界面重建接回任务 | 运行中快照、待启动停止、单份轻量终态、旧 UUID/子框架拒绝、进度投递失败不影响任务、查询失败门禁和结束后重读恢复。 | [file-task](../tests/file-task.test.ts)、[file-task-ipc](../tests/file-task-ipc.test.ts)、[app-startup-recovery](../tests/app-startup-recovery.test.tsx) |
 | 单实例启动 | 后续进程退出且不初始化存储/IPC/窗口；重复启动恢复、显示、聚焦已有窗口，已销毁窗口安全忽略。 | [single-instance](../tests/single-instance.test.ts) |

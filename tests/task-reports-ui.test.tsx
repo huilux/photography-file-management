@@ -51,3 +51,26 @@ test('result report dialog is outside live result announcements and restores foc
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.querySelector('[role="dialog"]')).toBeNull(); expect(document.activeElement).toBe(opener);
 });
+
+test.each(['reconcile-cleanup', 'duplicate-cleanup'] as const)('%s report distinguishes deletion mode and file roles, paginates problems and filters actual removals', async kind => {
+  const cleanup: TaskReport = { ...report, kind, deletionMode: kind === 'reconcile-cleanup' ? 'permanent' : 'trash', verification: undefined,
+    files: Array.from({ length: 205 }, (_, index) => ({ source: `/source/${index}.JPG`, role: index % 2 ? 'sidecar' : 'subject',
+      status: index < 200 ? kind === 'reconcile-cleanup' ? 'deleted' : 'trashed' : 'not-started' })),
+    issues: Array.from({ length: 205 }, (_, index) => ({ message: `核对问题 ${index}`, path: `/source/${index}.JPG` })),
+  };
+  await render(<TaskReportDialog id={cleanup.id} onClose={vi.fn()} />, { getTaskReport: vi.fn().mockResolvedValue(cleanup) });
+  expect(document.querySelector('h2')?.textContent).toContain(kind === 'reconcile-cleanup' ? '对账清理' : '重复清理');
+  expect(document.querySelector('.task-report-facts')?.textContent).toContain(kind === 'reconcile-cleanup' ? '永久删除' : '系统回收站');
+  expect(document.querySelectorAll('tbody tr')).toHaveLength(100);
+  expect(document.querySelector('tbody')?.textContent).toContain('主体文件');
+  expect(document.querySelector('tbody')?.textContent).toContain('附属文件');
+  expect(document.querySelector('thead')?.textContent).not.toContain('计划目标');
+  expect(document.querySelectorAll('.task-report-body .notice')).toHaveLength(100);
+  const next = document.querySelector<HTMLButtonElement>('[aria-label="任务报告问题下一页"]')!;
+  await act(async () => next.click());
+  expect(document.querySelector('.notice')?.textContent).toContain('核对问题 100');
+  const filter = document.querySelector<HTMLSelectElement>('.task-report-pagination select')!;
+  await act(async () => { filter.value = 'not-started'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(document.querySelectorAll('tbody tr')).toHaveLength(5);
+  expect(document.querySelector('tbody')?.textContent).toContain('/source/200.JPG');
+});

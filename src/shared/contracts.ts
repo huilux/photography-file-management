@@ -97,6 +97,8 @@ export interface ReconcileDeleteRequest {
 }
 
 export interface ReconcileDeleteResult {
+  reportId?: string;
+  reportError?: string;
   stopped?: boolean;
   deletedPaths: string[];
   failures: {
@@ -427,6 +429,8 @@ export interface DuplicateTrashRequest {
 }
 
 export interface DuplicateTrashResult {
+  reportId?: string;
+  reportError?: string;
   stopped?: boolean;
   trashedPaths: string[];
   trashedSidecarPaths: string[];
@@ -588,18 +592,20 @@ export interface RecoveryProgress {
   currentPath?: string;
 }
 
-export type TaskFileStatus = 'copied' | 'skipped' | 'moved' | 'unchanged' | 'rolled-back' | 'failed' | 'stopped' | 'not-started' | 'needs-attention';
+export type TaskFileStatus = 'copied' | 'skipped' | 'moved' | 'unchanged' | 'rolled-back' | 'failed' | 'stopped' | 'not-started' | 'needs-attention' | 'trashed' | 'deleted';
 export interface TaskReportFile {
   source: string;
-  target: string;
+  target?: string;
   status: TaskFileStatus;
+  role?: 'subject' | 'sidecar';
   size?: number;
   verification?: 'size' | 'sha256' | 'existing-identical';
 }
 export interface TaskReport {
   version: 1;
   id: string;
-  kind: 'import' | 'classification';
+  kind: 'import' | 'classification' | 'reconcile-cleanup' | 'duplicate-cleanup';
+  deletionMode?: 'trash' | 'permanent';
   status: ImportExecutionResult['status'] | ClassificationExecutionResult['status'];
   startedAt: string;
   finishedAt: string;

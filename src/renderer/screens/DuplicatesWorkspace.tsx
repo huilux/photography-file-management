@@ -1,3 +1,4 @@
+import { TaskReportAction } from '../components/TaskReportDialog';
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { PreparationStatus } from '../components/PreparationStatus';
 import {
@@ -112,6 +113,7 @@ export function DuplicatesWorkspace({
   const [confirmTrash, setConfirmTrash] = useState(false);
   const [trashing, setTrashing] = useState(false);
   const [trashFailures, setTrashFailures] = useState<Array<{ path: string; reason: string }>>([]);
+  const [cleanupReport, setCleanupReport] = useState<{ reportId?: string; reportError?: string }>({});
   const [sort, setSort] = useState<DuplicateSort>('waste');
   const [page, setPage] = useState(0);
   const paginationRef = useRef<HTMLElement>(null);
@@ -168,6 +170,7 @@ export function DuplicatesWorkspace({
     setSelectionNote('');
     setConfirmTrash(false);
     setTrashFailures([]);
+    setCleanupReport({});
   }
 
   async function detect(directory: string, hidden = includeHidden, preserveSelection = false) {
@@ -361,6 +364,7 @@ export function DuplicatesWorkspace({
     setError('');
     setStatus('');
     setTrashFailures([]);
+    setCleanupReport({});
     try {
       const outcome = await window.photography.trashDuplicates({
         taskId,
@@ -372,6 +376,7 @@ export function DuplicatesWorkspace({
       setSelectedPaths(new Set([...selectedPaths].filter(filePath => !trashed.has(filePath))));
       setSelectionNote('');
       setTrashFailures(outcome.failures);
+      setCleanupReport({ reportId: outcome.reportId, reportError: outcome.reportError });
       setStatus(outcome.stopped ? `清理已停止。已移动 ${outcome.trashedPaths.length} 个重复文件和 ${outcome.trashedSidecarPaths.length} 个附属文件；剩余 ${selectedPaths.size - trashed.size} 个素材保留勾选，可检查后继续。` : outcome.trashedPaths.length > 0
         ? `已将 ${outcome.trashedPaths.length} 个重复文件和 ${outcome.trashedSidecarPaths.length} 个附属文件移入系统回收站。`
         : '没有文件移入回收站。');
@@ -536,6 +541,7 @@ export function DuplicatesWorkspace({
         </Notice>
       ) : null}
       {status ? <Notice>{status}</Notice> : null}
+      <TaskReportAction {...cleanupReport} />
       {trashFailures.length > 0 ? (
         <Notice tone="warning" title={`${trashFailures.length} 个文件未移动`}>
           <details className="duplicate-trash-failures">

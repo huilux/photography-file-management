@@ -21,3 +21,4 @@ ADR 记录决策原因与代价，当前行为以[功能规格](../functional-sp
 | [0015](0015-shared-metadata-readers.md) | 共享且可取消的元数据读取 | 已接受 |
 | [0016](0016-lightweight-report-summaries.md) | 可重建的轻量任务报告摘要 | 已接受 |
 | [0017](0017-in-memory-file-task-reattachment.md) | 界面重建接回主进程文件任务 | 已接受 |
+| [0018](0018-cleanup-task-reports.md) | 有界清理任务结果报告 | 已接受 |

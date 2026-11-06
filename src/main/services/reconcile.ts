@@ -25,8 +25,11 @@ import { FileOperationLock } from './file-operation-lock';
 import { matchSidecars, type SidecarOwnership } from './sidecars';
 import type { CleanupContext } from './cleanup';
 import type { PreparationContext } from './preparation';
+import type { TaskReportStore } from './task-reports';
 
 interface PreparedReconcilePlan {
+  directoryA: string;
+  directoryB: string;
   sidecarExtensions: string[];
   files: Map<
     string,
@@ -119,6 +122,7 @@ export class ReconcileService {
   constructor(
     private readonly operationLock: FileOperationLock = new FileOperationLock(),
     private readonly readDirectory: typeof readDirectFiles = readDirectFiles,
+    private readonly reports?: TaskReportStore,
   ) {}
 
   clearPreparedPlans(): void {
@@ -184,6 +188,7 @@ export class ReconcileService {
       task?.report({ stage: 'finalizing', completed: result.rows.length, total: result.rows.length });
       signal.throwIfAborted();
       this.preparedPlans.set(planId, {
+        directoryA: request.directoryA, directoryB: request.directoryB,
         files,
         sidecarExtensions: [...request.sidecarExtensions],
       });
@@ -199,6 +204,7 @@ export class ReconcileService {
     deleteFile: (filePath: string) => Promise<void>,
     task?: CleanupContext,
   ): Promise<ReconcileDeleteResult> {
+    const startedAt = new Date().toISOString();
     const releaseOperationLock = this.operationLock.acquire('reconcile');
     if (!releaseOperationLock) {
       throw new Error('已有文件操作正在执行，暂时不能清理对账文件');
@@ -212,6 +218,14 @@ export class ReconcileService {
 
       const failures: ReconcileDeleteResult['failures'] = [];
       const paths = new Set(request.paths);
+      const planned = [...paths].flatMap(source => {
+        const entry = plan.files.get(source);
+        return [{ source, size: entry?.file.size, role: 'subject' as const },
+          ...(entry?.sidecars ?? []).map(file => ({ source: file.path, size: file.size, role: 'sidecar' as const }))];
+      });
+      const finish = async (result: ReconcileDeleteResult): Promise<ReconcileDeleteResult> => this.reports
+        ? { ...result, ...await this.reports.recordCleanup('reconcile-cleanup', plan.directoryA, plan.directoryB, request.mode ?? 'trash', planned,
+          { ...result, removedPaths: result.deletedPaths }, startedAt) } : result;
       let checked = 0, completed = 0;
       const report = (stage: 'checking' | 'cleaning', currentPath?: string) => task?.report({ stage, completed: stage === 'checking' ? checked : completed, total: paths.size, currentPath });
       report('checking', request.paths[0]);
@@ -268,7 +282,7 @@ export class ReconcileService {
       }
 
       if (authorized.length === 0) {
-        return { deletedPaths: [], failures, ...(task?.signal.aborted ? { stopped: true } : {}) };
+        return await finish({ deletedPaths: [], failures, ...(task?.signal.aborted ? { stopped: true } : {}) });
       }
 
       const deletedPaths: string[] = [];
@@ -307,11 +321,11 @@ export class ReconcileService {
         }
         completed += 1; report('cleaning', entry.file.path);
       }
-      return {
+      return await finish({
         deletedPaths,
         failures,
         ...(task?.signal.aborted ? { stopped: true } : {}),
-      };
+      });
     } finally {
       releaseOperationLock();
     }

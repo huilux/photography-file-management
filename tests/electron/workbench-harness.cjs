@@ -13,7 +13,7 @@ const userData = path.join(fixture, 'userdata');
 const choices = [];
 const exportChoices = [];
 const importSource = path.join(fixture, 'import-source'), importDestination = path.join(fixture, 'import-destination');
-const namedFixtures = Object.fromEntries(['reconcile-a','reconcile-b','classification','duplicates','mixed-media','import-empty-target'].map(name => [name,path.join(fixture,name)]));
+const namedFixtures = Object.fromEntries(['reconcile-a','reconcile-b','classification','duplicates','mixed-media','import-empty-target','task-source','task-target','task-classification'].map(name => [name,path.join(fixture,name)]));
 Object.assign(namedFixtures, { photos, 'import-source': importSource, 'import-destination': importDestination });
 fs.mkdirSync(photos); fs.mkdirSync(userData);
 fs.mkdirSync(importSource); fs.mkdirSync(importDestination);
@@ -34,6 +34,14 @@ app.on('browser-window-created', (_event, window) => window.webContents.setBackg
 
 (async () => {
   execFileSync('node', [path.join(__dirname, 'prepare-workbench-fixture.cjs'), fixture], { stdio: 'inherit' });
+  for (const name of ['task-source', 'task-target', 'task-classification']) fs.mkdirSync(namedFixtures[name]);
+  for (const name of ['task-source', 'task-classification']) {
+    for (let index = 0; index < 2; index++) {
+      const file = path.join(namedFixtures[name], `${index}.JPG`);
+      fs.writeFileSync(file, Buffer.alloc(8192, index + 1));
+      fs.utimesSync(file, new Date('2026-11-06T00:00:00Z'), new Date('2026-11-06T00:00:00Z'));
+    }
+  }
   require(path.join(repo, '.vite/build/main.js'));
   await app.whenReady();
   const server = http.createServer(async (request, response) => {
@@ -42,6 +50,11 @@ app.on('browser-window-created', (_event, window) => window.webContents.setBackg
       const window = BrowserWindow.getAllWindows()[0];
       if (!window) throw new Error('Window not ready');
       if (url.pathname === '/fixture') { response.setHeader('Content-Type','application/json');response.end(JSON.stringify({root:fixture,paths:namedFixtures}));return; }
+      if (url.pathname === '/crash-renderer') {
+        const gone = new Promise(resolve => window.webContents.once('render-process-gone', resolve));
+        process.kill(window.webContents.getOSProcessId(), 'SIGKILL'); await gone; response.end('crashed'); return;
+      }
+      if (url.pathname === '/reload-renderer') { window.webContents.reload(); response.end('reloading'); return; }
       if (url.pathname === '/report-export') {
         const directory = path.join(fixture, 'report-exports'); fs.mkdirSync(directory, { recursive: true });
         const file = path.join(directory, `report-${randomUUID()}.json`);
