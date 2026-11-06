@@ -86,21 +86,24 @@ export function ImportExecutionStep({
       copiedBytes: 0,
       totalBytes: plan.summary.copyBytes,
     };
+    const verifying = current.phase === 'verifying';
+    const measuredBytes = verifying ? current.verifiedBytes ?? 0 : current.copiedBytes;
+    const measuredTotal = verifying ? current.totalVerificationBytes ?? 0 : current.totalBytes;
     return (
       <section className="import-execution" aria-label="正在复制素材">
         <div className="import-execution__scanline" aria-hidden="true" />
         <header>
           <span className="eyebrow">复制进行中</span>
-          <h2 aria-live="polite">{current.phase === 'validating' ? '正在重新核对磁盘状态' : current.phase === 'stopping' ? '正在安全停止' : '正在复制到批次目录'}</h2>
+          <h2 aria-live="polite">{current.phase === 'validating' ? '正在重新核对磁盘状态' : current.phase === 'stopping' ? '正在安全停止' : verifying ? '正在进行 SHA-256 完整校验' : '正在复制到批次目录'}</h2>
           <p>来源文件始终保留。停止导入后，已经完成的副本会保留。</p>
         </header>
         <div className="import-execution__meter">
           <div><Spinner label={current.phase === 'validating' ? '核对来源与目标' : '无覆盖复制'} /><strong>{current.completedFiles} / {current.totalFiles}</strong></div>
-          <progress aria-label="素材复制进度" aria-valuetext={`${formatBytes(current.copiedBytes)} / ${formatBytes(current.totalBytes)}`} value={current.copiedBytes} max={current.totalBytes || 1} />
+          <progress aria-label={verifying ? '素材完整校验进度' : '素材复制进度'} aria-valuetext={`${formatBytes(measuredBytes)} / ${formatBytes(measuredTotal)}`} value={measuredBytes} max={measuredTotal || 1} />
           <div className="import-execution__telemetry">
             <span><small>已复制</small><strong>{formatBytes(current.copiedBytes)} / {formatBytes(current.totalBytes)}</strong></span>
-            <span><small>当前速度</small><strong>{current.bytesPerSecond ? `${formatBytes(current.bytesPerSecond)}/s` : '计算中'}</strong></span>
-            <span><small>预计剩余</small><strong>{eta}</strong></span>
+            <span><small>{verifying ? '校验读取' : '当前速度'}</small><strong>{verifying ? `${formatBytes(measuredBytes)} / ${formatBytes(measuredTotal)}` : current.bytesPerSecond ? `${formatBytes(current.bytesPerSecond)}/s` : '计算中'}</strong></span>
+            <span><small>预计剩余</small><strong>{verifying ? '校验中' : eta}</strong></span>
           </div>
           <code>{current.currentRelativePath ?? '正在准备第一项…'}</code>
         </div>
@@ -145,6 +148,7 @@ export function ImportExecutionStep({
         <small>本次结果的批次目录</small>
         <code>{result.destinationRoot || '未生成批次目录'}</code>
       </div>
+      {result.verification === 'sha256' ? <p>新副本 SHA-256 完整校验通过：{result.verified ?? 0} 个。已跳过文件沿用计划中的相同内容检查。</p> : null}
       <Notice tone={attention ? 'danger' : result.status === 'completed' ? 'success' : 'warning'} title={attention ? '需要人工检查恢复状态' : '来源未被移动'}>
         源文件仍在原处；批次目录只包含已完成且安全发布的副本。
         {result.issues.map((issue) => <span key={issue.id} className="import-result__issue">{issue.message}{issue.path ? <code>{issue.path}</code> : null}</span>)}

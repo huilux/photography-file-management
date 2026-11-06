@@ -1,6 +1,6 @@
 # 素材导入采用独立计划化只读来源复制
 
-状态：已接受
+状态：已接受；可选完整校验由 [ADR-0010](0010-optional-full-import-verification.md) 扩展。
 
 ## 背景
 

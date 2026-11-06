@@ -86,6 +86,7 @@ function FinalCopyDialog({
           <div><dt>准备复制</dt><dd>{plan.summary.copy} 个文件</dd></div>
           <div><dt>复制体积</dt><dd>{formatBytes(plan.summary.copyBytes)}</dd></div>
           <div><dt>相同文件</dt><dd>{plan.summary.skipped} 个将跳过</dd></div>
+          <div><dt>新副本校验</dt><dd>{plan.verification === 'sha256' ? 'SHA-256 完整内容校验' : '写入与大小校验'}</dd></div>
         </dl>
         <div className="modal-actions">
           <button ref={cancelRef} className="button button--quiet" onClick={onCancel}>返回检查</button>
@@ -136,6 +137,7 @@ export function ImportPlanStep({
           <span className="eyebrow">检查复制计划</span>
           <h2>逐项检查这次无覆盖复制</h2>
           <p>计划已锁定来源、目标和文件身份；返回挑选会废弃这份计划。</p>
+          <p>新副本校验：{plan.verification === 'sha256' ? 'SHA-256，发布前重新读取来源和副本。' : '写入成功与文件大小。'}</p>
         </div>
         <div className="import-plan__route" aria-label="复制路径">
           <span><small>只读来源</small><code>{plan.sourceRoot}</code></span>

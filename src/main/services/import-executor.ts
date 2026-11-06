@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import type { Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
@@ -221,6 +221,33 @@ function uniquePaths(paths: readonly string[]): string[] {
   return [...new Set(paths)];
 }
 
+async function hashHandle(
+  handle: FileHandle,
+  size: number,
+  shouldStop: () => boolean,
+  onBytes: (bytes: number) => void,
+): Promise<string> {
+  const hash = createHash('sha256');
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  let position = 0;
+  while (position < size) {
+    if (shouldStop()) throw new ImportStoppedError();
+    const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, size - position), position);
+    if (!bytesRead) throw new Error('完整校验期间文件提前结束');
+    hash.update(buffer.subarray(0, bytesRead));
+    position += bytesRead;
+    onBytes(bytesRead);
+  }
+  if (shouldStop()) throw new ImportStoppedError();
+  return hash.digest('hex');
+}
+
+function sameObservation(current: Stats, expected: Stats): boolean {
+  return current.isFile() && !current.isSymbolicLink()
+    && identitiesEqual(identityFromStats(current), identityFromStats(expected))
+    && current.ctimeMs === expected.ctimeMs;
+}
+
 export class ImportExecutor {
   private running = false;
   private stopRequested = false;
@@ -313,6 +340,8 @@ export class ImportExecutor {
       issues,
       message,
       destinationRoot: plan.destinationRoot,
+      verification: plan.verification ?? 'size',
+      verified: 0,
     };
   }
 
@@ -337,6 +366,8 @@ export class ImportExecutor {
     let handle: FileHandle | null = null;
     let sourceHandle: FileHandle | null = null;
     let completedBytes = 0;
+    let verifiedBytes = 0;
+    let verificationInProgress = false;
 
     try {
       try { await this.operationLock.assertWritesAllowed(); } catch (error) {
@@ -508,8 +539,6 @@ export class ImportExecutor {
           () => this.stopRequested,
         );
         if (this.stopRequested) throw new ImportStoppedError();
-        await sourceHandle.close();
-        sourceHandle = null;
         await handle.utimes(new Date(), new Date(entry.identity.mtimeMs));
         await this.dependencies.syncFile(handle, temporaryPath);
         const written = await handle.stat();
@@ -518,6 +547,37 @@ export class ImportExecutor {
         if (!written.isFile() || written.isSymbolicLink() || written.size !== entry.identity.size) {
           throw new Error('复制后文件大小不一致');
         }
+        if (plan.verification === 'sha256') {
+          verificationInProgress = true;
+          const emitVerification = () => this.emit({
+            ...this.progress('verifying', copyIndex, copyEntries.length,
+              completedBytes + copiedBytes, plan.summary.copyBytes, entry.relativePath),
+            verifiedBytes,
+            totalVerificationBytes: plan.summary.copyBytes * 2,
+          });
+          emitVerification();
+          const verifiedProgress = createProgressThrottler(100, this.dependencies.nowMs, () => emitVerification());
+          const onBytes = (bytes: number) => { verifiedBytes += bytes; verifiedProgress(verifiedBytes); };
+          if (!sameObservation(await sourceHandle.stat(), sourceStats)) throw new Error('完整校验前来源文件已变化');
+          const sourceHash = await hashHandle(sourceHandle, entry.identity.size, () => this.stopRequested, onBytes);
+          const targetHandle = await fs.open(temporaryPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+          try {
+            if (!sameObservation(await targetHandle.stat(), written)) throw new Error('完整校验前副本已变化');
+            const targetHash = await hashHandle(targetHandle, entry.identity.size, () => this.stopRequested, onBytes);
+            if (!sameObservation(await targetHandle.stat(), written)
+              || !sameObservation(await fs.lstat(temporaryPath), written)) throw new Error('完整校验期间副本已变化');
+            if (sourceHash !== targetHash) throw new Error('SHA-256 完整校验失败：来源与副本内容不一致');
+          } finally { await targetHandle.close(); }
+          if (!sameObservation(await sourceHandle.stat(), sourceStats)
+            || !sameObservation(await fs.lstat(entry.source), sourceStats)
+            || !await verifyDirectoryChain(sourceRoot, path.dirname(entry.source), sourceDirectories)) {
+            throw new Error('完整校验期间来源文件已变化');
+          }
+          emitVerification();
+          verificationInProgress = false;
+        }
+        await sourceHandle.close();
+        sourceHandle = null;
         if (!await verifyDirectoryChain(
           destinationRoot,
           path.dirname(entry.target),
@@ -525,6 +585,8 @@ export class ImportExecutor {
         ) || !await targetIsAbsent(entry.target)) {
           throw new Error(`发布前目标状态已变化：${entry.target}`);
         }
+        if (!sameObservation(await fs.lstat(temporaryPath), written)) throw new Error('发布前副本已变化');
+        if (this.stopRequested) throw new ImportStoppedError();
         await this.dependencies.link(temporaryPath, entry.target);
         await this.dependencies.syncDirectory(path.dirname(entry.target));
         checkpoint.completedCopyCount = copyIndex + 1;
@@ -552,6 +614,8 @@ export class ImportExecutor {
         issues: [],
         message: '素材复制完成',
         destinationRoot: plan.destinationRoot,
+        verification: plan.verification ?? 'size',
+        verified: plan.verification === 'sha256' ? copyEntries.length : 0,
       };
     } catch (error) {
       await sourceHandle?.close().catch(() => undefined);
@@ -598,7 +662,7 @@ export class ImportExecutor {
           await this.recoveryStore.writeCheckpoint(checkpoint).catch(() => undefined);
         }
       }
-      const code = (error as NodeJS.ErrnoException).code === 'ENOSPC'
+      const code = verificationInProgress ? 'verification-failed' : (error as NodeJS.ErrnoException).code === 'ENOSPC'
         ? 'insufficient-space'
         : 'unwritable-target';
       const issues = stopped ? [] : [
@@ -622,6 +686,8 @@ export class ImportExecutor {
             ? '素材复制失败；已完成文件保留，当前半成品已清理'
             : '素材复制失败，部分文件状态需要人工检查',
         destinationRoot: plan.destinationRoot,
+        verification: plan.verification ?? 'size',
+        verified: plan.verification === 'sha256' ? checkpoint?.completedCopyCount ?? 0 : 0,
       };
     } finally {
       this.running = false;

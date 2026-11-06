@@ -198,6 +198,9 @@ export async function buildImportPlan(
   const deps = { ...nodeDependencies, ...overrides };
   const issues: ImportIssue[] = [];
   const entries: ImportPlanEntry[] = [];
+  if (request.verification !== undefined && request.verification !== 'size' && request.verification !== 'sha256') {
+    throw new Error('导入校验方式无效');
+  }
   const sourceRootIsAbsolute = typeof snapshot.sourceRoot === 'string' && path.isAbsolute(snapshot.sourceRoot);
   const destinationRootIsAbsolute = typeof request.destinationRoot === 'string'
     && path.isAbsolute(request.destinationRoot);
@@ -318,6 +321,7 @@ export async function buildImportPlan(
     sourceRoot,
     destinationRoot,
     createdAt: deps.now(),
+    verification: request.verification ?? 'size',
     entries,
     foldersToCreate: await plannedFolders(destinationRoot, entries),
     issues,

@@ -17,6 +17,7 @@ const roots: string[] = [];
 
 async function makePlan(
   files: Readonly<Record<string, string | Buffer>>,
+  verification: 'size' | 'sha256' = 'size',
 ): Promise<{
   storage: string;
   source: string;
@@ -46,6 +47,7 @@ async function makePlan(
     scanId,
     destinationRoot: destination,
     selectedFileIds: Object.keys(files),
+    verification,
   });
   return { storage, source, destination, plan };
 }
@@ -68,6 +70,57 @@ afterEach(async () => {
 });
 
 describe('ImportExecutor', () => {
+  test('full verification rereads empty and multi-chunk copies before publication and preserves source metadata', async () => {
+    const fixture = await makePlan({ 'empty.JPG': '', 'large.JPG': Buffer.alloc(1024 * 1024 + 31, 7) }, 'sha256');
+    const before = await fs.stat(path.join(fixture.source, 'large.JPG'));
+    const progress: ImportProgress[] = [];
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock());
+    executor.setProgressListener(event => progress.push(event));
+    const result = await executor.execute(fixture.plan);
+    expect(result).toMatchObject({ status: 'completed', copied: 2, verification: 'sha256', verified: 2 });
+    expect(progress.filter(event => event.phase === 'verifying').at(-1)).toMatchObject({ verifiedBytes: (1024 * 1024 + 31) * 2, totalVerificationBytes: (1024 * 1024 + 31) * 2 });
+    expect(await fs.readFile(path.join(fixture.destination, 'large.JPG'))).toEqual(await fs.readFile(path.join(fixture.source, 'large.JPG')));
+    const after = await fs.stat(path.join(fixture.source, 'large.JPG'));
+    expect([after.mtimeMs, after.ctimeMs, after.ino]).toEqual([before.mtimeMs, before.ctimeMs, before.ino]);
+    expect(await fs.readdir(fixture.storage)).toEqual([]);
+  });
+
+  test('a same-size corrupted copy is rejected before publication while prior verified copies remain', async () => {
+    const fixture = await makePlan({ 'a.JPG': 'good', 'b.JPG': 'good', 'c.JPG': 'good' }, 'sha256');
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+      writeChunk: async (handle, buffer) => {
+        const names = await fs.readdir(fixture.destination);
+        await writeFully(handle, names.includes('a.JPG') ? Buffer.alloc(buffer.length, 1) : buffer);
+      },
+    });
+    const result = await executor.execute(fixture.plan);
+    expect(result).toMatchObject({ status: 'failed', copied: 1, verified: 1 });
+    expect(result.issues[0]).toMatchObject({ code: 'verification-failed' });
+    expect(await fs.readdir(fixture.destination)).toEqual(['a.JPG']);
+    expect(await fs.readFile(path.join(fixture.source, 'b.JPG'), 'utf8')).toBe('good');
+    expect(await fs.readdir(fixture.storage)).toEqual([]);
+  });
+
+  test('stopping during verification removes the current partial and releases the write lock', async () => {
+    const fixture = await makePlan({ 'photo.JPG': Buffer.alloc(2 * 1024 * 1024) }, 'sha256');
+    const lock = new FileOperationLock();
+    const executor = new ImportExecutor(fixture.storage, lock);
+    executor.setProgressListener(event => { if (event.phase === 'verifying' && (event.verifiedBytes ?? 0) > 0) executor.requestStop(); });
+    expect(await executor.execute(fixture.plan)).toMatchObject({ status: 'stopped', copied: 0, verified: 0 });
+    expect(await fs.readdir(fixture.destination)).toEqual([]);
+    expect(await fs.readdir(fixture.storage)).toEqual([]);
+    expect(lock.currentOwner).toBeNull();
+  });
+
+  test('a source edit with preserved size and mtime cannot pass full verification', async () => {
+    const fixture = await makePlan({ 'photo.JPG': 'original' }, 'sha256');
+    const file = path.join(fixture.source, 'photo.JPG'); const before = await fs.stat(file);
+    const executor = new ImportExecutor(fixture.storage, new FileOperationLock(), {
+      afterChunk: async () => { await fs.writeFile(file, 'modified'); await fs.utimes(file, before.atime, before.mtime); },
+    });
+    expect(await executor.execute(fixture.plan)).toMatchObject({ status: 'failed', copied: 0, verified: 0, issues: [expect.objectContaining({ code: 'verification-failed' })] });
+    expect(await fs.readdir(fixture.destination)).toEqual([]);
+  });
   test('a stop during preflight is honored even when all entries would be skipped', async () => {
     const { storage, source, destination } = await makePlan({ 'same.JPG': 'same image' });
     await fs.copyFile(path.join(source, 'same.JPG'), path.join(destination, 'same.JPG'));

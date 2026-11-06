@@ -40,6 +40,20 @@ vi.mock('electron', () => ({
 }));
 
 const roots: string[] = [];
+
+test('recovery preserves full verification and accepts older plans without a verification field', async () => {
+  const fixture = await makePlan(['photo.JPG']);
+  const store = new ImportRecoveryStore(fixture.storage);
+  await store.startState({ ...fixture.plan, verification: 'sha256' });
+  expect((await store.load())?.plan.verification).toBe('sha256');
+  const record = JSON.parse(await fs.readFile(store.planPath, 'utf8'));
+  delete record.plan.verification;
+  await fs.writeFile(store.planPath, JSON.stringify(record));
+  expect((await store.load())?.plan.verification).toBeUndefined();
+  record.plan.verification = 'unknown';
+  await fs.writeFile(store.planPath, JSON.stringify(record));
+  await expect(store.load()).rejects.toThrow();
+});
 const NOW = '2026-08-24T00:00:00.000Z';
 
 async function makePlan(

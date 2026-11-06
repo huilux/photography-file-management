@@ -18,6 +18,7 @@ import type {
   ImportScanEvent,
   ImportSourceFile,
   ImportSourceFolderNode,
+  ImportVerificationMode,
 } from '../../shared/contracts';
 import { ImportExecutionStep } from '../components/import/ImportExecutionStep';
 import { ImportPathStep } from '../components/import/ImportPathStep';
@@ -142,6 +143,7 @@ export function ImportWorkspace({
   const [destinationRoot, setDestinationRoot] = useState('');
   const [includeHidden, setIncludeHidden] = useState(preferences.importer.includeHidden);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [verification, setVerification] = useState<ImportVerificationMode>('size');
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [result, setResult] = useState<ImportExecutionResult | null>(null);
@@ -285,6 +287,7 @@ export function ImportWorkspace({
         scanId: requestedScanId,
         destinationRoot,
         selectedFileIds: [...selected],
+        verification,
       });
       if (requestId !== planRequestRef.current || requestedScanId !== activeScanIdRef.current) return;
       setPlan(next);
@@ -435,7 +438,12 @@ export function ImportWorkspace({
             }}
           />
           <div className="import-plan-launch">
-            <span>计划检查会逐项确认目标，不会写入或覆盖任何文件。</span>
+            <div className="import-verification-option">
+              <label><input type="checkbox" aria-label="完整内容校验（SHA-256）" checked={verification === 'sha256'} onChange={event => {
+                setVerification(event.target.checked ? 'sha256' : 'size'); invalidatePlanOnly();
+              }} />完整内容校验（SHA-256）</label>
+              <small>{verification === 'sha256' ? '发布前重新读取来源与副本，耗时会增加；校验时仍可停止。' : '默认验证写入与大小；可开启 SHA-256 完整内容校验。'}</small>
+            </div>
             <Button tone="primary" disabled={selected.size === 0} onClick={() => void buildPlan()}>
               检查复制计划<ArrowRight size={17} />
             </Button>

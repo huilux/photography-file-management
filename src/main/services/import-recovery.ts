@@ -85,6 +85,7 @@ const issueCodeSchema = z.enum([
   'target-conflict',
   'unwritable-target',
   'insufficient-space',
+  'verification-failed',
   'hardlink-unsupported',
 ]);
 
@@ -113,6 +114,7 @@ const importPlanSchema: z.ZodType<ImportPlan> = z.object({
   sourceRoot: z.string(),
   destinationRoot: z.string(),
   createdAt: z.string(),
+  verification: z.enum(['size', 'sha256']).optional(),
   entries: z.array(planEntrySchema),
   foldersToCreate: z.array(z.string()),
   issues: z.array(issueSchema),

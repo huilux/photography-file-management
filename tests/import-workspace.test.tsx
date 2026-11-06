@@ -370,6 +370,30 @@ afterEach(async () => {
 });
 
 describe('mounted-media import workspace', () => {
+  test('locks full verification into the plan and shows cancellable verification progress', async () => {
+    const api = window.photography as unknown as { chooseDirectory: ReturnType<typeof vi.fn>; createImportPlan: ReturnType<typeof vi.fn>; executeImport: ReturnType<typeof vi.fn>; stopImport: ReturnType<typeof vi.fn> };
+    const plan = importPlan({ verification: 'sha256', summary: { ...importPlan().summary, copy: 1, skipped: 0, conflicts: 0, blocking: 0 } });
+    api.createImportPlan.mockResolvedValueOnce(plan);
+    let finish!: (result: ImportExecutionResult) => void;
+    api.executeImport.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await choosePathsAndScan(api);
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1000 });
+    await emit(completeEvent());
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(checkbox('完整内容校验（SHA-256）'));
+    await click(button('检查复制计划'));
+    expect(api.createImportPlan).toHaveBeenCalledWith(expect.objectContaining({ verification: 'sha256' }));
+    await click(button('最终确认'));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('SHA-256 完整内容校验');
+    await click(button('复制 1 个文件'));
+    await emitProgress({ phase: 'verifying', completedFiles: 0, totalFiles: 1, copiedBytes: 4, totalBytes: 4, verifiedBytes: 4, totalVerificationBytes: 8 });
+    expect(document.querySelector<HTMLProgressElement>('[aria-label="素材完整校验进度"]')?.value).toBe(4);
+    expect(document.body.textContent).toContain('正在进行 SHA-256 完整校验');
+    await click(button('停止导入'));
+    expect(api.stopImport).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ status: 'stopped', copied: 0, skipped: 0, failed: 0, issues: [], message: '已停止', destinationRoot: plan.destinationRoot, verification: 'sha256', verified: 0 }));
+    expect(document.body.textContent).toContain('完整校验通过：0 个');
+  });
   test('路径偏好保存晚到的失败不把正在扫描的页面退回选择路径', async () => {
     const api = window.photography as unknown as {
       chooseDirectory: ReturnType<typeof vi.fn>;
@@ -1143,6 +1167,7 @@ describe('mounted-media import workspace', () => {
       scanId,
       destinationRoot: '/photos/2026-08-25-shoot',
       selectedFileIds: ['A/clip.MP4', 'A/sub/stem.RW2', 'A/sub/stem.JPG'],
+      verification: 'size',
     });
     expect(document.body.textContent).toContain('复制1');
     expect(document.body.textContent).toContain('相同跳过1');

@@ -223,6 +223,7 @@ export const importPlanRequestSchema = z.object({
   destinationRoot: absolutePathSchema,
   selectedFileIds: z.array(importFileIdSchema).min(1).max(20_000)
     .transform((values) => [...new Set(values)]),
+  verification: z.enum(['size', 'sha256']).optional(),
 }).strict();
 
 export const importPlanIdSchema = z.string().uuid();

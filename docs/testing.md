@@ -21,9 +21,9 @@ npm test
 | 导入扫描与句柄 | 普通文件、隐藏与符号链接、动态后缀、扫描取消；仅完整且当前的快照可生成计划，旧扫描与计划回包失效。 | [import-scanner](../tests/import-scanner.test.ts)、[import-contracts](../tests/import-contracts.test.ts)、[import-service](../tests/import-service.test.ts) |
 | 导入选择与图库 | 格式/子树/单文件独立三态、同主体不联动、分组虚拟行及预览不改变勾选。 | [import-selection](../tests/import-selection.test.ts)、[import-gallery](../tests/import-gallery.test.tsx) |
 | 导入路径与计划 | 绝对路径、双向包含、路径逃逸、身份变化、空间/硬链接失败；仅同路径同大小目标哈希，冲突阻止全计划。 | [import-path-step](../tests/import-path-step.test.tsx)、[import-plan](../tests/import-plan.test.ts) |
-| 复制执行 | 字节与 mtime、来源不变、排他发布；执行前停止（含全跳过计划）、外部目标抢占、分块停止、写入及同步失败。 | [import-executor](../tests/import-executor.test.ts) |
+| 复制执行 | 字节与 mtime、来源不变、排他发布；执行前停止（含全跳过计划）、外部目标抢占、分块停止、写入及同步失败；完整校验空文件/多块读取、同大小损坏、来源保留 mtime 的修改、校验中停止。 | [import-executor](../tests/import-executor.test.ts) |
 | 导入恢复 | 半成品、已发布硬链接、丢失/替换目标、根或父目录变化、日志损坏；只清理有依据对象，成功副本保留，来源可离线。 | [import-recovery](../tests/import-recovery.test.ts) |
-| 导入交互 | 过期计划失效、确认/停止错误恢复、结果分类、窗口内焦点、偏好保存晚到、只预填目录的归类交接。 | [import-workspace](../tests/import-workspace.test.tsx) |
+| 导入交互 | 过期计划失效、确认/停止错误恢复、结果分类、窗口内焦点、偏好保存晚到、只预填目录的归类交接；完整校验选项锁定、确认展示及可停止的独立校验进度。 | [import-workspace](../tests/import-workspace.test.tsx) |
 | 归类用途与编号 | 手动文件/目录/代理优先级、全局排除、延时跨目录、独立后缀序列、显式来源顺序、附属改名、跨重启撤销及原字节/mtime/权限不变。 | [classification-purpose](../tests/classification-purpose.test.ts)、[classification-purpose-ui](../tests/classification-purpose-ui.test.tsx) |
 | 归类路径和外部改动 | 多层目标、空目录清理及重建、旧记录兼容、重复目标；全量检查后目标抢占、未移动文件被编辑、路径替换均不继承旧授权。 | [classification-nested](../tests/classification-nested.test.ts)、[classification-live-changes](../tests/classification-live-changes.test.ts) |
 | 归类恢复与完成边界 | rename 后未记完成、回滚后未记返回、移动意图、损坏/矛盾记录；committed 前失败回滚，之后只补齐撤销与安全收尾。 | [classification-recovery](../tests/classification-recovery.test.ts)、[classification-finalization](../tests/classification-finalization.test.ts) |

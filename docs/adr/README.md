@@ -13,3 +13,4 @@ ADR 记录决策原因与代价，当前行为以[功能规格](../functional-sp
 | [0007](0007-separate-mounted-media-import.md) | 独立的只读来源复制 | 已接受 |
 | [0008](0008-classification-target-paths.md) | 相对目标路径与可撤销空目录清理 | 已接受 |
 | [0009](0009-classification-purpose-groups.md) | 按用途分流与延时拍摄组 | 已接受，包含显式连续编号扩展 |
+| [0010](0010-optional-full-import-verification.md) | 导入可选的发布前完整内容校验 | 已接受 |

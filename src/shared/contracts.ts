@@ -171,6 +171,7 @@ export type ImportIssueCode =
   | 'target-conflict'
   | 'unwritable-target'
   | 'insufficient-space'
+  | 'verification-failed'
   | 'hardlink-unsupported';
 
 export interface ImportIssue {
@@ -235,10 +236,13 @@ export type ImportScanEvent =
   | { type: 'cancelled'; scanId: string }
   | { type: 'failed'; scanId: string; issue: ImportIssue };
 
+export type ImportVerificationMode = 'size' | 'sha256';
+
 export interface ImportPlanRequest {
   scanId: string;
   destinationRoot: string;
   selectedFileIds: string[];
+  verification?: ImportVerificationMode;
 }
 
 export interface ImportPlanEntry {
@@ -258,6 +262,7 @@ export interface ImportPlan {
   sourceRoot: string;
   destinationRoot: string;
   createdAt: string;
+  verification?: ImportVerificationMode;
   entries: ImportPlanEntry[];
   foldersToCreate: string[];
   issues: ImportIssue[];
@@ -274,13 +279,15 @@ export interface ImportPlan {
 }
 
 export interface ImportProgress {
-  phase: 'validating' | 'copying' | 'stopping' | 'complete';
+  phase: 'validating' | 'copying' | 'verifying' | 'stopping' | 'complete';
   completedFiles: number;
   totalFiles: number;
   copiedBytes: number;
   totalBytes: number;
   currentRelativePath?: string;
   bytesPerSecond?: number;
+  verifiedBytes?: number;
+  totalVerificationBytes?: number;
 }
 
 export interface ImportExecutionResult {
@@ -291,6 +298,8 @@ export interface ImportExecutionResult {
   issues: ImportIssue[];
   message: string;
   destinationRoot: string;
+  verification?: ImportVerificationMode;
+  verified?: number;
 }
 
 export interface ImportRecoverySummary {

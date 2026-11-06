@@ -16,6 +16,12 @@ afterEach(async () => {
 });
 
 describe('import contracts', () => {
+  test('accepts only supported optional verification modes', () => {
+    const request = { scanId: crypto.randomUUID(), destinationRoot: '/photos/batch', selectedFileIds: ['a.JPG'] };
+    expect(parseOrThrow(importPlanRequestSchema, request).verification).toBeUndefined();
+    expect(parseOrThrow(importPlanRequestSchema, { ...request, verification: 'sha256' }).verification).toBe('sha256');
+    expect(() => parseOrThrow(importPlanRequestSchema, { ...request, verification: 'unknown' })).toThrow();
+  });
   test('persists importer chooser roots and hidden preference', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'import-preferences-'));
     roots.push(root);

@@ -1,4 +1,7 @@
 /* Compact photography workbench — approved direction A. */
+.import-verification-option {display:grid;gap:4px;min-width:0;}
+.import-verification-option label {display:flex;align-items:center;gap:8px;font-weight:600;}
+.import-verification-option small {color:var(--text-soft);}
 :root {
   --bg:#202122; --shell:#28292b; --surface:#28292b; --surface-raised:#323437; --surface-soft:#3b3d40; --sunken:#202122;
   --line:#414448; --line-strong:#777c83; --text:#eeeef0; --text-soft:#b7bbc2; --muted:#b0b5bd; --faint:#b0b5bd;
