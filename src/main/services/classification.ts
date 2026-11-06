@@ -6,6 +6,7 @@ import { constants } from 'node:fs';
 import { z } from 'zod';
 import { validateClassificationFolder as validateFolderName } from '../../shared/classification-rules';
 import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, resolveClassificationPurpose, validatePurposeConfig, validateTimeLapseGroups } from '../../shared/classification-purpose';
+import type { TaskReportStore } from './task-reports';
 import type {
   ClassificationExecutionResult,
   ClassificationIssue,
@@ -252,6 +253,7 @@ export class ClassificationService {
   constructor(
     storageDirectory: string,
     private readonly operationLock: FileOperationLock = new FileOperationLock(),
+    private readonly reports?: TaskReportStore,
   ) {
     this.recoveryPath = path.join(storageDirectory, 'classification-recovery.json');
     this.undoPath = path.join(storageDirectory, 'classification-undo.json');
@@ -909,7 +911,8 @@ export class ClassificationService {
         message: '计划存在阻止项，未移动任何文件',
       };
     }
-    return this.executeMoves(
+    const startedAt = new Date().toISOString();
+    const result = await this.executeMoves(
       'classify',
       plan.root,
       plan.id,
@@ -920,6 +923,7 @@ export class ClassificationService {
       [],
       plan.cleanupSourceFolders,
     );
+    return this.reports ? { ...result, ...await this.reports.recordClassification(plan, result, startedAt) } : result;
   }
 
   private async executeMoves(

@@ -16,6 +16,7 @@ import { extensionOf } from '../shared/media-formats';
 import type { ThumbnailService } from './services/thumbnail';
 import type { ThumbnailCache } from './services/thumbnail-cache';
 import { getEnvironmentDiagnostics } from './services/environment-diagnostics';
+import type { TaskReportStore } from './services/task-reports';
 import {
   browserListSchema,
   classificationPlanRequestSchema,
@@ -47,6 +48,7 @@ export interface IpcServices {
   duplicates: DuplicateService;
   thumbnail: ThumbnailService;
   thumbnailCache: ThumbnailCache;
+  taskReports: TaskReportStore;
 }
 
 export function registerIpcHandlers(
@@ -63,6 +65,27 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.thumbnailCacheSummary, (event, raw: unknown) => {
     assertMaintenanceRequest(event, raw);
     return services.thumbnailCache.getSummary();
+  });
+  ipcMain.handle(IPC.taskReportsList, (event, raw: unknown) => {
+    assertMaintenanceRequest(event, raw);
+    return services.taskReports.list();
+  });
+  ipcMain.handle(IPC.taskReportGet, (event, raw: unknown) => {
+    assertMaintenanceRequest(event, undefined);
+    return services.taskReports.get(parseOrThrow(z.string().uuid(), raw));
+  });
+  ipcMain.handle(IPC.taskReportExport, async (event, raw: unknown) => {
+    assertMaintenanceRequest(event, undefined);
+    const id = parseOrThrow(z.string().uuid(), raw);
+    const report = await services.taskReports.get(id);
+    const parent = getWindow()!;
+    const response = await dialog.showSaveDialog(parent, {
+      title: '导出任务报告', defaultPath: `摄影素材任务-${report.kind}-${report.finishedAt.slice(0, 10)}-${id.slice(0, 8)}.json`,
+      filters: [{ name: 'JSON 任务报告', extensions: ['json'] }],
+    });
+    if (response.canceled || !response.filePath) return null;
+    assertMaintenanceRequest(event, undefined);
+    return services.taskReports.export(id, response.filePath);
   });
   ipcMain.handle(IPC.thumbnailCacheClear, (event, raw: unknown) => {
     assertMaintenanceRequest(event, raw);

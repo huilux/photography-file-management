@@ -17,6 +17,7 @@ import { isWithin } from './filesystem';
 import { ImportExecutor } from './import-executor';
 import { buildImportPlan } from './import-plan';
 import { scanImportSource, type ImportSourceSnapshot } from './import-scanner';
+import type { TaskReportStore } from './task-reports';
 
 export interface ImportServiceDependencies {
   buildPlan(
@@ -65,6 +66,7 @@ export class ImportService {
     private readonly storageDirectory: string,
     private readonly operationLock: FileOperationLock,
     private readonly dependencies: ImportServiceDependencies = nodeDependencies,
+    private readonly reports?: TaskReportStore,
   ) {
     this.executor = dependencies.executor
       ?? new ImportExecutor(storageDirectory, operationLock);
@@ -199,11 +201,12 @@ export class ImportService {
       };
     }
     this.invalidatePreparedPlan();
+    const startedAt = new Date().toISOString();
     const result = await this.executor.execute(preparedPlan);
     if (result.status === 'completed' || result.status === 'stopped') {
       this.clearPreparedState();
     }
-    return result;
+    return this.reports ? { ...result, ...await this.reports.recordImport(preparedPlan, result, startedAt) } : result;
   }
 
   invalidatePlan(): void {

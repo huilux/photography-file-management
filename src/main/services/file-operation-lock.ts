@@ -1,4 +1,4 @@
-export type FileOperationOwner = 'classification' | 'import' | 'reconcile' | 'duplicates';
+export type FileOperationOwner = 'classification' | 'import' | 'reconcile' | 'duplicates' | 'report';
 
 interface RecoveryGuards {
   classification(): Promise<void>;

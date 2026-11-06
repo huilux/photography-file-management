@@ -112,12 +112,8 @@ export function isDirectChild(parent: string, child: string): boolean {
 }
 
 export function isWithin(parent: string, child: string): boolean {
-  const resolvedParent = path.resolve(parent);
-  const resolvedChild = path.resolve(child);
-  return (
-    resolvedChild === resolvedParent ||
-    resolvedChild.startsWith(resolvedParent + path.sep)
-  );
+  const relative = path.relative(path.resolve(parent), path.resolve(child));
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 export function identitiesEqual(left: FileIdentity, right: FileIdentity): boolean {

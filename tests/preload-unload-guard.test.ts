@@ -12,7 +12,7 @@ import '../src/preload/index';
 
 beforeEach(() => electron.ipcRenderer.sendSync.mockReset());
 
-test.each<FileOperationOwner>(['classification', 'import', 'reconcile', 'duplicates'])('window unload is cancelled while the main process owns %s, then allowed after release', (owner) => {
+test.each<FileOperationOwner>(['classification', 'import', 'reconcile', 'duplicates', 'report'])('window unload is cancelled while the main process owns %s, then allowed after release', (owner) => {
   const lock = new FileOperationLock();
   electron.ipcRenderer.sendSync.mockImplementation(() => lock.currentOwner === null);
   const release = lock.acquire(owner)!;
@@ -32,7 +32,7 @@ test('an unknown lifecycle response does not abandon an active task', () => {
   expect(event.defaultPrevented).toBe(true);
 });
 
-test.each(['executeClassification', 'executeImport', 'rollbackRecovery'] as const)('pending %s preflight is protected before a main-process lock exists', async (method) => {
+test.each(['executeClassification', 'executeImport', 'rollbackRecovery', 'exportTaskReport'] as const)('pending %s preflight is protected before a main-process lock exists', async (method) => {
   const api = electron.contextBridge.exposeInMainWorld.mock.calls[0][1] as PhotographyApi;
   let finish!: (value: unknown) => void;
   electron.ipcRenderer.invoke.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));

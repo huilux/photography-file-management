@@ -11,6 +11,7 @@ import { PreferencesStore } from './services/preferences';
 import { createThumbnailCache } from './services/thumbnail-cache';
 import { createThumbnailQueue } from './services/thumbnail-queue';
 import { createThumbnailService } from './services/thumbnail';
+import { TaskReportStore } from './services/task-reports';
 import { registerWindowUnloadGuard } from './window-unload-guard';
 import { VIDEO_SCHEME, VideoPlaybackService } from './services/video-playback';
 import { registerVideoPlayback, registerOriginalImage } from './video-playback-ipc';
@@ -136,8 +137,9 @@ app.whenReady().then(() => {
   const thumbnailCache = createThumbnailCache(
     path.join(storageDirectory, 'thumbnail-cache'),
   );
-  const importService = new ImportService(storageDirectory, fileOperationLock);
-  const classificationService = new ClassificationService(storageDirectory, fileOperationLock);
+  const taskReports = new TaskReportStore(storageDirectory, fileOperationLock);
+  const importService = new ImportService(storageDirectory, fileOperationLock, undefined, taskReports);
+  const classificationService = new ClassificationService(storageDirectory, fileOperationLock, taskReports);
   registerIpcHandlers(
     () => mainWindow,
     {
@@ -148,6 +150,7 @@ app.whenReady().then(() => {
       duplicates: new DuplicateService(fileOperationLock),
       thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
       thumbnailCache,
+      taskReports,
     },
   );
   createWindow(importService, classificationService);

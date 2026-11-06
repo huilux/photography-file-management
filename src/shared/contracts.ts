@@ -300,6 +300,9 @@ export interface ImportExecutionResult {
   destinationRoot: string;
   verification?: ImportVerificationMode;
   verified?: number;
+  currentEntryId?: string;
+  reportId?: string;
+  reportError?: string;
 }
 
 export interface ImportRecoverySummary {
@@ -535,7 +538,36 @@ export interface ClassificationExecutionResult {
   moved: number;
   issues: ClassificationIssue[];
   message: string;
+  reportId?: string;
+  reportError?: string;
 }
+
+export type TaskFileStatus = 'copied' | 'skipped' | 'moved' | 'unchanged' | 'rolled-back' | 'failed' | 'stopped' | 'not-started' | 'needs-attention';
+export interface TaskReportFile {
+  source: string;
+  target: string;
+  status: TaskFileStatus;
+  size?: number;
+  verification?: 'size' | 'sha256' | 'existing-identical';
+}
+export interface TaskReport {
+  version: 1;
+  id: string;
+  kind: 'import' | 'classification';
+  status: ImportExecutionResult['status'] | ClassificationExecutionResult['status'];
+  startedAt: string;
+  finishedAt: string;
+  sourceRoot: string;
+  destinationRoot: string;
+  verification?: ImportVerificationMode;
+  message: string;
+  issues: Array<{ message: string; path?: string }>;
+  files: TaskReportFile[];
+}
+export type TaskReportSummary = Omit<TaskReport, 'version' | 'files' | 'issues'> & {
+  fileCount: number;
+};
+export interface TaskReportList { reports: TaskReportSummary[]; warnings: string[] }
 
 export interface UndoSummary {
   available: boolean;
@@ -645,6 +677,9 @@ export interface PhotographyApi {
   getThumbnailCacheSummary(): Promise<ThumbnailCacheSummary>;
   clearThumbnailCache(): Promise<ThumbnailCacheSummary>;
   getEnvironmentDiagnostics(): Promise<EnvironmentDiagnostics>;
+  listTaskReports(): Promise<TaskReportList>;
+  getTaskReport(id: string): Promise<TaskReport>;
+  exportTaskReport(id: string): Promise<string | null>;
   getMetadata(path: string): Promise<MediaMetadata>;
   auditTimelapse(request: TimelapseAuditRequest): Promise<TimelapseAuditReport>;
   cancelTimelapseAudit(id: string): Promise<void>;

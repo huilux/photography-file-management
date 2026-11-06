@@ -13,8 +13,9 @@ import { errorMessage, parseExtensionInput } from '../lib/format';
 import { ClassificationDefaultsSettings } from '../components/ClassificationDefaultsSettings';
 import { CacheSettings } from '../components/CacheSettings';
 import { EnvironmentDiagnosticsSettings } from '../components/EnvironmentDiagnosticsSettings';
+import { TaskReportSettings } from '../components/TaskReportSettings';
 
-type SettingsModule = 'classification' | 'sidecars' | 'cache' | 'environment';
+type SettingsModule = 'classification' | 'sidecars' | 'cache' | 'environment' | 'reports';
 
 export function SettingsWorkspace({
   preferences,
@@ -96,10 +97,14 @@ export function SettingsWorkspace({
           <button type="button" aria-pressed={activeModule === 'environment'} onClick={() => showModule('environment')}>
             <strong>环境诊断</strong><span>媒体工具状态与处理提示</span>
           </button>
+          <button type="button" aria-pressed={activeModule === 'reports'} onClick={() => showModule('reports')}>
+            <strong>任务报告</strong><span>逐文件结果与导出</span>
+          </button>
         </nav>
         <p>目录对账和重复检查的后缀范围，可在各自工作区调整。</p>
       </aside>
       <section className="settings-main" aria-label="设置内容">
+        {activeModule === 'reports' ? <TaskReportSettings /> : null}
         {activeModule === 'cache' ? <CacheSettings /> : null}
         {activeModule === 'environment' ? <EnvironmentDiagnosticsSettings /> : null}
         <div className="settings-module" hidden={activeModule !== 'classification'}>

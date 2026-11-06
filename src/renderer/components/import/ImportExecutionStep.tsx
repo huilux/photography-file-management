@@ -18,6 +18,7 @@ import type {
 } from '../../../shared/contracts';
 import { errorMessage, formatBytes } from '../../lib/format';
 import { Button, Notice, Spinner } from '../Ui';
+import { TaskReportAction } from '../TaskReportDialog';
 
 function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '计算中';
@@ -169,6 +170,7 @@ export function ImportExecutionStep({
       ) : null}
       {openError ? <Notice tone="danger">{openError}</Notice> : null}
       <footer>
+        <TaskReportAction reportId={result.reportId} reportError={result.reportError} />
         {result.status === 'blocked' ? (
           <Button tone="secondary" onClick={onReplan}><RefreshCw size={17} />返回挑选并重新检查</Button>
         ) : null}

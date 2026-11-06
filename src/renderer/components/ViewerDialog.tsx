@@ -42,7 +42,7 @@ export function ViewerDialog({ title, onClose, children, toolbar, className = ''
   };
   return <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={`viewer-dialog ${className}`}>
     <span tabIndex={0} aria-hidden="true" data-viewer-guard onFocus={() => focus(true)} />
-    <header className="viewer-dialog__header"><strong>{title}</strong>{toolbar}<IconButton label={closeLabel ?? `关闭${title}`} data-viewer-close onClick={onClose}><X size={18} /></IconButton></header>
+    <div className="viewer-dialog__header"><strong>{title}</strong>{toolbar}<IconButton label={closeLabel ?? `关闭${title}`} data-viewer-close onClick={onClose}><X size={18} /></IconButton></div>
     {children}
     <span tabIndex={0} aria-hidden="true" data-viewer-guard onFocus={() => focus(false)} />
   </div>;

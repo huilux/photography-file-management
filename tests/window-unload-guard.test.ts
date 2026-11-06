@@ -7,7 +7,7 @@ const handlers = vi.hoisted(() => new Map<string, (event: { returnValue?: unknow
 vi.mock('electron', () => ({ ipcMain: { on: vi.fn((channel, handler) => handlers.set(channel, handler)) } }));
 beforeEach(() => handlers.clear());
 
-test.each<FileOperationOwner>(['classification', 'import', 'reconcile', 'duplicates'])('lifecycle permission uses the current %s lock and reports cancellation only while busy', (owner) => {
+test.each<FileOperationOwner>(['classification', 'import', 'reconcile', 'duplicates', 'report'])('lifecycle permission uses the current %s lock and reports cancellation only while busy', (owner) => {
   const lock = new FileOperationLock(); registerWindowUnloadGuard(lock);
   const sender = { send: vi.fn() };
   const invoke = () => { const event = { returnValue: undefined as unknown, sender }; handlers.get(IPC.windowCanUnload)!(event, false); return event.returnValue; };

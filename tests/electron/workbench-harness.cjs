@@ -4,18 +4,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const http = require('node:http');
+const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const repo = path.resolve(__dirname, '../..');
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'photography-workbench-qa-'));
 const photos = path.join(fixture, 'photos');
 const userData = path.join(fixture, 'userdata');
 const choices = [];
+const exportChoices = [];
 const importSource = path.join(fixture, 'import-source'), importDestination = path.join(fixture, 'import-destination');
 const namedFixtures = Object.fromEntries(['reconcile-a','reconcile-b','classification','duplicates','mixed-media','import-empty-target'].map(name => [name,path.join(fixture,name)]));
 Object.assign(namedFixtures, { photos, 'import-source': importSource, 'import-destination': importDestination });
 fs.mkdirSync(photos); fs.mkdirSync(userData);
 fs.mkdirSync(importSource); fs.mkdirSync(importDestination);
 dialog.showOpenDialog = async () => choices.length ? { canceled: false, filePaths: [choices.shift()] } : { canceled: true, filePaths: [] };
+dialog.showSaveDialog = async () => exportChoices.length ? { canceled: false, filePath: exportChoices.shift() } : { canceled: true };
 app.setPath('userData', userData);
 app.commandLine.appendSwitch('disable-gpu');
 app.commandLine.appendSwitch('ozone-platform', 'x11');
@@ -32,6 +35,11 @@ app.on('browser-window-created', (_event, window) => window.webContents.setBackg
       const window = BrowserWindow.getAllWindows()[0];
       if (!window) throw new Error('Window not ready');
       if (url.pathname === '/fixture') { response.setHeader('Content-Type','application/json');response.end(JSON.stringify({root:fixture,paths:namedFixtures}));return; }
+      if (url.pathname === '/report-export') {
+        const directory = path.join(fixture, 'report-exports'); fs.mkdirSync(directory, { recursive: true });
+        const file = path.join(directory, `report-${randomUUID()}.json`);
+        exportChoices.push(file); response.end(file); return;
+      }
       if (url.pathname === '/choose') {
         const named = url.searchParams.get('fixture');
         if (!Object.hasOwn(namedFixtures,named)) throw new Error('Invalid fixture');

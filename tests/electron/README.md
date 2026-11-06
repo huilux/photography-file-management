@@ -26,7 +26,7 @@ python3 tests/electron/check-workflows.py /tmp/photography-workflow-results
 python3 tests/electron/check-auxiliary.py viewer /tmp/photography-auxiliary-viewer
 ```
 
-`check-viewer.py` 验证长 EXIF 字段几何、字段搜索、空结果、滚动固定搜索、原图模式、换图焦点及胶片条。`check-workflows.py` 必须连接新启动的隔离环境：它实际复制四个合成文件、执行归类及撤销，并核对来源和恢复后的字节、路径与 mtime；对账和查重仅检查及取消清理，不删除文件。`check-auxiliary.py viewer` 检查视频解码、损坏 RAW、未知格式、应用选择、2/3/4 图和大量体检报告。应用选择只检索和取消，不启动外部应用或保存关联。
+`check-viewer.py` 验证长 EXIF 字段几何、字段搜索、空结果、滚动固定搜索、原图模式、换图焦点及胶片条。`check-workflows.py` 必须连接新启动的隔离环境：它以 SHA-256 完整校验实际复制四个合成文件、执行归类及撤销，检查逐文件报告与 JSON 导出，并核对来源和恢复后的字节、路径与 mtime；对账和查重仅检查及取消清理，不删除文件。`check-auxiliary.py viewer` 检查视频解码、损坏 RAW、未知格式、应用选择、2/3/4 图和大量体检报告。应用选择只检索和取消，不启动外部应用或保存关联。
 
 恢复检查须先关闭旧测试窗口，并以相应变量重新启动环境，再运行匹配的检查模式。例如：
 
@@ -47,3 +47,5 @@ python3 tests/electron/check-viewing-tree.py /tmp/photography-viewing-tree
 ```
 
 该检查不复制、归类或清理文件；验证未打开目录的数量、名称单击/双击、树方向键、单图双击/旋转/焦点，以及浏览、四图、导入和对账的共享参数条。两种尺寸与深浅主题保存原生截图和 axe 结果；主题样式直接切换根属性，偏好保存另由现有测试覆盖。
+
+隔离环境的 `/report-export` 路由只将新的 JSON 导出路径排入原生保存对话框替身，路径始终位于当前临时夹具。不会接受任意外部导出位置。

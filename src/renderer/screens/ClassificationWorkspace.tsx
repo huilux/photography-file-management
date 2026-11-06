@@ -1,4 +1,5 @@
 import { useClassificationViewport } from '../lib/useClassificationViewport';
+import { TaskReportAction } from '../components/TaskReportDialog';
 import { ClassificationPurposeEditor } from '../components/ClassificationPurposeEditor';
 import { WorkflowStepper, type WorkflowStep } from '../components/WorkflowStepper';
 import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, resolveClassificationPurpose } from '../../shared/classification-purpose';
@@ -987,6 +988,7 @@ export function ClassificationWorkspace({
           </div>
           <span className="eyebrow">执行结果</span>
           <h2>{execution?.message ?? '操作完成'}</h2>
+          <TaskReportAction reportId={execution?.reportId} reportError={execution?.reportError} />
           {execution?.issues.map((item) => <Notice key={item.id} tone="warning">{item.message}{item.path ? `：${item.path}` : ''}</Notice>)}
           <p>
             {execution?.status === 'completed'

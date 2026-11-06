@@ -368,6 +368,7 @@ export class ImportExecutor {
     let completedBytes = 0;
     let verifiedBytes = 0;
     let verificationInProgress = false;
+    let currentEntryId: string | undefined;
 
     try {
       try { await this.operationLock.assertWritesAllowed(); } catch (error) {
@@ -464,6 +465,7 @@ export class ImportExecutor {
       );
       for (const [copyIndex, entry] of copyEntries.entries()) {
         if (this.stopRequested) throw new ImportStoppedError();
+        currentEntryId = entry.id;
         progressEntry = entry;
         progressIndex = copyIndex;
         this.emit(this.progress(
@@ -596,6 +598,7 @@ export class ImportExecutor {
         checkpoint.current = null;
         await this.recoveryStore.writeCheckpoint(checkpoint);
         completedBytes += copiedBytes;
+        currentEntryId = undefined;
       }
 
       await this.recoveryStore.clear();
@@ -688,6 +691,7 @@ export class ImportExecutor {
         destinationRoot: plan.destinationRoot,
         verification: plan.verification ?? 'size',
         verified: plan.verification === 'sha256' ? checkpoint?.completedCopyCount ?? 0 : 0,
+        currentEntryId,
       };
     } finally {
       this.running = false;

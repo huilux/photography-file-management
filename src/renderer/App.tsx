@@ -83,7 +83,7 @@ const navigation: Array<{
     id: 'settings',
     label: '设置',
     hint: '规则、缓存与诊断',
-    description: '配置归类与附属规则，管理预览缓存并诊断媒体工具。',
+    description: '配置归类与附属规则，管理预览缓存、诊断媒体工具并查看任务报告。',
     shortcut: 'Alt 6',
     icon: Settings,
   },
@@ -435,7 +435,7 @@ export function App() {
             ) : activeWorkspace === 'settings' ? (
               <>
                 <Settings size={16} />
-                <span><small>操作范围</small><strong>应用设置与预览缓存</strong></span>
+                <span><small>操作范围</small><strong>设置、缓存与任务报告</strong></span>
               </>
             ) : (
               <>
