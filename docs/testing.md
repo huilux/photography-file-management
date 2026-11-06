@@ -33,6 +33,7 @@ npm test
 | 对账交互与不可用目录 | 旧扫描不恢复旧清理入口，统计/筛选/选择一致；无效目录清除后缀；虚拟列表、对比当前侧刷新、确认层 radio/summary 焦点及提交后不可关闭。 | [reconcile-workspace](../tests/reconcile-workspace.test.tsx)、[directory-extensions](../tests/directory-extensions.test.tsx)、[reconcile-unavailable-path](../tests/reconcile-unavailable-path.test.tsx) |
 | 重复扫描与清理 | 前缀非相同证明、两文件字节比较/多文件全哈希、阶段进度与取消；至少保留一份、清理重比、附属归属变化阻止主体移动。 | [duplicates-scan](../tests/duplicates-scan.test.ts)、[duplicate-service](../tests/duplicate-service.test.ts)、[duplicates-ipc](../tests/duplicates-ipc.test.ts) |
 | 重复结果交互 | 停止丢弃迟到结果、范围变化不沿用旧后缀、保留规则只改选择、未知附属不自动勾选、确认焦点及保存失败保留结果。 | [duplicates-workspace](../tests/duplicates-workspace.test.tsx) |
+| 缓存维护 | 缓存用量、成组容量淘汰、遗留临时文件、并发写入后清理、链接根拒绝与未知文件保留；扫描失败等待在途观测结束；维护 IPC 主框架与无参数边界、设置按需加载、错误重试及草稿保留。 | [thumbnail-cache](../tests/thumbnail-cache.test.ts)、[thumbnail-ipc](../tests/thumbnail-ipc.test.ts)、[maintenance-settings](../tests/maintenance-settings.test.tsx) |
 | 设置与启动 | 损坏设置按字节备份，拒绝有效/链接/特殊/过大文件；备份或替换失败、身份变化、并发重置、成功后计划失效，启动必要状态未知继续锁定。 | [preferences-recovery](../tests/preferences-recovery.test.ts)、[preferences-ipc](../tests/preferences-ipc.test.ts)、[app-startup-recovery](../tests/app-startup-recovery.test.tsx) |
 | 恢复界面 | 普通恢复/安全收尾分别呈现，损坏记录显示位置；重试、直接放弃仅删记录，标题焦点和长路径可键盘滚动。 | [recovery-workspace](../tests/recovery-workspace.test.tsx)、[recovery-workspace-ui](../tests/recovery-workspace-ui.test.tsx) |
 | 偏好和导航 | 仅合并所属字段，旧导航/主题响应不撤销新选择；保存失败保留当前界面、保存期间锁定表单、模态与执行时键盘门禁。 | [app-navigation](../tests/app-navigation.test.tsx)、[settings-preferences](../tests/settings-preferences.test.tsx) |
@@ -75,7 +76,7 @@ npm test
 - 通用属性扫描的批次边界由 services 测试验证，递归层级不能使并发相乘。目录结果需要完整收集才能配对或授权，不能用截断隐藏失败。
 - 浏览性能测试用 10,000 项验证网格、胶片条和 IPC 请求有界，重排测试验证锚点不漂移；jsdom 不能证明真实 CSS 像素几何。
 - 导入性能测试使用合成 20,000 项、总大小字段为 200 GB 的目录模型，验证最多 250 项批次、事件循环让出、选择索引和虚拟行；另用重复缓冲计数验证 512 MiB 流一次仅一个在途块及进度节流。它没有实际复制 200 GB，也不能据此给出真实吞吐或进程总内存上限。
-- 耗时断言只是测试环境的回归阈值；实际速度取决于介质、解码工具及文件系统。已提交缩略图任务不随滚动取消、磁盘缓存无总容量淘汰、重复结果全量 DOM 等限制见架构说明，不将已知限制包装成通过的性能保证。
+- 耗时断言只是测试环境的回归阈值；实际速度取决于介质、解码工具及文件系统。已提交缩略图任务仍不随滚动取消；磁盘缓存有 1 GiB 上限，重复结果仍全量挂载，完整扫描结果和清理确认也随数据规模增长，不能据此声称进程总内存有固定上限。
 
 ## 原生窗口与人工验收
 

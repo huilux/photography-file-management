@@ -14,6 +14,7 @@ import { ReconcileService } from './services/reconcile';
 import { DesktopApplications } from './services/open-with';
 import { extensionOf } from '../shared/media-formats';
 import type { ThumbnailService } from './services/thumbnail';
+import type { ThumbnailCache } from './services/thumbnail-cache';
 import {
   browserListSchema,
   classificationPlanRequestSchema,
@@ -44,6 +45,7 @@ export interface IpcServices {
   reconcile: ReconcileService;
   duplicates: DuplicateService;
   thumbnail: ThumbnailService;
+  thumbnailCache: ThumbnailCache;
 }
 
 export function registerIpcHandlers(
@@ -51,6 +53,20 @@ export function registerIpcHandlers(
   services: IpcServices,
 ): void {
   const desktopApplications = new DesktopApplications();
+  const assertMaintenanceRequest = (event: Electron.IpcMainInvokeEvent, raw: unknown) => {
+    const window = getWindow();
+    if (!window || window.isDestroyed() || event.sender !== window.webContents
+      || event.senderFrame !== window.webContents.mainFrame) throw new Error('仅主窗口可访问维护功能');
+    parseOrThrow(z.undefined(), raw);
+  };
+  ipcMain.handle(IPC.thumbnailCacheSummary, (event, raw: unknown) => {
+    assertMaintenanceRequest(event, raw);
+    return services.thumbnailCache.getSummary();
+  });
+  ipcMain.handle(IPC.thumbnailCacheClear, (event, raw: unknown) => {
+    assertMaintenanceRequest(event, raw);
+    return services.thumbnailCache.clear();
+  });
   const pendingClassificationStarts = new Set<() => void>();
   const afterClassificationPreflight = async (
     start: () => Promise<ClassificationExecutionResult>,

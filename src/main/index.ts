@@ -147,6 +147,7 @@ app.whenReady().then(() => {
       reconcile: new ReconcileService(fileOperationLock),
       duplicates: new DuplicateService(fileOperationLock),
       thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
+      thumbnailCache,
     },
   );
   createWindow(importService, classificationService);

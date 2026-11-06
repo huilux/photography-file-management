@@ -603,6 +603,12 @@ export interface VideoPlaybackRequest {
   ctimeMs?: number;
 }
 
+export interface ThumbnailCacheSummary {
+  bytes: number;
+  files: number;
+  limitBytes: number;
+}
+
 export interface PhotographyApi {
   onWindowUnloadBlocked(listener: () => void): () => void;
   getPreferences(): Promise<AppPreferences>;
@@ -614,6 +620,8 @@ export interface PhotographyApi {
   reconcileDelete(request: ReconcileDeleteRequest): Promise<ReconcileDeleteResult>;
   listDirectory(directory: string, sidecarExtensions: string[]): Promise<DirectoryListing>;
   getThumbnail(path: string, size?: number, regenerate?: boolean): Promise<ThumbnailResult>;
+  getThumbnailCacheSummary(): Promise<ThumbnailCacheSummary>;
+  clearThumbnailCache(): Promise<ThumbnailCacheSummary>;
   getMetadata(path: string): Promise<MediaMetadata>;
   auditTimelapse(request: TimelapseAuditRequest): Promise<TimelapseAuditReport>;
   cancelTimelapseAudit(id: string): Promise<void>;

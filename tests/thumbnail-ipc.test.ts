@@ -24,3 +24,27 @@ test('thumbnail regeneration accepts only validated boolean requests and keeps t
   await expect(invoke(null, { path: '../a.jpg', size: 512, regenerate: true })).rejects.toThrow();
   expect(getThumbnail).toHaveBeenCalledTimes(2);
 });
+
+test('maintenance IPC is restricted to the current main frame and accepts no caller paths', async () => {
+  const mainFrame = {};
+  const webContents = { mainFrame };
+  const event = { sender: webContents, senderFrame: mainFrame };
+  const getSummary = vi.fn().mockResolvedValue({ bytes: 10, files: 2, limitBytes: 100 });
+  const clear = vi.fn().mockResolvedValue({ bytes: 0, files: 0, limitBytes: 100 });
+  registerIpcHandlers(() => ({ isDestroyed: () => false, webContents }) as never, {
+    classification: { setProgressListener: vi.fn() },
+    importer: { setScanListener: vi.fn(), setProgressListener: vi.fn() },
+    thumbnailCache: { getSummary, clear },
+  } as never);
+  for (const channel of [IPC.thumbnailCacheSummary, IPC.thumbnailCacheClear]) {
+    const invoke = handlers.get(channel)!;
+    expect(() => invoke({ ...event, senderFrame: {} })).toThrow('主窗口');
+    expect(() => invoke({ ...event, sender: {} })).toThrow('主窗口');
+    expect(() => invoke(event, { path: '/photos' })).toThrow();
+  }
+  expect(getSummary).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+  await expect(handlers.get(IPC.thumbnailCacheSummary)!(event)).resolves.toMatchObject({ bytes: 10 });
+  await expect(handlers.get(IPC.thumbnailCacheClear)!(event)).resolves.toMatchObject({ files: 0 });
+  expect(clear).toHaveBeenCalledWith();
+});

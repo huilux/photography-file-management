@@ -11,6 +11,9 @@ import { DEFAULT_SIDECAR_EXTENSIONS } from '../../shared/media-formats';
 import { Button, Notice } from '../components/Ui';
 import { errorMessage, parseExtensionInput } from '../lib/format';
 import { ClassificationDefaultsSettings } from '../components/ClassificationDefaultsSettings';
+import { CacheSettings } from '../components/CacheSettings';
+
+type SettingsModule = 'classification' | 'sidecars' | 'cache';
 
 export function SettingsWorkspace({
   preferences,
@@ -24,7 +27,7 @@ export function SettingsWorkspace({
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const [activeModule, setActiveModule] = useState<'classification' | 'sidecars'>('classification');
+  const [activeModule, setActiveModule] = useState<SettingsModule>('classification');
   const [classificationDirty, setClassificationDirty] = useState(false);
   const dirty = useMemo(
     () => [...extensions].sort().join('|') !== [...preferences.sidecarExtensions].sort().join('|'),
@@ -46,7 +49,7 @@ export function SettingsWorkspace({
     }
   }
 
-  function showModule(module: 'classification' | 'sidecars') {
+  function showModule(module: SettingsModule) {
     setActiveModule(module);
     const workspace = document.querySelector<HTMLElement>('.workspace--settings');
     if (workspace) workspace.scrollTop = 0;
@@ -86,10 +89,14 @@ export function SettingsWorkspace({
           <button type="button" aria-pressed={activeModule === 'sidecars'} onClick={() => showModule('sidecars')}>
             <strong>附属文件 {dirty || draft.trim() ? <small className="settings-unsaved">未保存</small> : null}</strong><span>识别后缀与主体关系</span>
           </button>
+          <button type="button" aria-pressed={activeModule === 'cache'} onClick={() => showModule('cache')}>
+            <strong>预览缓存</strong><span>磁盘用量与缓存清理</span>
+          </button>
         </nav>
         <p>目录对账和重复检查的后缀范围，可在各自工作区调整。</p>
       </aside>
       <section className="settings-main" aria-label="设置内容">
+        {activeModule === 'cache' ? <CacheSettings /> : null}
         <div className="settings-module" hidden={activeModule !== 'classification'}>
           <header className="settings-module__heading">
             <span className="eyebrow">导入归类</span><h2>归类方式</h2>

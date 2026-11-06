@@ -8,6 +8,14 @@
   --display:"Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",system-ui,sans-serif;
   font-family:var(--display); font-size:16px;
 }
+
+.maintenance-panel {display:grid;gap:16px;}
+.maintenance-panel>p {margin:0;color:var(--text-soft);max-width:76ch;}
+.maintenance-facts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:0;}
+.maintenance-facts dt {color:var(--muted);}
+.maintenance-facts dd {margin:4px 0 0;font-size:20px;font-weight:600;overflow-wrap:anywhere;}
+.maintenance-actions {display:flex;align-items:center;flex-wrap:wrap;gap:12px;}
+.maintenance-actions>span {color:var(--text-soft);}
 :root[data-theme='light'] {
   --bg:#e3e4e6; --shell:#f3f3f4; --surface:#f3f3f4; --surface-raised:#fff; --surface-soft:#dadde1; --sunken:#e3e4e6;
   --line:#c4c7cc; --line-strong:#777d85; --text:#22252a; --text-soft:#4e555f; --muted:#545c67; --faint:#545c67;

@@ -82,8 +82,8 @@ const navigation: Array<{
   {
     id: 'settings',
     label: '设置',
-    hint: '归类与附属规则',
-    description: '配置归类目录、代理识别和附属文件后缀。',
+    hint: '规则与预览缓存',
+    description: '配置归类与附属规则，管理预览缓存。',
     shortcut: 'Alt 6',
     icon: Settings,
   },
@@ -435,7 +435,7 @@ export function App() {
             ) : activeWorkspace === 'settings' ? (
               <>
                 <Settings size={16} />
-                <span><small>操作模式</small><strong>仅保存应用设置</strong></span>
+                <span><small>操作范围</small><strong>应用设置与预览缓存</strong></span>
               </>
             ) : (
               <>

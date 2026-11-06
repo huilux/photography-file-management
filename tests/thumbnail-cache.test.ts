@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createThumbnailCache, bucketFor } from '../src/main/services/thumbnail-cache';
 
 const dirs: string[] = [];
@@ -12,7 +12,116 @@ async function tmp(): Promise<string> {
   return dir;
 }
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(dirs.splice(0).map((d) => fs.rm(d, { recursive: true, force: true })));
+});
+
+test('cache usage counts managed files and clearing preserves source, settings, recovery and unknown entries', async () => {
+  const dir = await tmp(); const cacheDirectory = path.join(dir, 'cache');
+  const cache = createThumbnailCache(cacheDirectory);
+  await cache.write('/source.jpg', 256, { buffer: Buffer.from('preview'), width: 1, height: 1 }, stats(1));
+  await cache.writeFail('/bad.raw', 512, 'no preview', stats(1));
+  const known = await fs.readdir(cacheDirectory);
+  const expected = (await Promise.all(known.map(name => fs.stat(path.join(cacheDirectory, name))))).reduce((sum, file) => sum + file.size, 0);
+  await fs.writeFile(path.join(dir, 'source.jpg'), 'original');
+  await fs.writeFile(path.join(dir, 'preferences.json'), 'preferences');
+  await fs.writeFile(path.join(dir, 'import-recovery-plan.json'), 'recovery');
+  await fs.writeFile(path.join(cacheDirectory, 'keep.txt'), 'unknown');
+  const linkedName = `${'a'.repeat(32)}_256.jpg`;
+  await fs.symlink(path.join(dir, 'source.jpg'), path.join(cacheDirectory, linkedName));
+  const directoryName = `${'b'.repeat(32)}_512.json`;
+  await fs.mkdir(path.join(cacheDirectory, directoryName));
+  const summary = await cache.getSummary();
+  expect(summary).toMatchObject({ bytes: expected, files: 3 });
+  expect(await cache.clear()).toMatchObject({ bytes: 0, files: 0 });
+  expect(await fs.readdir(cacheDirectory)).toEqual(expect.arrayContaining(['keep.txt', linkedName, directoryName]));
+  expect(await fs.readFile(path.join(dir, 'source.jpg'), 'utf8')).toBe('original');
+  expect(await fs.readFile(path.join(dir, 'preferences.json'), 'utf8')).toBe('preferences');
+  expect(await fs.readFile(path.join(dir, 'import-recovery-plan.json'), 'utf8')).toBe('recovery');
+  expect((await cache.read('/source.jpg', 256, stats(1))).kind).toBe('miss');
+});
+
+test('capacity evicts whole least recently used entries while keeping recently read previews', async () => {
+  const dir = await tmp(); const data = { buffer: Buffer.alloc(256), width: 1, height: 1 };
+  const seed = createThumbnailCache(dir);
+  await seed.write('/a.jpg', 256, data, stats(1));
+  const entryBytes = (await seed.getSummary()).bytes;
+  const cache = createThumbnailCache(dir, entryBytes * 2);
+  let now = Date.now() + 1000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now++);
+  await cache.write('/b.jpg', 256, data, stats(1));
+  expect((await cache.read('/a.jpg', 256, stats(1))).kind).toBe('hit');
+  await cache.write('/c.jpg', 256, data, stats(1));
+  const summary = await cache.getSummary();
+  expect(summary.bytes).toBeLessThanOrEqual(entryBytes * 2);
+  expect(summary.files).toBe(4);
+  expect((await cache.read('/a.jpg', 256, stats(1))).kind).toBe('hit');
+  expect((await cache.read('/b.jpg', 256, stats(1))).kind).toBe('miss');
+  expect((await cache.read('/c.jpg', 256, stats(1))).kind).toBe('hit');
+});
+
+test('old cache and orphan temporary files are accounted for, and concurrent writes finish before clear', async () => {
+  const dir = await tmp();
+  const orphan = `${'a'.repeat(32)}_256.jpg.${'b'.repeat(32)}.tmp`;
+  await fs.writeFile(path.join(dir, orphan), Buffer.alloc(1024));
+  const cache = createThumbnailCache(dir, 512);
+  expect(await cache.getSummary()).toMatchObject({ bytes: 0, files: 0, limitBytes: 512 });
+  const writes = [1, 2, 3].map(index => cache.write(`/${index}.jpg`, 256, { buffer: Buffer.alloc(32), width: 1, height: 1 }, stats(1)));
+  const cleared = cache.clear();
+  await Promise.all(writes);
+  expect(await cleared).toMatchObject({ bytes: 0, files: 0 });
+  expect(await fs.readdir(dir)).toEqual([]);
+  await cache.writeFail('/new.raw', 256, 'unavailable', stats(1));
+  expect((await cache.getSummary()).files).toBe(1);
+});
+
+test('cache maintenance rejects a symlink root and optional cache failures still behave as a miss', async () => {
+  const dir = await tmp(); const outside = await tmp();
+  await fs.writeFile(path.join(outside, `${'a'.repeat(32)}_256.jpg`), 'preserve');
+  const linked = path.join(dir, 'cache');
+  await fs.symlink(outside, linked);
+  const cache = createThumbnailCache(linked);
+  await expect(cache.clear()).rejects.toThrow('普通目录');
+  await expect(cache.getSummary()).rejects.toThrow('普通目录');
+  expect((await cache.read('/a.jpg', 256, stats(1))).kind).toBe('miss');
+  await cache.write('/a.jpg', 256, { buffer: Buffer.from('preview'), width: 1, height: 1 }, stats(1));
+  expect(await fs.readdir(outside)).toHaveLength(1);
+});
+
+test('a failed cache scan waits for its other observations before releasing queued maintenance', async () => {
+  const dir = await tmp();
+  const broken = path.join(dir, `${'a'.repeat(32)}_256.json`);
+  const delayed = path.join(dir, `${'b'.repeat(32)}_256.jpg`);
+  await fs.writeFile(broken, 'broken'); await fs.writeFile(delayed, 'preview');
+  const delayedStats = await fs.lstat(delayed);
+  const originalLstat = fs.lstat;
+  let release!: (value: typeof delayedStats) => void;
+  let started!: () => void;
+  const observing = new Promise<void>(resolve => { started = resolve; });
+  let failOnce = true;
+  let delayOnce = true;
+  vi.spyOn(fs, 'lstat').mockImplementation((async (...args: Parameters<typeof fs.lstat>) => {
+    if (args[0] === broken && failOnce) { failOnce = false; throw new Error('cache observation failed'); }
+    if (args[0] === delayed && delayOnce) {
+      delayOnce = false; started();
+      return new Promise<typeof delayedStats>(resolve => { release = resolve; });
+    }
+    return originalLstat(...args);
+  }) as typeof fs.lstat);
+  const cache = createThumbnailCache(dir);
+  const scan = cache.getSummary();
+  let settled = false;
+  void scan.then(() => { settled = true; }, () => { settled = true; });
+  const clear = cache.clear();
+  try {
+    await observing;
+    await new Promise(resolve => setImmediate(resolve));
+    expect(settled).toBe(false);
+  } finally {
+    release(delayedStats);
+    await expect(scan).rejects.toThrow('cache observation failed');
+    expect(await clear).toMatchObject({ bytes: 0, files: 0 });
+  }
 });
 
 const stats = (mtimeMs: number) => ({ mtimeMs, size: 1234, dev: 1, ino: 10, ctimeMs: 1000 });

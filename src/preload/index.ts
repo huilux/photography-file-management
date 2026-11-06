@@ -39,6 +39,8 @@ const api: PhotographyApi = {
     ipcRenderer.invoke(IPC.browserList, { directory, sidecarExtensions }),
   getThumbnail: (path, size = 480, regenerate = false) =>
     ipcRenderer.invoke(IPC.mediaThumbnail, { path, size, regenerate }),
+  getThumbnailCacheSummary: () => ipcRenderer.invoke(IPC.thumbnailCacheSummary),
+  clearThumbnailCache: () => ipcRenderer.invoke(IPC.thumbnailCacheClear),
   getMetadata: (path) => ipcRenderer.invoke(IPC.mediaMetadata, { path }),
   auditTimelapse: (request) => ipcRenderer.invoke(IPC.timelapseAudit, request),
   cancelTimelapseAudit: (id) => ipcRenderer.invoke(IPC.timelapseCancel, id),
