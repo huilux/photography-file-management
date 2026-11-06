@@ -289,6 +289,7 @@ beforeEach(async () => {
     stopImport: vi.fn(async () => undefined),
     getPreferences: vi.fn(async () => initialPreferences),
     getRecoverySummary: vi.fn(async () => ({ required: false })),
+    getFileTask: vi.fn().mockResolvedValue(null),
     getImportRecoverySummary: vi.fn(async () => ({ required: false })),
     recoverImport: vi.fn(async () => ({
       status: 'cleared' as const,

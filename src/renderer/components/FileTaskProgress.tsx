@@ -1,0 +1,19 @@
+import type { ClassificationProgress, ImportProgress } from '../../shared/contracts';
+import { formatBytes } from '../lib/format';
+
+export function FileTaskProgress({ progress }: { progress?: ImportProgress | ClassificationProgress }) {
+  if (!progress) return <p role="status">正在准备任务…</p>;
+  const importing = 'completedFiles' in progress;
+  const completed = importing ? progress.completedFiles : progress.completed;
+  const total = importing ? progress.totalFiles : progress.total;
+  const stages = { validating: '执行前检查', copying: '复制素材', verifying: '完整内容校验', stopping: '正在安全停止', moving: '移动素材', 'rolling-back': '回滚文件', finalizing: '安全收尾', complete: '整理任务结果' };
+  const currentPath = importing ? progress.currentRelativePath : progress.source;
+  return <div className="preparation-status" role="status">
+    <span>{stages[progress.phase]} · {completed} / {total}</span>
+    <progress aria-label="文件任务进度" max={total || undefined} value={total ? completed : undefined} />
+    {importing ? <small>{progress.phase === 'verifying'
+      ? `已校验 ${formatBytes(progress.verifiedBytes ?? 0)} / ${formatBytes(progress.totalVerificationBytes ?? 0)}`
+      : `已复制 ${formatBytes(progress.copiedBytes)} / ${formatBytes(progress.totalBytes)}`}</small> : null}
+    {currentPath ? <code title={currentPath}>{currentPath}</code> : null}
+  </div>;
+}

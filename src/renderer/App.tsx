@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AppPreferences,
   AppTheme,
+  FileTaskSnapshot,
   ImportRecoverySummary,
   PreferencesRecoverySummary,
   RecoverySummary,
@@ -28,6 +29,7 @@ import { RecoveryWorkspace } from './screens/RecoveryWorkspace';
 import { SettingsWorkspace } from './screens/SettingsWorkspace';
 import { ImportWorkspace } from './screens/ImportWorkspace';
 import { ImportRecoveryWorkspace } from './screens/ImportRecoveryWorkspace';
+import { ActiveTaskWorkspace } from './screens/ActiveTaskWorkspace';
 import { errorMessage } from './lib/format';
 import { Button, Notice, Spinner } from './components/Ui';
 
@@ -94,6 +96,7 @@ export function App() {
   const classificationCaptureTimeCache = useRef(new Map<string, number | null>());
   const [recovery, setRecovery] = useState<RecoverySummary | null>(null);
   const [importRecovery, setImportRecovery] = useState<ImportRecoverySummary | null>(null);
+  const [fileTask, setFileTask] = useState<FileTaskSnapshot | null>(null);
   const [startupError, setStartupError] = useState('');
   const [startupLoading, setStartupLoading] = useState(true);
   const [preferencesRecovery, setPreferencesRecovery] = useState<PreferencesRecoverySummary | null>(null);
@@ -116,13 +119,15 @@ export function App() {
     setStartupLoading(true);
     setStartupError('');
     try {
-      const [nextPreferences, nextRecovery, nextImportRecovery] = await Promise.allSettled([
+      const [nextTask, nextPreferences, nextRecovery, nextImportRecovery] = await Promise.allSettled([
+        window.photography.getFileTask(),
         window.photography.getPreferences(),
         window.photography.getRecoverySummary(),
         window.photography.getImportRecoverySummary(),
       ]);
       let settingsRecovery: PreferencesRecoverySummary | null = null;
       const errors: string[] = [];
+      if (nextTask.status === 'rejected') errors.push(`活动任务状态读取失败：${errorMessage(nextTask.reason)}`);
       if (nextPreferences.status === 'rejected') {
         try {
           settingsRecovery = await window.photography.getPreferencesRecoverySummary();
@@ -134,6 +139,7 @@ export function App() {
       if (nextRecovery.status === 'rejected') errors.push(`归类恢复状态读取失败：${errorMessage(nextRecovery.reason)}`);
       if (nextImportRecovery.status === 'rejected') errors.push(`导入恢复状态读取失败：${errorMessage(nextImportRecovery.reason)}`);
       if (generation !== startupGeneration.current) return;
+      setFileTask(nextTask.status === 'fulfilled' ? nextTask.value : null);
       setPreferences(nextPreferences.status === 'fulfilled' ? nextPreferences.value : null);
       setRecovery(nextRecovery.status === 'fulfilled' ? nextRecovery.value : null);
       setImportRecovery(nextImportRecovery.status === 'fulfilled' ? nextImportRecovery.value : null);
@@ -172,7 +178,7 @@ export function App() {
   const ActiveWorkspaceIcon = activeNavigation.icon;
 
   const switchWorkspace = useCallback(async (workspace: WorkspaceId) => {
-    if (!preferences || startupLoading || startupError || !recovery || recovery.required
+    if (!preferences || fileTask || startupLoading || startupError || !recovery || recovery.required
       || !importRecovery || importRecovery.required || fileOperationExecuting || workspace === preferences.lastWorkspace) return;
     const generation = ++workspaceChangeGeneration.current;
     setPreferenceError('');
@@ -189,7 +195,7 @@ export function App() {
         setPreferenceError(`工作区选择未能保存：${errorMessage(caught)}`);
       }
     }
-  }, [fileOperationExecuting, importRecovery, preferences, recovery, startupError, startupLoading]);
+  }, [fileTask, fileOperationExecuting, importRecovery, preferences, recovery, startupError, startupLoading]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = preferences?.theme ?? 'dark';
@@ -279,6 +285,8 @@ export function App() {
       </main>
     );
   }
+
+  if (fileTask) return <ActiveTaskWorkspace key={fileTask.id} initial={fileTask} onFinished={() => void loadStartup()} />;
 
   if (recovery?.required) {
     return (

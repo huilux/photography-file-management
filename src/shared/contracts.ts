@@ -571,6 +571,15 @@ export interface ClassificationExecutionResult {
   reportError?: string;
 }
 
+export interface FileTaskSnapshot {
+  id: string;
+  kind: 'import' | 'classification' | 'undo' | 'import-recovery' | 'classification-recovery';
+  running: boolean;
+  stopRequested: boolean;
+  progress?: ImportProgress | ClassificationProgress;
+  outcome?: { message: string; failed: boolean; reportId?: string; reportError?: string };
+}
+
 export type TaskFileStatus = 'copied' | 'skipped' | 'moved' | 'unchanged' | 'rolled-back' | 'failed' | 'stopped' | 'not-started' | 'needs-attention';
 export interface TaskReportFile {
   source: string;
@@ -693,6 +702,8 @@ export interface EnvironmentDiagnostics {
 }
 
 export interface PhotographyApi {
+  getFileTask(id?: string): Promise<FileTaskSnapshot | null>;
+  stopFileTask(id: string): Promise<void>;
   onWindowUnloadBlocked(listener: () => void): () => void;
   getPreferences(): Promise<AppPreferences>;
   getPreferencesRecoverySummary(): Promise<PreferencesRecoverySummary>;

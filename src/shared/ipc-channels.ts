@@ -1,4 +1,6 @@
 export const IPC = {
+  fileTaskGet: 'file-task:get',
+  fileTaskStop: 'file-task:stop',
   windowCanUnload: 'window:can-unload',
   windowUnloadBlocked: 'window:unload-blocked',
   preferencesGet: 'preferences:get',

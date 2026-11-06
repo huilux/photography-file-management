@@ -26,6 +26,7 @@ beforeEach(() => {
   window.photography = {
     getPreferences: vi.fn().mockImplementation(async () => saved),
     getRecoverySummary: vi.fn().mockResolvedValue({ required: false }),
+    getFileTask: vi.fn().mockResolvedValue(null),
     getImportRecoverySummary: vi.fn().mockResolvedValue({ required: false }),
     updatePreferences: vi.fn().mockImplementation(async (patch) => ({ ...saved, ...patch })),
   } as unknown as PhotographyApi;

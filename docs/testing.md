@@ -17,6 +17,7 @@ npm test
 
 | 范围 | 回归约束 | 测试入口 |
 | --- | --- | --- |
+| 界面重建接回任务 | 运行中快照、待启动停止、单份轻量终态、旧 UUID/子框架拒绝、进度投递失败不影响任务、查询失败门禁和结束后重读恢复。 | [file-task](../tests/file-task.test.ts)、[file-task-ipc](../tests/file-task-ipc.test.ts)、[app-startup-recovery](../tests/app-startup-recovery.test.tsx) |
 | 单实例启动 | 后续进程退出且不初始化存储/IPC/窗口；重复启动恢复、显示、聚焦已有窗口，已销毁窗口安全忽略。 | [single-instance](../tests/single-instance.test.ts) |
 | 全局互斥与门禁 | 取锁后检查恢复；归类恢复先于导入；拒绝并发写和越过恢复页的 IPC。 | [file-operation-lock](../tests/file-operation-lock.test.ts)、[recovery-write-gate](../tests/recovery-write-gate.test.ts)、[import-ipc-gate](../tests/import-ipc-gate.test.ts) |
 | 导入扫描与句柄 | 普通文件、隐藏与符号链接、动态后缀、扫描取消；仅完整且当前的快照可生成计划，旧扫描与计划回包失效。 | [import-scanner](../tests/import-scanner.test.ts)、[import-contracts](../tests/import-contracts.test.ts)、[import-service](../tests/import-service.test.ts) |

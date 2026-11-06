@@ -24,6 +24,8 @@ function invokeFileOperation(channel: string, ...args: unknown[]): ReturnType<ty
 }
 
 const api: PhotographyApi = {
+  getFileTask: (id) => ipcRenderer.invoke(IPC.fileTaskGet, id),
+  stopFileTask: (id) => ipcRenderer.invoke(IPC.fileTaskStop, id),
   onWindowUnloadBlocked: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IPC.windowUnloadBlocked, handler);

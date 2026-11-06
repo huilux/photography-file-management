@@ -23,6 +23,7 @@ beforeEach(() => {
     getPreferences: vi.fn().mockResolvedValue(structuredClone(DEFAULT_PREFERENCES)),
     updatePreferences: vi.fn(),
     getRecoverySummary: vi.fn().mockResolvedValue({ required: false }),
+    getFileTask: vi.fn().mockResolvedValue(null),
     getImportRecoverySummary: vi.fn().mockResolvedValue({ required: false }),
     getPreferencesRecoverySummary: vi.fn().mockResolvedValue({ required: true, path: '/private/preferences.json', canReset: true, reason: '设置文件损坏' }),
     resetCorruptedPreferences: vi.fn().mockResolvedValue({ preferences: structuredClone(DEFAULT_PREFERENCES), backupPath: '/private/preferences.backup-123.json' }),
@@ -128,4 +129,40 @@ test('设置备份执行中禁用重读和重复恢复', async () => {
   await act(async () => finish({ preferences: structuredClone(DEFAULT_PREFERENCES), backupPath: '/private/backup.json' }));
   expect(document.body.textContent).toContain('对账内容');
   expect(window.photography.resetCorruptedPreferences).toHaveBeenCalledOnce();
+});
+
+test('重建界面优先接回活动任务，结束后重读恢复状态，不允许快捷键离开', async () => {
+  vi.useFakeTimers();
+  const task = { id: 'active-import', kind: 'import' as const, running: true, stopRequested: false,
+    progress: { phase: 'copying' as const, completedFiles: 2, totalFiles: 3, copiedBytes: 20, totalBytes: 30 } };
+  vi.mocked(window.photography.getFileTask).mockResolvedValue(task);
+  window.photography.stopFileTask = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(window.photography.getImportRecoverySummary).mockResolvedValue({ required: true });
+  try {
+    await act(async () => root.render(<App />));
+    expect(document.body.textContent).toContain('素材导入仍在执行');
+    expect(document.body.textContent).toContain('2 / 3');
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', altKey: true })));
+    expect(window.photography.updatePreferences).not.toHaveBeenCalled();
+    await click('停止任务');
+    expect(window.photography.stopFileTask).toHaveBeenCalledWith(task.id);
+    vi.mocked(window.photography.getFileTask).mockRejectedValueOnce(new Error('temporary disconnect'));
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(document.body.textContent).toContain('temporary disconnect');
+    expect(document.body.textContent).not.toContain('完成导入恢复');
+    vi.mocked(window.photography.getFileTask).mockResolvedValue({ ...task, running: false, outcome: { message: '已停止，半成品需要检查', failed: true } });
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(document.body.textContent).toContain('已停止，半成品需要检查');
+    vi.mocked(window.photography.getFileTask).mockResolvedValue(null);
+    await click('重新检查本地状态');
+    expect(document.body.textContent).toBe('完成导入恢复');
+    expect(window.photography.getRecoverySummary).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+test('活动任务查询失败时保持工作区门禁', async () => {
+  vi.mocked(window.photography.getFileTask).mockRejectedValue(new Error('task lookup failed'));
+  await act(async () => root.render(<App />));
+  expect(document.body.textContent).toContain('活动任务状态读取失败');
+  expect(document.querySelector('.sidebar')).toBeNull();
 });

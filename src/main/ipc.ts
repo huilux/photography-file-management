@@ -1,4 +1,5 @@
 import { registerDuplicateScan } from './duplicate-scan-ipc';
+import { FileTask } from './file-task';
 import { createCleanupTasks } from './cleanup-ipc';
 import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { unlink } from 'node:fs/promises';
@@ -60,6 +61,14 @@ export function registerIpcHandlers(
   const preparations = createPreparationTasks(getWindow);
   const metadata = services.metadata ?? createMetadataService();
   const cleanups = createCleanupTasks(getWindow);
+  const fileTask = new FileTask();
+  const sendFileProgress = (channel: string, progress: unknown) => {
+    const window = getWindow();
+    if (window && !window.isDestroyed()) {
+      try { window.webContents.send(channel, progress); }
+      catch { /* A renderer crash must not interrupt the file task; its snapshot remains available. */ }
+    }
+  };
   ipcMain.handle(IPC.cleanupCancel, (event, raw: unknown) => cleanups.cancel(event, parseOrThrow(z.string().uuid(), raw)));
   ipcMain.handle(IPC.preparationCancel, (event, raw: unknown) => preparations.cancel(event, parseOrThrow(z.string().uuid(), raw)));
   const desktopApplications = new DesktopApplications();
@@ -128,10 +137,8 @@ export function registerIpcHandlers(
     }
   };
   services.classification.setProgressListener((progress) => {
-    const window = getWindow();
-    if (window && !window.isDestroyed()) {
-      window.webContents.send(IPC.classificationProgress, progress);
-    }
+    fileTask.progress(progress);
+    sendFileProgress(IPC.classificationProgress, progress);
   });
   services.importer.setScanListener((event) => {
     const window = getWindow();
@@ -140,10 +147,8 @@ export function registerIpcHandlers(
     }
   });
   services.importer.setProgressListener((progress) => {
-    const window = getWindow();
-    if (window && !window.isDestroyed()) {
-      window.webContents.send(IPC.importProgress, progress);
-    }
+    fileTask.progress(progress);
+    sendFileProgress(IPC.importProgress, progress);
   });
 
   ipcMain.handle(IPC.preferencesGet, async () => services.preferences.get());
@@ -280,16 +285,18 @@ export function registerIpcHandlers(
     const request = parseOrThrow(importPlanRequestSchema, raw);
     return preparations.run(event, request.taskId, task => task ? services.importer.createPlan(request, task) : services.importer.createPlan(request));
   });
-  ipcMain.handle(IPC.importExecute, async (_event, raw: unknown) =>
-    services.importer.executePlan(parseOrThrow(importPlanIdSchema, raw)),
-  );
+  ipcMain.handle(IPC.importExecute, async (_event, raw: unknown) => {
+    const planId = parseOrThrow(importPlanIdSchema, raw);
+    return fileTask.run('import', () => services.importer.executePlan(planId));
+  });
   ipcMain.handle(IPC.importStop, async () => {
+    fileTask.stopping();
     services.importer.requestStop();
   });
   ipcMain.handle(IPC.importRecoverySummary, async () =>
     services.importer.getRecoverySummary(),
   );
-  ipcMain.handle(IPC.importRecoveryCleanup, async () => services.importer.recover());
+  ipcMain.handle(IPC.importRecoveryCleanup, async () => fileTask.run('import-recovery', () => services.importer.recover()));
   ipcMain.handle(IPC.importRecoveryDiscard, async () => services.importer.discardRecovery());
   ipcMain.handle(IPC.classificationPlan, (event, raw: unknown) => {
     const request = parseOrThrow(classificationPlanRequestSchema, raw);
@@ -305,20 +312,33 @@ export function registerIpcHandlers(
   });
   ipcMain.handle(IPC.classificationExecute, async (_event, raw: unknown) => {
     const planId = parseOrThrow(z.string().uuid(), raw);
-    return afterClassificationPreflight(() => services.classification.executePlan(planId), '归类');
+    return fileTask.run('classification', () => afterClassificationPreflight(() => services.classification.executePlan(planId), '归类'));
   });
-  ipcMain.handle(IPC.classificationStop, async () => {
+  const stopClassification = () => {
+    fileTask.stopping();
     for (const cancel of pendingClassificationStarts) cancel();
     services.classification.requestStop();
+  };
+  ipcMain.handle(IPC.classificationStop, stopClassification);
+  ipcMain.handle(IPC.fileTaskGet, (event, raw: unknown) => {
+    assertMaintenanceRequest(event, undefined);
+    return fileTask.get(parseOrThrow(z.string().uuid().optional(), raw));
+  });
+  ipcMain.handle(IPC.fileTaskStop, (event, raw: unknown) => {
+    assertMaintenanceRequest(event, undefined);
+    const task = fileTask.get(parseOrThrow(z.string().uuid(), raw));
+    if (!task?.running || task.kind.endsWith('-recovery')) throw new Error('该任务已结束或不能停止');
+    if (task.kind === 'import') { fileTask.stopping(); services.importer.requestStop(); }
+    else stopClassification();
   });
   ipcMain.handle(IPC.undoSummary, async () => services.classification.getUndoSummary());
-  ipcMain.handle(IPC.undoExecute, async () => afterClassificationPreflight(() => services.classification.undoLast(), '撤销'));
+  ipcMain.handle(IPC.undoExecute, async () => fileTask.run('undo', () => afterClassificationPreflight(() => services.classification.undoLast(), '撤销')));
   ipcMain.handle(IPC.undoDiscard, async () => services.classification.discardUndo());
   ipcMain.handle(IPC.recoverySummary, async () =>
     services.classification.getRecoverySummary(),
   );
   ipcMain.handle(IPC.recoveryRollback, async () =>
-    services.classification.rollbackRecovery(),
+    fileTask.run('classification-recovery', () => services.classification.rollbackRecovery()),
   );
   ipcMain.handle(IPC.recoveryDiscard, async () =>
     services.classification.discardRecovery(),
