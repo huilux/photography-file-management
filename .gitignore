@@ -9,9 +9,9 @@ dist/
 .superpowers/
 
 # Local design drafts and temporary UI verification pages
+/.local/
 /design-preview/
 /.preview-ux-qa.html
-/docs/mockups/directory-reconciliation-dual-pane-v2.png
 .qoder/
 
 # Unrelated local design reference

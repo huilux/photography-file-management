@@ -1,0 +1,15 @@
+# 架构决策
+
+ADR 记录决策原因与代价，当前行为以[功能规格](../functional-specification.md)为准。重要取舍新增顺序编号的 ADR，并在替代旧约束时更新双方状态。
+
+| 编号 | 决策 | 状态 |
+| --- | --- | --- |
+| [0001](0001-local-desktop-gui.md) | 本地桌面 GUI | 已接受 |
+| [0002](0002-live-filesystem-without-media-catalog.md) | 实时文件系统，不建立素材库 | 已接受 |
+| [0003](0003-linux-first.md) | Linux 优先 | 已接受 |
+| [0004](0004-journaled-reversible-classification.md) | 计划化、可恢复的同盘归类 | 部分约束由 0008、0009 扩展，恢复原则仍有效 |
+| [0005](0005-electron-desktop-runtime.md) | Electron 与 TypeScript | 已接受 |
+| [0006](0006-classification-multi-source-flatten.md) | 多来源归类到一级目标目录 | 目标层级及空目录策略由 0008 取代 |
+| [0007](0007-separate-mounted-media-import.md) | 独立的只读来源复制 | 已接受 |
+| [0008](0008-classification-target-paths.md) | 相对目标路径与可撤销空目录清理 | 已接受 |
+| [0009](0009-classification-purpose-groups.md) | 按用途分流与延时拍摄组 | 已接受，包含显式连续编号扩展 |

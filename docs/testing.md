@@ -1,0 +1,91 @@
+# 测试与验收依据
+
+本文将现行行为约定与回归入口对应，供修改代码时选择验证范围。契约来自[功能规格](functional-specification.md)，机制见[架构说明](architecture.md)与[文件操作及恢复设计](file-operations.md)。表格表示测试的适用范围，不把过去一次运行记录当作当前已通过证明；具体断言以链接的测试源码为准。
+
+## 基本验证
+
+```bash
+npm run typecheck
+npm test
+```
+
+可在实现过程中运行单个行为文件，例如 `npm test -- tests/classification-start-stop.test.ts`；完成修改后运行全量检查。打包或原生依赖变化另运行 `npm run package`。不为文档变更增加镜像实现的测试，但需要检查链接、命令及源码描述。
+
+文件服务测试使用临时目录；界面测试多数使用 jsdom 和受控 IPC。断言应覆盖故障或边界带来的实际行为，不能仅检查内部函数被调用。修改恢复格式、文件身份或操作后端时，同时检查兼容路径及相邻流程。
+
+## 媒体操作与恢复
+
+| 范围 | 回归约束 | 测试入口 |
+| --- | --- | --- |
+| 全局互斥与门禁 | 取锁后检查恢复；归类恢复先于导入；拒绝并发写和越过恢复页的 IPC。 | [file-operation-lock](../tests/file-operation-lock.test.ts)、[recovery-write-gate](../tests/recovery-write-gate.test.ts)、[import-ipc-gate](../tests/import-ipc-gate.test.ts) |
+| 导入扫描与句柄 | 普通文件、隐藏与符号链接、动态后缀、扫描取消；仅完整且当前的快照可生成计划，旧扫描与计划回包失效。 | [import-scanner](../tests/import-scanner.test.ts)、[import-contracts](../tests/import-contracts.test.ts)、[import-service](../tests/import-service.test.ts) |
+| 导入选择与图库 | 格式/子树/单文件独立三态、同主体不联动、分组虚拟行及预览不改变勾选。 | [import-selection](../tests/import-selection.test.ts)、[import-gallery](../tests/import-gallery.test.tsx) |
+| 导入路径与计划 | 绝对路径、双向包含、路径逃逸、身份变化、空间/硬链接失败；仅同路径同大小目标哈希，冲突阻止全计划。 | [import-path-step](../tests/import-path-step.test.tsx)、[import-plan](../tests/import-plan.test.ts) |
+| 复制执行 | 字节与 mtime、来源不变、排他发布；执行前停止（含全跳过计划）、外部目标抢占、分块停止、写入及同步失败。 | [import-executor](../tests/import-executor.test.ts) |
+| 导入恢复 | 半成品、已发布硬链接、丢失/替换目标、根或父目录变化、日志损坏；只清理有依据对象，成功副本保留，来源可离线。 | [import-recovery](../tests/import-recovery.test.ts) |
+| 导入交互 | 过期计划失效、确认/停止错误恢复、结果分类、窗口内焦点、偏好保存晚到、只预填目录的归类交接。 | [import-workspace](../tests/import-workspace.test.tsx) |
+| 归类用途与编号 | 手动文件/目录/代理优先级、全局排除、延时跨目录、独立后缀序列、显式来源顺序、附属改名、跨重启撤销及原字节/mtime/权限不变。 | [classification-purpose](../tests/classification-purpose.test.ts)、[classification-purpose-ui](../tests/classification-purpose-ui.test.tsx) |
+| 归类路径和外部改动 | 多层目标、空目录清理及重建、旧记录兼容、重复目标；全量检查后目标抢占、未移动文件被编辑、路径替换均不继承旧授权。 | [classification-nested](../tests/classification-nested.test.ts)、[classification-live-changes](../tests/classification-live-changes.test.ts) |
+| 归类恢复与完成边界 | rename 后未记完成、回滚后未记返回、移动意图、损坏/矛盾记录；committed 前失败回滚，之后只补齐撤销与安全收尾。 | [classification-recovery](../tests/classification-recovery.test.ts)、[classification-finalization](../tests/classification-finalization.test.ts) |
+| 执行前停止 | 等待 IPC 只读检查时立即取消，迟到成功/拒绝均不启动；撤销准备阻止并发替换，停止不建目录或安全记录，后续新任务可用。 | [classification-start-stop](../tests/classification-start-stop.test.ts) |
+| 归类页面和排序 | 来源/计划乱序失效、确认键盘、失败停止可重试、来源视口与主要操作；60 项分页、Shift 按当前顺序连续选择、失败时间单独重试及 ctime 失效。 | [classification-workspace](../tests/classification-workspace.test.tsx)、[classification-viewport](../tests/classification-viewport.test.tsx)、[classification-capture-time](../tests/classification-capture-time.test.tsx) |
+| 对账与清理 | 大小写无关主体、命名冲突与差异；主进程计划授权、已配对禁删、扫描不完整不授权、附属跟随、部分失败、全局互斥及删除方式校验。 | [services](../tests/services.test.ts)、[reconcile-ipc](../tests/reconcile-ipc.test.ts)、[reconcile-delete](../tests/reconcile-delete.test.ts) |
+| 对账交互与不可用目录 | 旧扫描不恢复旧清理入口，统计/筛选/选择一致；无效目录清除后缀；虚拟列表、对比当前侧刷新、确认层 radio/summary 焦点及提交后不可关闭。 | [reconcile-workspace](../tests/reconcile-workspace.test.tsx)、[directory-extensions](../tests/directory-extensions.test.tsx)、[reconcile-unavailable-path](../tests/reconcile-unavailable-path.test.tsx) |
+| 重复扫描与清理 | 前缀非相同证明、两文件字节比较/多文件全哈希、阶段进度与取消；至少保留一份、清理重比、附属归属变化阻止主体移动。 | [duplicates-scan](../tests/duplicates-scan.test.ts)、[duplicate-service](../tests/duplicate-service.test.ts)、[duplicates-ipc](../tests/duplicates-ipc.test.ts) |
+| 重复结果交互 | 停止丢弃迟到结果、范围变化不沿用旧后缀、保留规则只改选择、未知附属不自动勾选、确认焦点及保存失败保留结果。 | [duplicates-workspace](../tests/duplicates-workspace.test.tsx) |
+| 设置与启动 | 损坏设置按字节备份，拒绝有效/链接/特殊/过大文件；备份或替换失败、身份变化、并发重置、成功后计划失效，启动必要状态未知继续锁定。 | [preferences-recovery](../tests/preferences-recovery.test.ts)、[preferences-ipc](../tests/preferences-ipc.test.ts)、[app-startup-recovery](../tests/app-startup-recovery.test.tsx) |
+| 恢复界面 | 普通恢复/安全收尾分别呈现，损坏记录显示位置；重试、直接放弃仅删记录，标题焦点和长路径可键盘滚动。 | [recovery-workspace](../tests/recovery-workspace.test.tsx)、[recovery-workspace-ui](../tests/recovery-workspace-ui.test.tsx) |
+| 偏好和导航 | 仅合并所属字段，旧导航/主题响应不撤销新选择；保存失败保留当前界面、保存期间锁定表单、模态与执行时键盘门禁。 | [app-navigation](../tests/app-navigation.test.tsx)、[settings-preferences](../tests/settings-preferences.test.tsx) |
+| 窗口保护 | 待完成写请求与主进程锁均阻止正常卸载，未知响应拒绝、失败释放计数、只读不占用；提示不抢焦点、重复尝试更新时间；原生关闭先确认并等待停止。 | [preload-unload-guard](../tests/preload-unload-guard.test.ts)、[window-unload-guard](../tests/window-unload-guard.test.ts)、[window-operation-notice](../tests/window-operation-notice.test.tsx)、[classification-close-guard](../tests/classification-close-guard.test.ts) |
+
+## 浏览、预览与只读分析
+
+| 范围 | 回归约束 | 测试入口 |
+| --- | --- | --- |
+| 浏览与目录树 | 根内导航、历史和刷新选择回退、空状态、请求乱序、绝对位置偏好；可见数量最多两项后台读取，名称/箭头/键盘各自语义、StrictMode 与刷新优先。 | [browser-layout](../tests/browser-layout.test.tsx)、[browser-navigation](../tests/browser-navigation.test.tsx)、[browser-preferences-validation](../tests/browser-preferences-validation.test.ts)、[browser-directory-tree](../tests/browser-directory-tree.test.tsx) |
+| 目录筛选 | 只匹配当前目录概要，批量完成统一提交、最多四项并发、查询变更停止后续派发、失败不冒充完整、清除保持焦点。 | [browser-metadata-filter](../tests/browser-metadata-filter.test.tsx) |
+| 元数据观察与显示 | 工具前后身份/ctime 核对，替换/移走/链接/工具失败；显示属性与图像观察一致，不修改原文件描述或计划、不引发重复读取。 | [metadata-file-observation](../tests/metadata-file-observation.test.ts)、[metadata-file-view](../tests/metadata-file-view.test.tsx)、[metadata-summary](../tests/metadata-summary.test.ts) |
+| 元数据刷新与字段 UI | 成功刷新和失败重试、保留同文件旧字段但不当作新匹配、成功完全替换；大图结果同步且旧消费者不覆盖新值；长字段搜索/空结果/失败入口、曝光参数缺失及视频切换。 | [metadata-retry](../tests/metadata-retry.test.tsx)、[metadata-inspector](../tests/metadata-inspector.test.tsx) |
+| 通用查看与多图 | 鼠标锚点、行/页滚轮单位、边界稳定、丢失捕获停止拖动；修饰键/编辑/媒体让出事件、当前路径保持、胶片条；2～4 图同步/独立、当前图旋转与快速按键焦点。 | [media-preview](../tests/media-preview.test.tsx)、[photo-comparison](../tests/photo-comparison.test.tsx) |
+| 原图与视频协议 | 原始字节、无路径令牌、GET/HEAD/Range、身份/ctime、符号链接与特殊文件、释放和上限；当前主框架授权，框架变化后迟到授权释放，浏览器权限默认拒绝。 | [original-image](../tests/original-image.test.ts)、[original-image-ipc](../tests/original-image-ipc.test.ts)、[video-playback](../tests/video-playback.test.ts)、[video-playback-ipc](../tests/video-playback-ipc.test.ts)、[viewer-permissions](../tests/viewer-permissions.test.ts) |
+| 原图恢复 | 普通照片实际尺寸、RAW 标签、解码失败不冒充原图、返回适应、迟到令牌释放、重复失败及焦点不抢占。 | [original-image-preview](../tests/original-image-preview.test.tsx) |
+| 视频交互 | 海报按需启动、释放/卸载/暂停其他视频、原生控件和快捷键、播放前恢复偏好；非预设速度和原生循环同步、存储异常、300ms 加载提示、所有阶段返回海报。 | [video-preview](../tests/video-preview.test.tsx)、[video-loading](../tests/video-loading.test.tsx) |
+| 缩略图缓存与调度 | 档位向上取整、较大图缩小、身份/ctime/渲染版本与失败 TTL、损坏缓存；有界并发、失败释放槽位、大图超越未开始小图、同档合并和重建串行。 | [thumbnail-cache](../tests/thumbnail-cache.test.ts)、[thumbnail-queue](../tests/thumbnail-queue.test.ts)、[thumbnail-service](../tests/thumbnail-service.test.ts) |
+| 缩略图方向和组件 | EXIF 1～8 含镜像、RAW 方向回退与避免多余进程、临时目录清理；懒加载滚动根、IPC 前去重、缓存数量/字节淘汰、解码失败、重试不触发选择/拖动；IPC 布尔重建标记。 | [thumbnail-render](../tests/thumbnail-render.test.ts)、[thumbnail-raw-orientation](../tests/thumbnail-raw-orientation.test.ts)、[thumbnail-component](../tests/thumbnail-component.test.tsx)、[thumbnail-ipc](../tests/thumbnail-ipc.test.ts) |
+| 只读延时体检 | 目录顺序与相机回绕、frame_ 不豁免、JPG/RAW 一帧、EXIF 子秒/时区/精度、参数等值和矛盾、可选内容候选；任务/框架归属、取消、文件变化、报告上限及相关照片返回。 | [timelapse-analysis](../tests/timelapse-analysis.test.ts)、[timelapse-audit](../tests/timelapse-audit.test.ts)、[timelapse-audit-ipc](../tests/timelapse-audit-ipc.test.ts)、[timelapse-audit-dialog](../tests/timelapse-audit-dialog.test.tsx) |
+| 路径与外部应用 | 完整路径/明确对象/复制反馈及焦点；应用枚举、参数数组启动、拒绝未枚举应用、按后缀关联、失败原位重读及底层隔离。 | [path-picker](../tests/path-picker.test.tsx)、[open-with](../tests/open-with.test.ts)、[open-with-dialog](../tests/open-with-dialog.test.tsx) |
+| 大目录与重排 | 万张网格和胶片条挂载有界、排序有界派发；密度/窗口/检查器改变保持顶部锚点，结果集合变化重置；合成两万项导入索引/批次/虚拟行与固定流缓冲。 | [browser-performance](../tests/browser-performance.test.tsx)、[virtual-media-grid-viewport](../tests/virtual-media-grid-viewport.test.tsx)、[import-performance](../tests/import-performance.test.ts) |
+
+## 故障注入与证据边界
+
+| 场景 | 可重复的自动化依据 | 仍需注意 |
+| --- | --- | --- |
+| 停止发生在异步检查或最终单项校验期间 | 控制 Promise 完成次序，断言零移动、旧撤销记录不变、不创建目录，放行迟到结果后仍不启动 | 不等于能打断内核中正在执行的 rename |
+| 发布前目标被抢占，来源/祖先被替换 | 临时真实文件与注入的执行边界，确认外部对象保留、完成项处理正确 | 不能证明已消除最终路径调用的跨进程竞态 |
+| 写入、同步、检查点和安全收尾失败 | 注入 ENOSPC、持久化/清理错误，分别断言完成标记前回滚、标记后只收尾 | 模拟异常不能代替真实文件系统断电测试 |
+| 恢复记录只有半成品、硬链接双名、缺字段或矛盾计数 | 按每种记录状态构造临时目录，验证保留/清理对象及门禁 | 不依赖只有某个文件名或大小相同的猜测 |
+| 同一路径同大小同 mtime 被修改或替换 | 检查 dev/inode/ctime 观察和迟到回包，不复用旧媒体字段或旧图 | 只读观测不是原子快照；移动身份与查看缓存身份职责不同 |
+| 偏好或恢复状态读取失败 | 各读取独立成功/失败与重试，检查优先顺序及未知状态锁定 | 不把“没读到”解释成“没有恢复记录” |
+| 大量文件与缓慢元数据 | 合成万张/两万项列表、延迟读取与有界派发，验证 DOM、取消和统一提交 | 不代表真实磁盘或所有媒体格式的耗时 |
+
+读取前后可比较 SHA-256、路径、dev/inode、大小、mtime、ctime、mode；归类本来会更新 ctime，按其契约验证字节、mtime、权限与可撤销性。读取可能更新 atime，不将其作为素材被改写的证据。测试准备步骤对样例的外部修改需要先重新记录基线，不能把测试自己的写入算作应用读取副作用。
+
+## 性能依据
+
+- 通用属性扫描的批次边界由 services 测试验证，递归层级不能使并发相乘。目录结果需要完整收集才能配对或授权，不能用截断隐藏失败。
+- 浏览性能测试用 10,000 项验证网格、胶片条和 IPC 请求有界，重排测试验证锚点不漂移；jsdom 不能证明真实 CSS 像素几何。
+- 导入性能测试使用合成 20,000 项、总大小字段为 200 GB 的目录模型，验证最多 250 项批次、事件循环让出、选择索引和虚拟行；另用重复缓冲计数验证 512 MiB 流一次仅一个在途块及进度节流。它没有实际复制 200 GB，也不能据此给出真实吞吐或进程总内存上限。
+- 耗时断言只是测试环境的回归阈值；实际速度取决于介质、解码工具及文件系统。已提交缩略图任务不随滚动取消、磁盘缓存无总容量淘汰、重复结果全量 DOM 等限制见架构说明，不将已知限制包装成通过的性能保证。
+
+## 原生窗口与人工验收
+
+复现步骤和隔离夹具见[原生 Electron 检查](../tests/electron/README.md)。使用生产构建资源、独立设置和合成素材；记录测试了哪些实际服务、哪些使用受控响应。截图及 JSON 输出写入仓库外或忽略目录，不作为永久验收清单提交。
+
+- 检查 1440×900、1280×800，兼顾 1080×680 最小窗口；深浅主题、125%/150% 界面缩放、减少动态效果模式、中文长名及路径。连续改变窗口、密度与面板，随后滚动再重复，核对锚点、虚拟挂载和主操作可达。
+- 六工作区覆盖首次、正常内容、选中、加载、无结果、不完整、错误与重试、计划、执行和结果；恢复页另覆盖损坏归类记录、导入记录及设置。设置草稿/保存状态、归类用途及来源范围分别核对。
+- 查看器覆盖单图、RAW 内嵌图、损坏/未知格式、视频实际解码、原图加载取消与失败、二/三/四图及同名来源辨识。检查滚轮锚点时使用实际 WheelEvent 坐标，旋转后也验证；构造事件的小数坐标可能取整。
+- 键盘检查包含树的单一正常 Tab 入口、名称单击/双击真实事件序列、模态背景隔离、确认层 radio/summary、视频原生控制栏、Esc 的全屏优先级、取消后的焦点恢复。不能用合成按键未触发菜单来声称原生快捷键已验证；重载保护需分别调用 Electron reload、reloadIgnoringCache 和 close。
+- 媒体执行可用可丢弃副本实测嵌套复制、同路径跳过、冲突、停止、归类与撤销，逐步核对来源和结果。确认及取消的界面检查不等于执行了回收站/永久删除，也不能替代真实断电、拔卡或设备支持矩阵。
+- 自动 axe 的 `incomplete` 需人工处理；零明确违规不等于完整认证。实际文本、图像叠字、对比度、焦点顺序与缩放仍需人工复核。DOM 测量、截图和受控返回值分别说明依据，不能互相冒充。
+
+beforeunload 对从未获得交互的页面可能不生效；用真实用户点击后的窗口路径验证，不把脚本自动启动任务的结果外推为保护保证。每次运行保存结果只说明该构建与环境，永久文档保留方法和契约。
