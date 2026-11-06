@@ -5,7 +5,8 @@ import { errorMessage } from '../lib/format';
 import { Button } from './Ui';
 
 const cache = new Map<string, ThumbnailResult>();
-const pending = new Map<string, Promise<ThumbnailResult>>();
+interface PendingThumbnailRequest { promise: Promise<ThumbnailResult>; id: string; key: string; consumers: number; settled: boolean }
+const pending = new Map<string, PendingThumbnailRequest>();
 let cacheBytes = 0;
 const resultBytes = (result: ThumbnailResult) => (result.dataUrl?.length ?? 0) * 2;
 
@@ -24,26 +25,40 @@ function forgetCache(key: string): void {
   cache.delete(key);
 }
 
-function requestThumbnail(key: string, path: string, size: number, regenerate = false): Promise<ThumbnailResult> {
+function requestThumbnail(key: string, path: string, size: number, regenerate = false) {
   const requestKey = `${key}:${regenerate}`;
-  const existing = pending.get(`${key}:true`) ?? (!regenerate ? pending.get(requestKey) : undefined);
-  if (existing) return existing;
-  const operation = regenerate ? window.photography.getThumbnail(path, size, true) : window.photography.getThumbnail(path, size);
-  const request = operation.then((value) => {
-    if (!value.dataUrl) return value;
-    forgetCache(key);
-    cache.set(key, value);
-    cacheBytes += resultBytes(value);
-    // Bound both base64 storage and the number of small results.
-    while (cache.size > 128 || cacheBytes > 24 * 1024 * 1024) {
-      const oldest = cache.keys().next().value!;
-      cacheBytes -= resultBytes(cache.get(oldest)!);
-      cache.delete(oldest);
+  let entry = pending.get(`${key}:true`) ?? (!regenerate ? pending.get(requestKey) : undefined);
+  if (!entry) {
+    const id = crypto.randomUUID();
+    let operation: Promise<ThumbnailResult>;
+    try { operation = window.photography.getThumbnail(path, size, regenerate, id); }
+    catch (error) { operation = Promise.reject(error); }
+    const created: PendingThumbnailRequest = { id, key: requestKey, consumers: 0, settled: false, promise: operation.then(value => {
+      if (!value.dataUrl || !created.consumers) return value;
+      forgetCache(key);
+      cache.set(key, value); cacheBytes += resultBytes(value);
+      while (cache.size > 128 || cacheBytes > 24 * 1024 * 1024) {
+        const oldest = cache.keys().next().value!;
+        cacheBytes -= resultBytes(cache.get(oldest)!); cache.delete(oldest);
+      }
+      return value;
+    }).finally(() => {
+      created.settled = true;
+      if (pending.get(requestKey) === created) pending.delete(requestKey);
+    }) };
+    pending.set(requestKey, created); entry = created;
+  }
+  entry.consumers += 1;
+  const shared = entry;
+  let released = false;
+  return { promise: shared.promise, release: () => {
+    if (released) return;
+    released = true; shared.consumers -= 1;
+    if (!shared.consumers && !shared.settled) {
+      if (pending.get(shared.key) === shared) pending.delete(shared.key);
+      void window.photography.cancelThumbnail?.(shared.id).catch(() => undefined);
     }
-    return value;
-  }).finally(() => pending.delete(requestKey));
-  pending.set(requestKey, request);
-  return request;
+  } };
 }
 
 interface ThumbnailProps {
@@ -59,29 +74,18 @@ interface ThumbnailProps {
   retryable?: boolean;
 }
 
-function useInView(
-  enabled: boolean,
-  root: RefObject<Element | null> | null,
-): { ref: RefObject<HTMLDivElement | null>; inView: boolean } {
-  const ref = useRef<HTMLDivElement | null>(null);
+function useInView(enabled: boolean, root: RefObject<Element | null> | null) {
+  const [element, setElement] = useState<HTMLElement | null>(null);
   const [inView, setInView] = useState(!enabled);
-
+  const ref = useCallback((node: HTMLElement | null) => { setElement(node); }, []);
   useEffect(() => {
-    if (!enabled || inView || !ref.current) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setInView(true);
-          observer.disconnect();
-        }
-      },
-      { root: root?.current ?? null, threshold: 0.1 },
-    );
-    observer.observe(ref.current);
+    if (!enabled || !element) return;
+    const observer = new IntersectionObserver(entries => setInView(entries.some(entry => entry.isIntersecting)),
+      { root: root?.current ?? null, threshold: 0.1 });
+    observer.observe(element);
     return () => observer.disconnect();
-  }, [enabled, inView, root]);
-
-  return { ref, inView };
+  }, [enabled, element, root]);
+  return { ref, inView: !enabled || inView };
 }
 
 export function Thumbnail({
@@ -97,7 +101,10 @@ export function Thumbnail({
   retryable = false,
 }: ThumbnailProps) {
   const key = JSON.stringify([path, size, identity?.dev, identity?.ino, identity?.size, identity?.mtimeMs, ctimeMs]);
-  const [result, setResult] = useState<ThumbnailResult | null>(() => readCache(key) ?? null);
+  const resultKey = useRef(key);
+  const [storedResult, setResult] = useState<ThumbnailResult | null>(() => readCache(key) ?? null);
+  const result = resultKey.current === key ? storedResult : null;
+  const lease = useRef<(() => void) | null>(null);
   const [loading, setLoading] = useState(!cache.has(key));
   const { ref: placeholderRef, inView } = useInView(lazy, root);
   const shouldLoad = !lazy || inView;
@@ -105,6 +112,8 @@ export function Thumbnail({
 
   const load = useCallback((regenerate = false) => {
     const generation = ++requestGeneration.current;
+    lease.current?.(); lease.current = null;
+    resultKey.current = key;
     const cached = regenerate ? undefined : readCache(key);
     if (cached) {
       setResult(cached);
@@ -115,7 +124,9 @@ export function Thumbnail({
     if (regenerate) forgetCache(key);
     else setResult(null);
     setLoading(true);
-    void requestThumbnail(key, path, size, regenerate)
+    const request = requestThumbnail(key, path, size, regenerate);
+    lease.current = request.release;
+    void request.promise
       .then((thumbnail) => {
         if (generation === requestGeneration.current) setResult(thumbnail);
       })
@@ -125,18 +136,20 @@ export function Thumbnail({
         }
       })
       .finally(() => {
-        if (generation === requestGeneration.current) setLoading(false);
+        request.release();
+        if (generation === requestGeneration.current) { lease.current = null; setLoading(false); }
       });
   }, [key, path, size]);
 
   useEffect(() => {
-    if (shouldLoad) load();
-    return () => { requestGeneration.current += 1; };
+    if (shouldLoad && !(resultKey.current === key && result?.dataUrl)) load();
+    return () => { requestGeneration.current += 1; lease.current?.(); lease.current = null; };
   }, [load, shouldLoad]);
 
   if (result?.dataUrl) {
     return (
       <img
+        ref={lazy ? placeholderRef : undefined}
         className={`thumbnail-image ${className}`}
         src={result.dataUrl}
         alt={alt}

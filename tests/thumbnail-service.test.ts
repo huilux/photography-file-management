@@ -175,6 +175,55 @@ test('regeneration waits for an existing read and concurrent retries share one n
   expect(render).toHaveBeenCalledTimes(2);
 });
 
+test('one cancelled consumer cannot cancel a shared bucket still needed by another consumer', async () => {
+  const dir = await tmp(), file = await writeImage(dir, 'shared-cancel.png'), queue = createThumbnailQueue(1);
+  let release!: () => void;
+  const blocker = queue.run(() => new Promise<void>(resolve => { release = resolve; })); await Promise.resolve();
+  const render = vi.fn(renderThumbnail), svc = createThumbnailService({ queue, cache: createThumbnailCache(path.join(dir, 'cache')), render });
+  const first = new AbortController(), second = new AbortController();
+  const cancelled = svc.getThumbnail(file, 520, false, first.signal), live = svc.getThumbnail(file, 800, false, second.signal);
+  const rejected = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' }); first.abort(); await rejected;
+  release(); await blocker;
+  expect((await live).dataUrl).toContain('base64'); expect(render).toHaveBeenCalledOnce();
+});
+
+test('the last cancelled consumer removes an unused queued job and a new request can retry immediately', async () => {
+  const dir = await tmp(), file = await writeImage(dir, 'last-cancel.png'), queue = createThumbnailQueue(1);
+  let release!: () => void;
+  const blocker = queue.run(() => new Promise<void>(resolve => { release = resolve; })); await Promise.resolve();
+  const render = vi.fn(renderThumbnail), svc = createThumbnailService({ queue, cache: createThumbnailCache(path.join(dir, 'cache')), render });
+  const controller = new AbortController(), cancelled = svc.getThumbnail(file, 256, false, controller.signal);
+  const rejected = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' }); controller.abort(); await rejected;
+  const retry = svc.getThumbnail(file, 256);
+  release(); await blocker;
+  expect((await retry).dataUrl).toContain('base64'); expect(render).toHaveBeenCalledOnce();
+  expect((await fs.readdir(path.join(dir, 'cache'))).some(name => name.endsWith('.fail'))).toBe(false);
+});
+
+test('a cancelled started consumer detaches while the shared decoder finishes and serves a new consumer', async () => {
+  const dir = await tmp(), file = await writeImage(dir, 'running-cancel.png'); let release!: () => void;
+  const render = vi.fn(async (...args: Parameters<typeof renderThumbnail>) => { await new Promise<void>(resolve => { release = resolve; }); return renderThumbnail(...args); });
+  const svc = service(dir, render), controller = new AbortController();
+  const old = svc.getThumbnail(file, 256, false, controller.signal), rejected = expect(old).rejects.toMatchObject({ name: 'AbortError' });
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  controller.abort(); await rejected;
+  const current = svc.getThumbnail(file, 256); release();
+  expect((await current).dataUrl).toContain('base64'); expect(render).toHaveBeenCalledOnce();
+});
+
+test('a cancelled rebuild waiting behind an ordinary read never starts a second decoder', async () => {
+  const dir = await tmp(), file = await writeImage(dir, 'waiting-rebuild.png'); let release!: () => void;
+  const render = vi.fn(renderThumbnail).mockImplementationOnce(async (...args) => {
+    await new Promise<void>(resolve => { release = resolve; }); return renderThumbnail(...args);
+  });
+  const svc = service(dir, render), ordinary = svc.getThumbnail(file, 256), controller = new AbortController();
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  const rebuild = svc.getThumbnail(file, 256, true, controller.signal), rejected = expect(rebuild).rejects.toMatchObject({ name: 'AbortError' });
+  controller.abort(); await rejected; release(); await ordinary;
+  expect((await svc.getThumbnail(file, 256, true)).dataUrl).toContain('base64');
+  expect(render).toHaveBeenCalledTimes(2);
+});
+
 test('smaller previews reuse an upright larger cache without applying EXIF twice', async () => {
   const dir = await tmp(); const file = path.join(dir, 'portrait.jpg');
   await sharp({ create: { width: 120, height: 80, channels: 3, background: '#c83232' } }).withMetadata({ orientation: 6 }).jpeg().toFile(file);

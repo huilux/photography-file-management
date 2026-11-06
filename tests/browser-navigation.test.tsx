@@ -144,7 +144,7 @@ test('检查器重新生成预览只重试当前素材，不打开大图或改�
   await act(async () => { retry!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); retry!.click(); });
   expect(document.querySelector('.file-preview-dialog')).toBeNull();
   expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('a.jpg');
-  expect(window.photography.getThumbnail).toHaveBeenLastCalledWith('/photos/a.jpg', 760, true);
+  expect(window.photography.getThumbnail).toHaveBeenLastCalledWith('/photos/a.jpg', 760, true, expect.any(String));
   expect(document.querySelector('.media-inspector img')?.getAttribute('src')).toContain('FRESH');
 });
 

@@ -22,7 +22,7 @@ export interface ThumbnailDeps {
 }
 
 export interface ThumbnailService {
-  getThumbnail(filePath: string, size: number, regenerate?: boolean): Promise<ThumbnailResult>;
+  getThumbnail(filePath: string, size: number, regenerate?: boolean, signal?: AbortSignal): Promise<ThumbnailResult>;
 }
 
 const UNAVAILABLE: ThumbnailResult = {
@@ -96,7 +96,29 @@ async function embeddedRawPreview(filePath: string): Promise<Buffer | null> {
 export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
   const { cache, queue } = deps;
   const render = deps.render ?? renderThumbnail;
-  const pending = new Map<string, { promise: Promise<ThumbnailResult>; regenerate: boolean }>();
+  interface PendingThumbnail {
+    promise: Promise<ThumbnailResult>; regenerate: boolean; controller: AbortController; consumers: number; started: boolean;
+  }
+  const pending = new Map<string, PendingThumbnail>();
+  function subscribe(key: string, entry: PendingThumbnail, signal?: AbortSignal): Promise<ThumbnailResult> {
+    entry.consumers += 1;
+    return new Promise((resolve, reject) => {
+      let active = true;
+      const release = () => {
+        if (!active) return;
+        active = false; signal?.removeEventListener('abort', abort);
+        entry.consumers -= 1;
+        if (!entry.consumers && !entry.started) {
+          entry.controller.abort();
+          if (pending.get(key) === entry) pending.delete(key);
+        }
+      };
+      const abort = () => { release(); reject(signal?.reason); };
+      signal?.addEventListener('abort', abort, { once: true });
+      entry.promise.then(value => { if (active) { release(); resolve(value); } }, error => { if (active) { release(); reject(error); } });
+      if (signal?.aborted) abort();
+    });
+  }
 
   async function produce(
     filePath: string,
@@ -175,29 +197,33 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
   }
 
   return {
-    getThumbnail(filePath, size, regenerate = false) {
+    getThumbnail(filePath, size, regenerate = false, signal) {
+      if (signal?.aborted) return Promise.reject(signal.reason);
       const bucket = bucketFor(size);
       const key = `${path.resolve(filePath)}:${bucket}`;
       const existing = pending.get(key);
-      if (existing && (!regenerate || existing.regenerate)) return existing.promise;
+      if (existing && (!regenerate || existing.regenerate)) return subscribe(key, existing, signal);
+      const controller = new AbortController();
       // Separate buckets have separate cache files. Do not make a full preview
       // wait for this file's small thumbnail at the back of the folder queue.
       const run = () => queue.run(async () => {
+        entry.started = true;
         const stats = await assertRealFile(filePath);
         const result = await produce(filePath, bucket, stats, regenerate);
         const after = await assertRealFile(filePath);
         return sameThumbnailSource(stats, after) ? result : {
           ...UNAVAILABLE, message: '文件在生成预览期间发生变化，请重新读取或重试。',
         };
-      }, bucket === 2048 ? 2 : bucket === 1024 ? 1 : 0);
+      }, bucket === 2048 ? 2 : bucket === 1024 ? 1 : 0, controller.signal);
       // Serialize an explicit rebuild after an ordinary read so cached failures
       // cannot satisfy the retry and cache files for one bucket never race.
-      const next = existing ? existing.promise.catch(() => undefined).then(run) : run();
+      const next = (existing ? existing.promise.catch(() => undefined) : Promise.resolve()).then(run);
       const settled = next.finally(() => {
         if (pending.get(key)?.promise === settled) pending.delete(key);
       });
-      pending.set(key, { promise: settled, regenerate });
-      return settled;
+      const entry: PendingThumbnail = { promise: settled, regenerate, controller, consumers: 0, started: false };
+      pending.set(key, entry);
+      return subscribe(key, entry, signal);
     },
   };
 }

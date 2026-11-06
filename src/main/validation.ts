@@ -135,6 +135,7 @@ export const browserListSchema = z
 
 export const thumbnailRequestSchema = z
   .object({
+    requestId: z.string().uuid().optional(),
     path: absolutePathSchema,
     size: z.number().int().min(96).max(2048).default(480),
     regenerate: z.boolean().optional(),

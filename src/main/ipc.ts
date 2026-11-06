@@ -215,10 +215,13 @@ export function registerIpcHandlers(
     const request = parseOrThrow(browserListSchema, raw);
     return listDirectory(request.directory, request.sidecarExtensions);
   });
-  ipcMain.handle(IPC.mediaThumbnail, async (_event, raw: unknown) => {
+  ipcMain.handle(IPC.mediaThumbnail, async (event, raw: unknown) => {
     const request = parseOrThrow(thumbnailRequestSchema, raw);
-    return services.thumbnail.getThumbnail(request.path, request.size, request.regenerate);
+    return preparations.run(event, request.requestId, task => task
+      ? services.thumbnail.getThumbnail(request.path, request.size, request.regenerate, task.signal)
+      : services.thumbnail.getThumbnail(request.path, request.size, request.regenerate));
   });
+  ipcMain.handle(IPC.mediaThumbnailCancel, (event, raw: unknown) => preparations.cancel(event, parseOrThrow(z.string().uuid(), raw)));
   ipcMain.handle(IPC.mediaMetadata, async (_event, raw: unknown) => {
     const request = parseOrThrow(metadataRequestSchema, raw);
     return getMediaMetadata(request.path);

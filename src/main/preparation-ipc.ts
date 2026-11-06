@@ -1,9 +1,25 @@
-import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
+import type { BrowserWindow, IpcMainInvokeEvent, WebContents } from 'electron';
 import { IPC } from '../shared/ipc-channels';
 import type { PreparationContext } from './services/preparation';
 
 export function createPreparationTasks(getWindow: () => BrowserWindow | null) {
   const tasks = new Map<string, { event: IpcMainInvokeEvent; controller: AbortController }>();
+  const owners = new Map<WebContents, { count: number; dispose(): void }>();
+  function retainOwner(sender: WebContents) {
+    let owner = owners.get(sender);
+    if (!owner) {
+      const cancel = () => { for (const task of tasks.values()) if (task.event.sender === sender) task.controller.abort(); };
+      const navigate = (_event: unknown, _url: string, inPlace: boolean, mainFrame: boolean) => { if (mainFrame && !inPlace) cancel(); };
+      sender.on('destroyed', cancel); sender.on('render-process-gone', cancel); sender.on('did-start-navigation', navigate);
+      owner = { count: 0, dispose: () => {
+        sender.removeListener('destroyed', cancel); sender.removeListener('render-process-gone', cancel); sender.removeListener('did-start-navigation', navigate);
+      } };
+      owners.set(sender, owner);
+    }
+    owner.count += 1;
+    const retained = owner;
+    return () => { if (--retained.count === 0) { retained.dispose(); owners.delete(sender); } };
+  }
   function assertSender(event: IpcMainInvokeEvent) {
     const window = getWindow();
     if (!window || window.isDestroyed() || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame) throw new Error('准备任务只能由当前主窗口请求');
@@ -16,10 +32,7 @@ export function createPreparationTasks(getWindow: () => BrowserWindow | null) {
       const controller = new AbortController();
       tasks.set(id, { event, controller });
       const cancel = () => controller.abort();
-      const navigate = (_event: unknown, _url: string, inPlace: boolean, mainFrame: boolean) => { if (mainFrame && !inPlace) cancel(); };
-      event.sender.on('destroyed', cancel);
-      event.sender.on('render-process-gone', cancel);
-      event.sender.on('did-start-navigation', navigate);
+      const releaseOwner = retainOwner(event.sender);
       let lastAt = -Infinity;
       let stage = '';
       try {
@@ -38,9 +51,7 @@ export function createPreparationTasks(getWindow: () => BrowserWindow | null) {
       } finally {
         controller.abort();
         tasks.delete(id);
-        event.sender.removeListener('destroyed', cancel);
-        event.sender.removeListener('render-process-gone', cancel);
-        event.sender.removeListener('did-start-navigation', navigate);
+        releaseOwner();
       }
     },
     cancel(event: IpcMainInvokeEvent, id: string) {

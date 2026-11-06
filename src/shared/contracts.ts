@@ -687,7 +687,8 @@ export interface PhotographyApi {
   reconcile(request: ReconcileRequest): Promise<ReconcileResult>;
   reconcileDelete(request: ReconcileDeleteRequest): Promise<ReconcileDeleteResult>;
   listDirectory(directory: string, sidecarExtensions: string[]): Promise<DirectoryListing>;
-  getThumbnail(path: string, size?: number, regenerate?: boolean): Promise<ThumbnailResult>;
+  cancelThumbnail(requestId: string): Promise<void>;
+  getThumbnail(path: string, size?: number, regenerate?: boolean, requestId?: string): Promise<ThumbnailResult>;
   getThumbnailCacheSummary(): Promise<ThumbnailCacheSummary>;
   clearThumbnailCache(): Promise<ThumbnailCacheSummary>;
   getEnvironmentDiagnostics(): Promise<EnvironmentDiagnostics>;

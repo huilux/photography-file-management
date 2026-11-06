@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { expect, test, vi } from 'vitest';
 import { createPreparationTasks } from '../src/main/preparation-ipc';
 import type { PreparationContext } from '../src/main/services/preparation';
@@ -51,4 +52,15 @@ test('a failed task aborts its remaining asynchronous reads before releasing own
   const { tasks, event } = setup(); let context!: PreparationContext;
   await expect(tasks.run(event as never, id, async value => { context = value!; throw new Error('read failed'); })).rejects.toThrow('read failed');
   expect(context.signal.aborted).toBe(true);
+});
+
+test('many concurrent image consumers share one lifecycle listener per window', async () => {
+  const { tasks, event, sender } = setup(); let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const pending = Array.from({ length: 32 }, () => tasks.run(event as never, randomUUID(), async () => { await gate; return 'image'; }));
+  expect(sender.listenerCount('destroyed')).toBe(1); expect(sender.listenerCount('did-start-navigation')).toBe(1);
+  sender.emit('destroyed'); release();
+  const results = await Promise.allSettled(pending);
+  expect(results.every(result => result.status === 'rejected' && result.reason.name === 'AbortError')).toBe(true);
+  expect(sender.eventNames()).toEqual([]);
 });

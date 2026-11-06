@@ -128,7 +128,7 @@ test('a failed preview exposes a disabled-while-running regeneration action and 
   const retry = document.querySelector<HTMLButtonElement>('button[aria-label="重新生成预览"]');
   expect(retry).not.toBeNull();
   await act(async () => retry!.click());
-  expect(window.photography.getThumbnail).toHaveBeenLastCalledWith('/retry-preview.jpg', 480, true);
+  expect(window.photography.getThumbnail).toHaveBeenLastCalledWith('/retry-preview.jpg', 480, true, expect.any(String));
   expect(retry?.disabled).toBe(true);
   await act(async () => finish({ dataUrl: 'data:image/jpeg;base64,NEW', width: 10, height: 10, source: 'cache' }));
   expect(document.querySelector('button[aria-label="重新生成预览"]')).toBeNull();
@@ -155,5 +155,55 @@ test('a late regeneration response cannot replace a newly selected file', async 
   await act(async () => root.render(<Thumbnail path="/new-retry-file.jpg" kind="image" retryable />));
   await act(async () => finish({ dataUrl: 'data:image/jpeg;base64,OLDFILE', width: 10, height: 10, source: 'cache' }));
   expect(document.querySelector('img')?.getAttribute('src')).toContain('NEWFILE');
-  expect(window.photography.getThumbnail).toHaveBeenLastCalledWith('/new-retry-file.jpg', 480);
+  expect(window.photography.getThumbnail).toHaveBeenLastCalledWith('/new-retry-file.jpg', 480, false, expect.any(String));
+});
+
+test('shared renderer requests are cancelled only after their final component unmounts', async () => {
+  const cancelThumbnail = vi.fn().mockResolvedValue(undefined); window.photography.cancelThumbnail = cancelThumbnail;
+  vi.mocked(window.photography.getThumbnail).mockImplementation(() => new Promise(() => {}));
+  const root = createRoot(document.body.appendChild(document.createElement('div'))); roots.push(root);
+  await act(async () => root.render(<><Thumbnail key="one" path="/lease-shared.jpg" kind="image" /><Thumbnail key="two" path="/lease-shared.jpg" kind="image" /></>));
+  const id = vi.mocked(window.photography.getThumbnail).mock.calls[0][3];
+  expect(window.photography.getThumbnail).toHaveBeenCalledOnce();
+  await act(async () => root.render(<Thumbnail key="one" path="/lease-shared.jpg" kind="image" />));
+  expect(cancelThumbnail).not.toHaveBeenCalled();
+  await act(async () => root.render(null));
+  expect(cancelThumbnail).toHaveBeenCalledOnce(); expect(cancelThumbnail).toHaveBeenCalledWith(id);
+});
+
+test('leaving the viewport cancels obsolete requests; re-entry retries and late abandoned pixels are not cached', async () => {
+  const cancelThumbnail = vi.fn().mockResolvedValue(undefined); window.photography.cancelThumbnail = cancelThumbnail;
+  let oldResolve!: (value: Awaited<ReturnType<typeof window.photography.getThumbnail>>) => void;
+  vi.mocked(window.photography.getThumbnail).mockImplementationOnce(() => new Promise(resolve => { oldResolve = resolve; }))
+    .mockImplementation(() => new Promise(() => {}));
+  const root = createRoot(document.body.appendChild(document.createElement('div'))); roots.push(root);
+  await act(async () => root.render(<Thumbnail key="one" path="/viewport-cancel.jpg" kind="image" lazy />));
+  await act(async () => observerCbs.forEach(callback => callback([{ isIntersecting: true }])));
+  const oldId = vi.mocked(window.photography.getThumbnail).mock.calls[0][3];
+  await act(async () => observerCbs.forEach(callback => callback([{ isIntersecting: false }])));
+  expect(cancelThumbnail).toHaveBeenCalledWith(oldId);
+  await act(async () => observerCbs.forEach(callback => callback([{ isIntersecting: true }])));
+  expect(window.photography.getThumbnail).toHaveBeenCalledTimes(2);
+  await act(async () => oldResolve({ dataUrl: 'data:image/jpeg;base64,ABANDONED', width: 10, height: 10, source: 'cache' }));
+  await act(async () => root.render(<><Thumbnail key="one" path="/viewport-cancel.jpg" kind="image" lazy /><Thumbnail key="two" path="/viewport-cancel.jpg" kind="image" /></>));
+  expect(window.photography.getThumbnail).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('img')).toBeNull();
+});
+
+test('ordinary consumers joining a rebuild release its actual request key and can start fresh after cancellation', async () => {
+  const cancelThumbnail = vi.fn().mockResolvedValue(undefined); window.photography.cancelThumbnail = cancelThumbnail;
+  vi.mocked(window.photography.getThumbnail).mockResolvedValueOnce({ dataUrl: null, width: null, height: null, source: 'unavailable' })
+    .mockImplementation(() => new Promise(() => {}));
+  const root = createRoot(document.body.appendChild(document.createElement('div'))); roots.push(root);
+  await act(async () => root.render(<><Thumbnail key="one" path="/rebuild-lease.jpg" kind="image" retryable /></>));
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="重新生成预览"]')!.click());
+  const rebuildId = vi.mocked(window.photography.getThumbnail).mock.calls[1][3];
+  await act(async () => root.render(<><Thumbnail key="one" path="/rebuild-lease.jpg" kind="image" retryable /><Thumbnail key="two" path="/rebuild-lease.jpg" kind="image" /></>));
+  expect(window.photography.getThumbnail).toHaveBeenCalledTimes(2);
+  await act(async () => root.render(<><Thumbnail key="two" path="/rebuild-lease.jpg" kind="image" /></>));
+  expect(cancelThumbnail).not.toHaveBeenCalled();
+  await act(async () => root.render(null));
+  expect(cancelThumbnail).toHaveBeenCalledWith(rebuildId);
+  await act(async () => root.render(<Thumbnail path="/rebuild-lease.jpg" kind="image" />));
+  expect(window.photography.getThumbnail).toHaveBeenCalledTimes(3);
 });

@@ -1,6 +1,7 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 import { registerIpcHandlers } from '../src/main/ipc';
 import { IPC } from '../src/shared/ipc-channels';
+import { EventEmitter } from 'node:events';
 
 const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>());
 vi.mock('electron', () => ({ clipboard: {}, dialog: {}, shell: {}, ipcMain: {
@@ -47,4 +48,22 @@ test('maintenance IPC is restricted to the current main frame and accepts no cal
   await expect(handlers.get(IPC.thumbnailCacheSummary)!(event)).resolves.toMatchObject({ bytes: 10 });
   await expect(handlers.get(IPC.thumbnailCacheClear)!(event)).resolves.toMatchObject({ files: 0 });
   expect(clear).toHaveBeenCalledWith();
+});
+
+test('thumbnail request ids are frame-owned and cancellation aborts only the registered consumer', async () => {
+  const sender = Object.assign(new EventEmitter(), { mainFrame: {}, send: vi.fn() });
+  const event = { sender, senderFrame: sender.mainFrame }, id = '11111111-1111-4111-8111-111111111111';
+  const getThumbnail = vi.fn((_path, _size, _regenerate, signal: AbortSignal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })));
+  registerIpcHandlers(() => ({ webContents: sender, isDestroyed: () => false }) as never, {
+    classification: { setProgressListener: vi.fn() }, importer: { setScanListener: vi.fn(), setProgressListener: vi.fn() }, thumbnail: { getThumbnail },
+  } as never);
+  const request = { path: '/photos/a.jpg', size: 512, requestId: id };
+  await expect(handlers.get(IPC.mediaThumbnail)!({ ...event, senderFrame: {} }, request)).rejects.toThrow('主窗口');
+  expect(getThumbnail).not.toHaveBeenCalled();
+  const pending = handlers.get(IPC.mediaThumbnail)!(event, request);
+  const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  expect(() => handlers.get(IPC.mediaThumbnailCancel)!({ ...event, senderFrame: {} }, id)).toThrow('主窗口');
+  expect(() => handlers.get(IPC.mediaThumbnailCancel)!(event, '../path')).toThrow();
+  handlers.get(IPC.mediaThumbnailCancel)!(event, id); await rejected;
+  expect(sender.eventNames()).toEqual([]);
 });

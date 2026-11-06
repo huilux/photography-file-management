@@ -997,7 +997,7 @@ describe('mounted-media import workspace', () => {
       await Promise.resolve();
     });
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('stem.JPG');
-    expect(api.getThumbnail).toHaveBeenCalledWith('/media/CARD/A/sub/stem.JPG', 2048);
+    expect(api.getThumbnail).toHaveBeenCalledWith('/media/CARD/A/sub/stem.JPG', 2048, false, expect.any(String));
     expect(document.activeElement?.getAttribute('aria-label')).toBe('关闭快速预览');
 
     await act(async () => {

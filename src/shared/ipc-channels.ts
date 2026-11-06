@@ -10,6 +10,7 @@ export const IPC = {
   reconcileDelete: 'reconcile:delete',
   browserList: 'browser:list',
   mediaThumbnail: 'media:thumbnail',
+  mediaThumbnailCancel: 'media:thumbnail-cancel',
   thumbnailCacheSummary: 'media:thumbnail-cache-summary',
   thumbnailCacheClear: 'media:thumbnail-cache-clear',
   environmentDiagnostics: 'system:environment-diagnostics',
