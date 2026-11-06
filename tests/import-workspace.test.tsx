@@ -371,6 +371,51 @@ afterEach(async () => {
 });
 
 describe('mounted-media import workspace', () => {
+  test('leaving while a rescan waits for invalidation cannot start a background source scan', async () => {
+    const api = vi.mocked(window.photography);
+    await choosePathsAndScan(api);
+    await emit(completeEvent());
+    await click(button('显示路径选择'));
+    let release!: () => void;
+    api.invalidateImportPlan.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await click(button('重新扫描'));
+    await act(async () => root?.render(<div>left workspace</div>));
+    await act(async () => release());
+    expect(api.startImportScan).toHaveBeenCalledOnce();
+    expect(document.body.textContent).toBe('left workspace');
+  });
+
+  test('changing hidden scope during rescan startup prevents the old request from reopening the source', async () => {
+    const api = vi.mocked(window.photography);
+    await choosePathsAndScan(api);
+    await emit(completeEvent());
+    await click(button('显示路径选择'));
+    let release!: () => void;
+    api.invalidateImportPlan.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await click(button('重新扫描'));
+    await click(checkbox('显示隐藏项目'));
+    await act(async () => release());
+    expect(api.startImportScan).toHaveBeenCalledOnce();
+    expect(checkbox('显示隐藏项目').checked).toBe(true);
+    expect(document.querySelector('.import-workspace--paths')).not.toBeNull();
+  });
+
+  test.each(['cancel', 'continue'])('rescan startup accepts one request while clearing the old plan: %s', async action => {
+    const api = vi.mocked(window.photography);
+    await choosePathsAndScan(api);
+    await emit(completeEvent());
+    await click(button('显示路径选择'));
+    let release!: () => void;
+    api.invalidateImportPlan.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const rescan = button('重新扫描');
+    await act(async () => { rescan.click(); rescan.click(); });
+    expect(api.startImportScan).toHaveBeenCalledOnce();
+    if (action === 'cancel') await click(button('取消扫描'));
+    await act(async () => release());
+    expect(api.startImportScan).toHaveBeenCalledTimes(action === 'cancel' ? 1 : 2);
+    expect(document.querySelector(action === 'cancel' ? '.import-workspace--paths' : '.import-workspace--scanning')).not.toBeNull();
+  });
+
   test('locks full verification into the plan and shows cancellable verification progress', async () => {
     const api = window.photography as unknown as { chooseDirectory: ReturnType<typeof vi.fn>; createImportPlan: ReturnType<typeof vi.fn>; executeImport: ReturnType<typeof vi.fn>; stopImport: ReturnType<typeof vi.fn> };
     const plan = importPlan({ verification: 'sha256', summary: { ...importPlan().summary, copy: 1, skipped: 0, conflicts: 0, blocking: 0 } });

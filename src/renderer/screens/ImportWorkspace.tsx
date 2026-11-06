@@ -155,6 +155,7 @@ export function ImportWorkspace({
   const [pathsExpanded, setPathsExpanded] = useState(false);
   const [folderTreeWidth, setFolderTreeWidth] = useState(210);
   const activeScanIdRef = useRef<string | null>(null);
+  const scanStartGeneration = useRef(0);
   const planRequestRef = useRef(0);
   const scanningRef = useRef(false);
   const scannedBeforeRef = useRef(false);
@@ -175,6 +176,7 @@ export function ImportWorkspace({
       dispatch({ type: 'scan-event', event });
     });
     return () => {
+      scanStartGeneration.current += 1;
       unsubscribe();
       void window.photography.invalidateImportPlan().catch(() => undefined);
       const scanId = activeScanIdRef.current;
@@ -198,6 +200,7 @@ export function ImportWorkspace({
   }
 
   async function invalidateScope() {
+    scanStartGeneration.current += 1;
     void preparation.cancel().catch(() => undefined);
     planRequestRef.current += 1;
     const oldScanId = activeScanIdRef.current;
@@ -254,10 +257,16 @@ export function ImportWorkspace({
 
   async function startScan() {
     if (!sourceRoot || !destinationRoot || scanningRef.current) return;
-    if (activeScanIdRef.current) await invalidateScope();
+    const clearing = activeScanIdRef.current ? invalidateScope() : null;
+    const generation = scanStartGeneration.current;
+    scanningRef.current = true;
+    if (clearing) {
+      dispatch({ type: 'phase', phase: 'scanning' });
+      await clearing;
+      if (generation !== scanStartGeneration.current) return;
+    }
     const scanId = crypto.randomUUID();
     activeScanIdRef.current = scanId;
-    scanningRef.current = true;
     scannedBeforeRef.current = true;
     setPathsExpanded(false);
     setSelected(new Set());
