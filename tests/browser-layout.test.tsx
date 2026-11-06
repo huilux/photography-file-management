@@ -8,7 +8,7 @@ import { BrowserWorkspace } from '../src/renderer/screens/BrowserWorkspace';
 import type { AppPreferences, BrowserFile, PhotographyApi } from '../src/shared/contracts';
 
 const rendererStyleSheet = document.createElement('style');
-rendererStyleSheet.textContent = fs.readFileSync(path.join(process.cwd(), 'src/renderer/styles.css'), 'utf8');
+rendererStyleSheet.textContent = ['styles.css', 'workbench.css'].map(file => fs.readFileSync(path.join(process.cwd(), 'src/renderer', file), 'utf8')).join('\n');
 document.head.append(rendererStyleSheet);
 
 const files: BrowserFile[] = [0, 1].map((index) => ({
@@ -39,20 +39,33 @@ afterEach(async () => { await act(async () => root.unmount()); document.body.rep
 
 test('素材浏览收起路径行、调整目录栏，并使用共用紧凑预览', async () => {
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
-  expect(document.querySelector('.browser-toolbar .path-picker')).toBeNull();
-  const toggle = document.querySelector<HTMLButtonElement>('.browser-path-toggle')!;
-  expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  await act(async () => toggle.click());
-  expect(document.querySelector('.browser-toolbar .path-picker')?.textContent).toContain('/photos');
-  await act(async () => toggle.click());
-  expect(document.querySelector('.browser-toolbar .path-picker')).toBeNull();
+  const details = document.querySelector<HTMLDetailsElement>('.browser-current-path')!;
+  expect(details.open).toBe(false);
+  await act(async () => details.querySelector('summary')!.click());
+  expect(details.open).toBe(true);
+  expect(document.querySelector<HTMLTextAreaElement>('[aria-label="当前目录完整路径"]')?.value).toBe('/photos');
+  await act(async () => details.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(details.open).toBe(false);
+  expect(document.activeElement).toBe(details.querySelector('summary'));
+  await act(async () => details.querySelector('summary')!.click());
+  const search = document.querySelector<HTMLInputElement>('[aria-label="搜索当前目录"]')!;
+  await act(async () => { search.focus(); search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  expect(details.open).toBe(false);
+  expect(document.activeElement).toBe(details.querySelector('summary'));
+  await act(async () => details.querySelector('summary')!.click());
+  await act(async () => search.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  expect(details.open).toBe(false);
+
+  window.photography.chooseDirectory = vi.fn().mockResolvedValue(null);
+  await act(async () => document.querySelector<HTMLButtonElement>('.browser-path-toggle')!.click());
+  expect(window.photography.chooseDirectory).toHaveBeenCalledWith('选择素材浏览起点', '/photos');
 
   const layout = document.querySelector<HTMLElement>('.browser-layout')!;
   const separator = document.querySelector<HTMLElement>('.browser-tree-resizer')!;
-  expect(getComputedStyle(layout).gridTemplateColumns).toContain('7px');
-  expect(separator.getAttribute('aria-valuenow')).toBe('178');
+  expect(getComputedStyle(layout).gridTemplateColumns).toContain('6px');
+  expect(separator.getAttribute('aria-valuenow')).toBe('196');
   await act(async () => separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
-  expect(separator.getAttribute('aria-valuenow')).toBe('198');
+  expect(separator.getAttribute('aria-valuenow')).toBe('216');
   separator.setPointerCapture = vi.fn();
   separator.hasPointerCapture = vi.fn(() => false);
   layout.getBoundingClientRect = vi.fn(() => ({ left: 100 }) as DOMRect);
@@ -88,13 +101,13 @@ test('素材浏览返回模块后恢复上次进入的文件夹', async () => {
   });
 
   await act(async () => root.render(<BrowserWorkspace preferences={saved} setPreferences={vi.fn()} />));
-  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children .browser-tree-open')!.click());
   expect(window.photography.updatePreferences).toHaveBeenCalledWith({ browser: { currentDirectory: '/photos/child' } });
 
   await act(async () => root.unmount());
   root = createRoot(document.body.appendChild(document.createElement('div')));
   await act(async () => root.render(<BrowserWorkspace preferences={saved} setPreferences={vi.fn()} />));
-  expect(window.photography.listDirectory).toHaveBeenLastCalledWith('/photos/child', []);
+  expect(window.photography.listDirectory).toHaveBeenCalledWith('/photos/child', []);
 });
 
 test('聚焦素材卡片后按 Enter 打开全窗口预览', async () => {
@@ -113,6 +126,67 @@ test('上次浏览的文件夹已移走时退回浏览起点', async () => {
   await act(async () => root.render(<BrowserWorkspace preferences={saved} setPreferences={vi.fn()} />));
   expect(window.photography.listDirectory).toHaveBeenNthCalledWith(1, '/photos/missing', []);
   expect(window.photography.listDirectory).toHaveBeenNthCalledWith(2, '/photos', []);
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('photos');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('photos');
   expect(window.photography.updatePreferences).toHaveBeenCalledWith({ browser: { currentDirectory: '/photos' } });
+});
+
+
+test('检查器收起保留选择与网格位置，展开后仍显示原文件', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.media-card')[1].click());
+  const grid = document.querySelector<HTMLElement>('.media-grid')!;
+  grid.scrollTop = 80;
+  const reads = vi.mocked(window.photography.listDirectory).mock.calls.length;
+  await act(async () => document.querySelector<HTMLButtonElement>('.browser-toolbar [aria-label="收起检查器"]')!.click());
+  expect(document.querySelector('.media-inspector')).toBeNull();
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('1.jpg');
+  expect(grid.scrollTop).toBe(80);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="展开检查器"]')!.click());
+  expect(document.querySelector('.media-inspector__title strong')?.textContent).toBe('1.jpg');
+  expect(window.photography.listDirectory).toHaveBeenCalledTimes(reads);
+});
+
+test('元数据筛选默认折叠，收起后保留条件标记，清除空结果回到搜索框', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  const panel = document.querySelector<HTMLElement>('#browser-metadata-filter')!;
+  expect(panel.hidden).toBe(true);
+  await act(async () => document.querySelector<HTMLButtonElement>('.browser-filter-toggle')!.click());
+  expect(panel.hidden).toBe(false);
+  const input = panel.querySelector('input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '不存在的相机');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => document.querySelector<HTMLButtonElement>('.browser-filter-toggle')!.click());
+  expect(panel.hidden).toBe(true);
+  expect(document.querySelector('.browser-filter-active')?.getAttribute('title')).toBe('不存在的相机');
+  const clear = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '清除筛选')!;
+  await act(async () => clear.click());
+  expect(document.querySelectorAll('.media-card')).toHaveLength(2);
+  expect(document.querySelector('.browser-filter-active')).toBeNull();
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('搜索当前目录');
+});
+
+test('全部元数据长键名单独换行，字段搜索不改变素材筛选且换图后重置', async () => {
+  vi.mocked(window.photography.getMetadata).mockImplementation(async filePath => ({
+    path: filePath, source: 'exiv2', summary: [], fields: [
+      { group: 'Exif', label: 'Exif.Image.Make', value: filePath === files[0].path ? 'Panasonic' : 'Fujifilm' },
+      { group: 'Exif', label: 'Exif.Photo.LensSpecificationWithAnUnbrokenLongName', value: '20–60 mm 中文镜头' },
+    ],
+  }));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => [...document.querySelectorAll('button')].find(e => e.textContent === '全部元数据')!.click());
+  const label = document.querySelector<HTMLElement>('.metadata-list dt')!;
+  expect(getComputedStyle(label).overflowWrap).toBe('anywhere');
+  const input = document.querySelector<HTMLInputElement>('[aria-label="搜索当前文件元数据"]')!;
+  expect(input).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Panasonic');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(document.querySelectorAll('.metadata-list > div')).toHaveLength(1);
+  expect(document.querySelectorAll('.media-card')).toHaveLength(2);
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.media-card')[1].click());
+  expect(document.querySelector<HTMLInputElement>('[aria-label="搜索当前文件元数据"]')?.value).toBe('');
+  expect(document.querySelector('.media-inspector')?.textContent).toContain('Fujifilm');
 });

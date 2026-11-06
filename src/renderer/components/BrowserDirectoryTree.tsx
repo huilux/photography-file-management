@@ -1,0 +1,228 @@
+import { ChevronDown, ChevronRight, Folder, FolderOpen, Info, RefreshCw } from 'lucide-react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import type { DirectoryListing } from '../../shared/contracts';
+import { errorMessage } from '../lib/format';
+
+type Node = { directories: DirectoryListing['directories']; count: number; incomplete: boolean };
+const within = (path: string, root: string) => path === root || path.startsWith(root === '/' ? '/' : `${root}/`);
+function ancestors(path: string, root: string): string[] {
+  if (!within(path, root)) return [];
+  const result = [root];
+  let current = root.replace(/\/$/u, '');
+  for (const part of path.slice(root.length).split('/').filter(Boolean)) {
+    current += `/${part}`;
+    result.push(current);
+  }
+  return result;
+}
+
+/** Session-only, lazy directory observations; never crawls unexpanded descendants. */
+export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavigate }: {
+  root: string;
+  listing: DirectoryListing | null;
+  sidecarExtensions: string[];
+  onNavigate: (path: string) => void;
+}) {
+  const [nodes, setNodes] = useState<Map<string, Node>>(new Map());
+  const [expanded, setExpanded] = useState(new Set([root]));
+  const [pending, setPending] = useState(new Set<string>());
+  const [errors, setErrors] = useState(new Map<string, string>());
+  const errorsRef = useRef(errors); errorsRef.current = errors;
+  const scope = `${root}\0${sidecarExtensions.join('\0')}`;
+  const activeScope = useRef(scope);
+  const observations = useRef(new Map<string, Node>());
+  const requests = useRef(new Map<string, Promise<void>>());
+  const generation = useRef(0);
+  const treeRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [focusedPath, setFocusedPath] = useState(listing?.directory ?? root);
+  const focusInside = useRef(false);
+  const visible = useRef(new Set<string>());
+  const queue = useRef(new Map<string, Element>());
+  const backgroundReads = useRef(0);
+
+  function observe(next: DirectoryListing) {
+    if (!within(next.directory, root)) return;
+    const node = { directories: next.directories.filter(child => within(child.path, root) && child.path !== next.directory), count: next.files.length, incomplete: next.warnings.length > 0 };
+    observations.current.set(next.directory, node);
+    // A newer authoritative observation supersedes the old loading state as well.
+    requests.current.delete(next.directory);
+    setPending(current => { const nextPending = new Set(current); nextPending.delete(next.directory); return nextPending; });
+    setNodes(new Map(observations.current));
+    setErrors(current => { const nextErrors = new Map(current); nextErrors.delete(next.directory); return nextErrors; });
+  }
+
+  function read(path: string): Promise<void> {
+    if (!within(path, root)) return Promise.resolve();
+    const existing = requests.current.get(path);
+    if (existing) return existing;
+    const requestGeneration = generation.current;
+    const previousObservation = observations.current.get(path);
+    setPending(current => new Set(current).add(path));
+    const request = window.photography.listDirectory(path, sidecarExtensions).then(next => {
+      if (requestGeneration === generation.current && next.directory === path && observations.current.get(path) === previousObservation) observe(next);
+    }).catch((error: unknown) => {
+      if (requestGeneration === generation.current && observations.current.get(path) === previousObservation) setErrors(current => new Map(current).set(path, errorMessage(error)));
+    }).finally(() => {
+      if (requestGeneration !== generation.current || requests.current.get(path) !== request) return;
+      requests.current.delete(path);
+      setPending(current => { const next = new Set(current); next.delete(path); return next; });
+    });
+    requests.current.set(path, request);
+    return request;
+  }
+
+  function drain() {
+    while (backgroundReads.current < 2 && queue.current.size) {
+      const [path, element] = queue.current.entries().next().value!;
+      queue.current.delete(path);
+      if (!element.isConnected || !visible.current.has(path) || observations.current.has(path) || requests.current.has(path) || errorsRef.current.has(path)) continue;
+      const scopeGeneration = generation.current;
+      backgroundReads.current += 1;
+      void read(path).finally(() => {
+        if (generation.current !== scopeGeneration) return;
+        backgroundReads.current -= 1;
+        drain();
+      });
+    }
+  }
+
+  useEffect(() => {
+    if (activeScope.current !== scope) {
+      activeScope.current = scope;
+      generation.current += 1;
+      observations.current.clear();
+      requests.current.clear();
+      visible.current.clear(); queue.current.clear(); backgroundReads.current = 0;
+      setFocusedPath(listing?.directory ?? root);
+      setNodes(new Map()); setErrors(new Map()); setPending(new Set()); setExpanded(new Set([root]));
+    }
+    if (!listing || !within(listing.directory, root)) return;
+    observe(listing);
+    const parents = ancestors(listing.directory, root);
+    setExpanded(current => new Set([...current, ...parents.slice(0, -1), root]));
+    // Restore only the route to the current directory, not siblings or their descendants.
+    let active = true;
+    void (async () => {
+      for (const parent of parents.slice(0, -1)) {
+        if (!active) return;
+        if (!observations.current.has(parent)) await read(parent);
+      }
+    })();
+    return () => { active = false; };
+  }, [scope, listing]);
+
+  useEffect(() => () => { generation.current += 1; requests.current.clear(); }, []);
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    let active = true;
+    const observer = new IntersectionObserver(entries => {
+      if (!active || activeScope.current !== scope) return;
+      for (const entry of entries) {
+        const path = entry.target.getAttribute('data-tree-path');
+        if (!path) continue;
+        if (entry.isIntersecting) {
+          visible.current.add(path);
+          if (!observations.current.has(path)) queue.current.set(path, entry.target);
+        } else { visible.current.delete(path); queue.current.delete(path); }
+      }
+      drain();
+    }, { root: scrollRef.current });
+    treeRef.current?.querySelectorAll('[data-tree-path]').forEach(row => observer.observe(row));
+    return () => { active = false; observer.disconnect(); };
+  }, [scope, expanded, nodes]);
+
+  useEffect(() => {
+    const rows = [...(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])];
+    if (!rows.some(row => row.dataset.treePath === focusedPath)) {
+      const path = rows.find(row => row.dataset.treePath === listing?.directory)?.dataset.treePath ?? root;
+      setFocusedPath(path);
+      if (focusInside.current && document.activeElement === document.body) focusPath(path);
+    }
+  }, [nodes, expanded, focusedPath, listing?.directory, root]);
+
+  function toggle(path: string) {
+    if (expanded.has(path)) {
+      setExpanded(current => { const next = new Set(current); next.delete(path); return next; });
+    } else {
+      setExpanded(current => new Set(current).add(path));
+      if (!observations.current.has(path)) void read(path);
+    }
+  }
+
+  function enter(path: string) {
+    setExpanded(current => new Set(current).add(path));
+    setFocusedPath(path);
+    onNavigate(path);
+  }
+
+  const focusPath = (path: string) => {
+    setFocusedPath(path);
+    [...(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])].find(row => row.dataset.treePath === path)?.focus();
+  };
+  const typeahead = useRef({ query: '', time: 0 });
+  function onTreeKey(event: KeyboardEvent<HTMLDivElement>, path: string) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    const rows = [...(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])];
+    const index = rows.findIndex(row => row.dataset.treePath === path);
+    const node = observations.current.get(path);
+    const open = expanded.has(path);
+    let next: HTMLElement | undefined;
+    if (event.key === 'ArrowDown') next = rows[index + 1];
+    else if (event.key === 'ArrowUp') next = rows[index - 1];
+    else if (event.key === 'Home') next = rows[0];
+    else if (event.key === 'End') next = rows.at(-1);
+    else if (event.key === 'ArrowRight') {
+      if (!open && (!node || node.directories.length)) toggle(path);
+      else if (node?.directories.length) focusPath(node.directories[0].path);
+    } else if (event.key === 'ArrowLeft') {
+      if (open && node?.directories.length) toggle(path);
+      else focusPath(path === root ? root : path.slice(0, path.lastIndexOf('/')) || '/');
+    } else if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) enter(path);
+    else if (event.key.length === 1 && event.key !== ' ' && !event.nativeEvent.isComposing) {
+      const now = Date.now();
+      const previous = now - typeahead.current.time < 700 ? typeahead.current.query : '';
+      const query = previous === event.key.toLocaleLowerCase() ? previous : previous + event.key.toLocaleLowerCase();
+      typeahead.current = { query, time: now };
+      next = [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find(row => row.dataset.treeName?.toLocaleLowerCase().startsWith(query));
+    } else return;
+    event.preventDefault(); event.stopPropagation();
+    next?.focus();
+  }
+
+  function renderNode(path: string, name: string, depth: number, position = 1, siblings = 1) {
+    const node = nodes.get(path);
+    const open = expanded.has(path);
+    const selected = listing?.directory === path;
+    const mayExpand = !node || node.directories.length > 0;
+    return <div key={path} className="browser-tree-node" role="treeitem" data-tree-path={path} data-tree-name={name}
+      aria-label={name} aria-level={depth + 1} aria-posinset={position} aria-setsize={siblings}
+      aria-description={node ? `本层 ${node.count} 个素材${node.incomplete ? '，读取不完整' : ''}` : errors.has(path) ? '数量读取失败，可重试' : '正在按需读取本层素材数量'}
+      aria-selected={selected} aria-expanded={mayExpand ? open : undefined}
+      tabIndex={focusedPath === path ? 0 : -1} onFocus={event => { if (event.target === event.currentTarget) setFocusedPath(path); }}
+      onKeyDown={event => onTreeKey(event, path)}>
+      <div className={`folder-row ${selected ? 'is-active' : ''}`} style={{ '--tree-depth': depth } as CSSProperties}>
+        <button type="button" tabIndex={-1} className="browser-tree-toggle" aria-label={`${open ? '收起' : '展开'}文件夹 ${name}`} aria-expanded={open} disabled={!mayExpand} onClick={() => { focusPath(path); toggle(path); }}>
+          {pending.has(path) ? <RefreshCw size={13} className="browser-tree-loading" /> : mayExpand ? open ? <ChevronDown size={13} /> : <ChevronRight size={13} /> : <span />}
+        </button>
+        <button type="button" tabIndex={-1} className="browser-tree-open" title={`${path}\n单击进入并展开；双击收起`} aria-label={`打开文件夹 ${name}`} aria-current={selected ? 'location' : undefined}
+          onClick={event => { if (event.detail < 2) enter(path); focusPath(path); }} onDoubleClick={() => { setExpanded(current => { const next = new Set(current); next.delete(path); return next; }); focusPath(path); }}>
+          {selected ? <FolderOpen size={15} /> : <Folder size={15} />}<span>{name}</span>
+          <small title={node ? `${node.incomplete ? '读取不完整；' : ''}上次读取的直接素材数，刷新该目录可更新` : errors.get(path) ?? (pending.has(path) ? '正在读取直接素材数' : '可见时后台读取直接素材数')}>{node ? `${node.count}${node.incomplete ? '+' : ''}` : errors.has(path) ? '!' : pending.has(path) ? '…' : '—'}</small>
+        </button>
+      </div>
+      {errors.has(path) ? <div className="browser-tree-error" role="alert"><span>{errors.get(path)}</span><button type="button" disabled={pending.has(path)} onClick={() => void read(path)}>重试读取文件夹 {name}</button></div> : null}
+      {open && node?.directories.length ? <div className="folder-rail__children" role="group">{node.directories.map((child, index) => renderNode(child.path, child.name, depth + 1, index + 1, node.directories.length))}</div> : null}
+    </div>;
+  }
+
+  return <aside id="browser-folder-rail" className="folder-rail">
+    <div className="folder-rail__heading"><strong>文件夹</strong><span title="可见目录自动读取本层素材数；不含子目录及附属文件；不完整显示 +">直接素材数</span></div>
+    <div ref={scrollRef} className="browser-tree-scroll"><div ref={treeRef} role="tree" aria-label="素材文件夹"
+      onFocusCapture={() => { focusInside.current = true; }}
+      onBlurCapture={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusInside.current = false; }}
+    >{root ? renderNode(root, root.split('/').filter(Boolean).at(-1) || '/', 0) : null}</div></div>
+    <div className="browser-tree-hint"><Info size={14} /><span>单击进入并展开 · 双击收起<br />↑↓ 移动 · ←→ 折叠/展开 · Enter 进入</span></div>
+  </aside>;
+}

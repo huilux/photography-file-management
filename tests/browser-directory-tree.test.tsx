@@ -1,0 +1,183 @@
+/** @vitest-environment jsdom */
+import { act, StrictMode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { BrowserDirectoryTree } from '../src/renderer/components/BrowserDirectoryTree';
+import type { DirectoryListing, PhotographyApi } from '../src/shared/contracts';
+let root: Root;
+const navigate = vi.fn();
+function listing(directory: string, children: string[] = [], count = 0): DirectoryListing {
+  return { directory, parent: '/', files: Array.from({ length: count }, (_, i) => ({ path: `${directory}/${i}.jpg` })) as DirectoryListing['files'], directories: children.map(name => ({ name, path: `${directory}/${name}` })), warnings: [] };
+}
+async function click(label: string) {
+  const button = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+  expect(button).not.toBeNull();
+  await act(async () => button.click());
+}
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  navigate.mockReset();
+  window.photography = { listDirectory: vi.fn() } as unknown as PhotographyApi;
+  root = createRoot(document.body.appendChild(document.createElement('div')));
+});
+afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
+const render = (directory = '/photos', current = listing('/photos', ['child'], 3)) => root.render(<BrowserDirectoryTree root={directory} listing={current} sidecarExtensions={['XMP']} onNavigate={navigate} />);
+
+test('只读取明确展开的层级，未知数量不伪装为零，展开不改变浏览位置', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', ['grandchild'], 2));
+  await act(async () => render());
+  expect(window.photography.listDirectory).not.toHaveBeenCalled();
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('—');
+  await click('展开文件夹 child');
+  expect(window.photography.listDirectory).toHaveBeenCalledOnce();
+  expect(window.photography.listDirectory).toHaveBeenCalledWith('/photos/child', ['XMP']);
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('2');
+  expect(document.querySelector('[aria-label="打开文件夹 grandchild"]')).not.toBeNull();
+  expect(navigate).not.toHaveBeenCalled();
+  await click('打开文件夹 child');
+  expect(navigate).toHaveBeenCalledWith('/photos/child');
+});
+
+test('切换浏览起点后忽略旧层级读取结果', async () => {
+  let finish!: (value: DirectoryListing) => void;
+  vi.mocked(window.photography.listDirectory).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => render());
+  await click('展开文件夹 child');
+  await act(async () => render('/other', listing('/other', ['new'])));
+  await act(async () => finish(listing('/photos/child', ['old'])));
+  expect(document.querySelector('[aria-label="打开文件夹 new"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="打开文件夹 old"]')).toBeNull();
+  expect(document.querySelector('[aria-label="打开文件夹 child"]')).toBeNull();
+});
+
+test('当前目录刷新比更早的树展开请求优先，根与兄弟目录继续保留', async () => {
+  let finish!: (value: DirectoryListing) => void;
+  vi.mocked(window.photography.listDirectory).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => render());
+  await click('展开文件夹 child');
+  await act(async () => render('/photos', listing('/photos/child', ['new'], 4)));
+  await act(async () => finish(listing('/photos/child', ['old'], 1)));
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('4');
+  expect(document.querySelector('[aria-label="打开文件夹 new"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="打开文件夹 old"]')).toBeNull();
+  expect(document.querySelector('[aria-label="打开文件夹 photos"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="打开文件夹 child"]')?.getAttribute('aria-current')).toBe('location');
+});
+
+test('展开读取失败可原位重试，不触发目录导航', async () => {
+  vi.mocked(window.photography.listDirectory).mockRejectedValueOnce(new Error('permission denied')).mockResolvedValueOnce(listing('/photos/child', [], 5));
+  await act(async () => render());
+  await click('展开文件夹 child');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('permission denied');
+  await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === '重试读取文件夹 child')!.click());
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('5');
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+test('StrictMode 恢复深层当前位置时按路径恢复树，不读取旁支', async () => {
+  vi.mocked(window.photography.listDirectory).mockImplementation(async directory => listing(directory, ['child', 'sibling']));
+  const current = listing('/photos/child');
+  await act(async () => root.render(<StrictMode><BrowserDirectoryTree root="/photos" listing={current} sidecarExtensions={[]} onNavigate={navigate} /></StrictMode>));
+  expect(document.querySelector('[aria-label="打开文件夹 child"]')?.getAttribute('aria-current')).toBe('location');
+  expect(document.querySelector('[aria-label="打开文件夹 sibling"]')).not.toBeNull();
+  expect(vi.mocked(window.photography.listDirectory).mock.calls.every(([path]) => path === '/photos')).toBe(true);
+});
+
+test('较早展开请求晚到的失败不能污染已刷新成功的目录', async () => {
+  let rejectRead!: (reason: Error) => void;
+  vi.mocked(window.photography.listDirectory).mockImplementation(() => new Promise((_resolve, reject) => { rejectRead = reject; }));
+  await act(async () => render());
+  await click('展开文件夹 child');
+  await act(async () => render('/photos', listing('/photos/child', ['fresh'], 4)));
+  expect(document.querySelector('[aria-label="收起文件夹 child"] .browser-tree-loading')).toBeNull();
+  await act(async () => rejectRead(new Error('obsolete permission failure')));
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('4');
+  expect(document.querySelector('[aria-label="打开文件夹 fresh"]')).not.toBeNull();
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+test('文件夹读取中仍能收起，完成后不强制重新展开', async () => {
+  let finish!: (value: DirectoryListing) => void;
+  vi.mocked(window.photography.listDirectory).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => render());
+  await click('展开文件夹 child');
+  await click('收起文件夹 child');
+  expect(document.querySelector('[aria-label="展开文件夹 child"]')?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => finish(listing('/photos/child', ['nested'], 2)));
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).toBeNull();
+  await click('展开文件夹 child');
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).not.toBeNull();
+  expect(window.photography.listDirectory).toHaveBeenCalledOnce();
+});
+
+test('点击文件夹名称直接进入并展开，无需命中箭头；树方向键只移动焦点', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child',['nested'],2));
+  await act(async()=>render());
+  await click('打开文件夹 child');
+  expect(navigate).toHaveBeenCalledWith('/photos/child');
+  await act(async()=>render('/photos',listing('/photos/child',['nested'],2)));
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).not.toBeNull();
+  const rows=[...document.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+  expect(rows).toHaveLength(3);
+  await act(async()=>{rows[0].focus();rows[0].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));});
+  expect(document.activeElement).toBe(rows[1]);
+  expect(navigate).toHaveBeenCalledTimes(1);
+  await act(async()=>rows[1].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true})));
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).toBeNull();
+  expect(rows[1].getAttribute('aria-expanded')).toBe('false');
+});
+
+test('可见的折叠目录自动读取直接数量，并发不超过二且不递归隐藏后代', async () => {
+  let observerCallback!:IntersectionObserverCallback;
+  const observe=vi.fn();
+  vi.stubGlobal('IntersectionObserver',class {
+    constructor(callback:IntersectionObserverCallback){observerCallback=callback;}
+    observe=observe;unobserve=vi.fn();disconnect=vi.fn();
+  });
+  const finishes=new Map<string,(value:DirectoryListing)=>void>();
+  vi.mocked(window.photography.listDirectory).mockImplementation(path=>new Promise(resolve=>finishes.set(path,resolve)));
+  try {
+    await act(async()=>render('/photos',listing('/photos',['a','b','c'])));
+    const entries=observe.mock.calls.map(([target])=>({target,isIntersecting:true}) as IntersectionObserverEntry);
+    await act(async()=>observerCallback(entries,{} as IntersectionObserver));
+    expect(window.photography.listDirectory).toHaveBeenCalledTimes(2);
+    await act(async()=>finishes.get('/photos/a')!(listing('/photos/a',['hidden'],7)));
+    expect(window.photography.listDirectory).toHaveBeenCalledTimes(3);
+    expect(document.querySelector('[aria-label="打开文件夹 a"] small')?.textContent).toBe('7');
+    expect(document.querySelector('[aria-label="打开文件夹 hidden"]')).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  } finally {vi.unstubAllGlobals();}
+});
+
+test('刷新移除焦点节点后恢复树入口，名称首字查找不导航', async () => {
+  await act(async()=>render('/photos',listing('/photos',['alpha','beta'])));
+  const first=document.querySelector<HTMLElement>('[role="treeitem"]')!;
+  await act(async()=>{first.focus();first.dispatchEvent(new KeyboardEvent('keydown',{key:'b',bubbles:true}));});
+  expect((document.activeElement as HTMLElement).dataset.treePath).toBe('/photos/beta');
+  expect(navigate).not.toHaveBeenCalled();
+  await act(async()=>render('/photos',listing('/photos',[])));
+  expect(document.activeElement).toBe(document.querySelector('[role="treeitem"]'));
+  expect(document.querySelectorAll('[role="treeitem"][tabindex="0"]')).toHaveLength(1);
+});
+
+test('滚出视口的排队目录不读取，旧观察器在换根后失效', async () => {
+  const callbacks:IntersectionObserverCallback[]=[];
+  vi.stubGlobal('IntersectionObserver',class {constructor(callback:IntersectionObserverCallback){callbacks.push(callback);}observe(){}disconnect(){}});
+  const finishes=new Map<string,(value:DirectoryListing)=>void>();
+  vi.mocked(window.photography.listDirectory).mockImplementation(path=>new Promise(resolve=>finishes.set(path,resolve)));
+  try {
+    await act(async()=>render('/photos',listing('/photos',['a','b','c'])));
+    const callback=callbacks.at(-1)!;
+    const rows=[...document.querySelectorAll('[data-tree-path]')];
+    const notify=(target:Element,isIntersecting:boolean)=>({target,isIntersecting}) as IntersectionObserverEntry;
+    await act(async()=>callback(rows.map(row=>notify(row,true)),{} as IntersectionObserver));
+    const c=rows.find(row=>row.getAttribute('data-tree-path')==='/photos/c')!;
+    await act(async()=>callback([notify(c,false)],{} as IntersectionObserver));
+    await act(async()=>finishes.get('/photos/a')!(listing('/photos/a',[],1)));
+    expect(window.photography.listDirectory).toHaveBeenCalledTimes(2);
+    await act(async()=>render('/other',listing('/other',['new'])));
+    await act(async()=>callback([notify(c,true)],{} as IntersectionObserver));
+    expect(window.photography.listDirectory).toHaveBeenCalledTimes(2);
+  } finally {vi.unstubAllGlobals();}
+});

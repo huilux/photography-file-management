@@ -165,13 +165,13 @@ test('深层目录可以一键返回浏览起点并保留历史', async () => {
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
   const goHome = document.querySelector<HTMLButtonElement>('[aria-label="返回浏览起点"]')!;
   expect(goHome.disabled).toBe(true);
-  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children .browser-tree-open')!.click());
   expect(goHome.disabled).toBe(false);
   await act(async () => goHome.click());
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('photos');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('photos');
   expect(goHome.disabled).toBe(true);
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="后退"]')!.click());
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('one');
 });
 
 test('刷新当前目录保留仍存在的选择，显示读取警告，并在文件消失后选择首项', async () => {
@@ -202,12 +202,12 @@ test('较慢的旧目录读取不能覆盖后来选择的目录或保存旧位�
     return listing('/photos', [], ['one', 'two']);
   });
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
-  const children = document.querySelectorAll<HTMLButtonElement>('.folder-rail__children button');
+  const children = document.querySelectorAll<HTMLButtonElement>('.folder-rail__children .browser-tree-open');
   await act(async () => children[0].click());
   await act(async () => children[1].click());
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('two');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('two');
   await act(async () => resolveOne(listing('/photos/one', [file('one.jpg', '/photos/one')])));
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('two');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('two');
   expect(window.photography.updatePreferences).toHaveBeenCalledTimes(1);
   expect(window.photography.updatePreferences).toHaveBeenCalledWith({ browser: { currentDirectory: '/photos/two' } });
 });
@@ -219,8 +219,8 @@ test('目录已打开但保存位置失败时保留新目录并说明保存失�
       : listing('/photos/one', [file('one.jpg', '/photos/one')]));
   vi.mocked(window.photography.updatePreferences).mockRejectedValueOnce(new Error('设置文件不可写'));
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
-  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children .browser-tree-open')!.click());
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('one');
   expect(document.body.textContent).toContain('浏览位置未能保存');
   expect(document.body.textContent).not.toContain('当前仍显示上次读取的目录');
 });
@@ -269,12 +269,12 @@ test('浏览历史可后退和前进，浏览起点不显示越界的上一级',
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
   expect(document.querySelector('.folder-row--parent')).toBeNull();
   expect(document.querySelector<HTMLButtonElement>('[aria-label="后退"]')?.disabled).toBe(true);
-  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children .browser-tree-open')!.click());
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('one');
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="后退"]')!.click());
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('photos');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('photos');
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="前进"]')!.click());
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('one');
 });
 
 test('Alt 方向键浏览历史，在输入框和预览中不触发目录导航', async () => {
@@ -283,25 +283,25 @@ test('Alt 方向键浏览历史，在输入框和预览中不触发目录导航'
       ? listing('/photos', [], ['one'])
       : listing('/photos/one', [file('one.jpg', '/photos/one')]));
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
-  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children button')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children .browser-tree-open')!.click());
   const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索当前目录"]')!;
   await act(async () => {
     search.focus();
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }));
   });
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('one');
   search.blur();
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true })));
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('photos');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('photos');
   const atRoot = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true });
   await act(async () => window.dispatchEvent(atRoot));
   expect(atRoot.defaultPrevented).toBe(true);
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('photos');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('photos');
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true })));
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('one');
   await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true })));
-  expect(document.querySelector('.folder-rail__heading strong')?.textContent).toBe('one');
+  expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('one');
 });
 
 test('元数据读取失败时结束加载状态，切换文件后可正常恢复', async () => {

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 /** Fixed-height rows keep rendering proportional to the viewport, not the directory. */
 export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize, gridRef, renderFile }: {
@@ -9,12 +9,15 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
 }) {
   const [viewport, setViewport] = useState({ width: 760, height: 640 });
   const [scrollTop, setScrollTop] = useState(0);
+  const scrollAnchor = useRef({ index: 0, rowOffset: 0 });
+  const programmaticScroll = useRef<number | null>(null);
   const columns = Math.max(1, Math.floor((viewport.width - 22 + 10) / (thumbSize + 10)));
   const cardWidth = Math.max(0, (viewport.width - 22 - (columns - 1) * 10) / columns);
-  const rowHeight = Math.ceil((cardWidth - 14) * 0.75 + 76);
+  const rowHeight = Math.ceil((cardWidth - 10) * (2 / 3) + 62);
   const rowCount = Math.ceil(files.length / columns);
   const totalHeight = rowCount * rowHeight;
-  const top = Math.min(scrollTop, Math.max(0, totalHeight - viewport.height));
+  const maxScrollTop = Math.max(0, totalHeight + 22 - viewport.height);
+  const top = Math.min(scrollTop, maxScrollTop);
   const firstRow = Math.max(0, Math.floor(top / rowHeight) - 1);
   const lastRow = Math.min(rowCount, Math.ceil((top + viewport.height) / rowHeight) + 1);
 
@@ -27,13 +30,38 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     observer.observe(element);
     return () => observer.disconnect();
   }, [gridRef]);
+  const previousLayout = useRef<{ files: T[]; columns: number; rowHeight: number } | null>(null);
   useLayoutEffect(() => {
-    if (gridRef.current) gridRef.current.scrollTop = 0;
-    setScrollTop(0);
-  }, [files, thumbSize, gridRef]);
+    const element = gridRef.current;
+    const previous = previousLayout.current;
+    previousLayout.current = { files, columns, rowHeight };
+    if (!element) return;
+    if (!previous || previous.files !== files) {
+      scrollAnchor.current = { index: 0, rowOffset: 0 };
+      programmaticScroll.current = 0;
+      element.scrollTop = 0;
+      setScrollTop(0);
+      return;
+    }
+    // Reflow around the old top photo, rather than the old pixel offset.
+    // This also keeps browsing context when changing thumbnail density.
+    const anchor = Math.min(Math.max(0, files.length - 1), scrollAnchor.current.index);
+    const rowOffset = Math.min(scrollAnchor.current.rowOffset, Math.max(0, rowHeight - 11));
+    const nextTop = Math.min(maxScrollTop, Math.floor(anchor / columns) * rowHeight + rowOffset);
+    element.scrollTop = nextTop;
+    programmaticScroll.current = element.scrollTop;
+    setScrollTop(element.scrollTop);
+  }, [files, columns, rowHeight, viewport.height, maxScrollTop, gridRef]);
 
   return <div className="media-grid media-grid--virtual" ref={gridRef}
-    onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
+    onScroll={(event) => {
+      const nextTop = event.currentTarget.scrollTop;
+      if (nextTop !== programmaticScroll.current) {
+        programmaticScroll.current = null;
+        scrollAnchor.current = { index: Math.floor(nextTop / rowHeight) * columns, rowOffset: nextTop % rowHeight };
+      }
+      setScrollTop(nextTop);
+    }}>
     <div style={{ height: totalHeight, position: 'relative' }}>
       {Array.from({ length: lastRow - firstRow }, (_, offset) => {
         const row = firstRow + offset;
