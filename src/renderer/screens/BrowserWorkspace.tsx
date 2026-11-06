@@ -126,6 +126,11 @@ export function BrowserWorkspace({
   );
   const [captureTimes, setCaptureTimes] = useState<Record<string, CaptureTime | null>>({});
   const [captureLoading, setCaptureLoading] = useState(false);
+  const [captureErrors, setCaptureErrors] = useState<Record<string, string>>({});
+  const [captureAttempt, setCaptureAttempt] = useState(0);
+  const [captureProgress, setCaptureProgress] = useState({ completed: 0, total: 0 });
+  const captureRetry = useRef<{ listing: DirectoryListing; paths: Set<string> } | null>(null);
+  const captureBusy = useRef(false);
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [search, setSearch] = useState('');
   const [metadataQuery, setMetadataQuery] = useState('');
@@ -210,7 +215,7 @@ export function BrowserWorkspace({
   useEffect(() => { if (pathDetailsRef.current) pathDetailsRef.current.open = false; }, [listing?.directory]);
   const draggingTreeRef = useRef(false);
   const treeWidthCustomized = useRef(false);
-  const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, CaptureTime | null>; complete: boolean }>({ listing: null, values: {}, complete: false });
+  const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, CaptureTime | null>; errors: Record<string, string>; complete: boolean }>({ listing: null, values: {}, errors: {}, complete: false });
   const metadataRequests = useRef<{
     listing: DirectoryListing | null;
     pending: Map<string, Promise<MediaMetadata>>;
@@ -375,7 +380,7 @@ export function BrowserWorkspace({
         const preferred = options.refresh ? current : selectedByDirectory.current.get(next.directory);
         return next.files.find((file) => file.path === preferred)?.path ?? next.files[0]?.path ?? '';
       });
-      setCaptureTimes({});
+      setCaptureTimes({}); setCaptureErrors({}); captureRetry.current = null;
       if (options.saveRoot) {
         setRoot(next.directory);
         selectedByDirectory.current.clear();
@@ -492,11 +497,7 @@ export function BrowserWorkspace({
     setMetadata((current) => retainMetadataOnFailure(value, current));
     setMetadataError('');
     setMetadataLoading(false);
-    if (!value.warning && captureCache.current.listing === listing) {
-      const timestamp = metadataCaptureTime(value);
-      captureCache.current.values[value.path] = timestamp;
-      if (captureCache.current.complete) setCaptureTimes((current) => current[value.path] === timestamp ? current : { ...current, [value.path]: timestamp });
-    }
+    recordCaptureRead(value, true);
     setMetadataFilter((current) => {
       if (!current || current.listing !== listing) return current;
       const matches = value.summary.some((field) => `${field.label} ${field.value}`.toLocaleLowerCase('zh-CN').includes(current.query));
@@ -512,6 +513,18 @@ export function BrowserWorkspace({
     });
   }
 
+  function recordCaptureRead(value: MediaMetadata, publish = false) {
+    const cache = captureCache.current;
+    if (cache.listing !== listing) return;
+    const captured = metadataCaptureTime(value);
+    cache.values[value.path] = value.warning ? captured ?? cache.values[value.path] ?? null : captured;
+    if (value.warning) cache.errors[value.path] = value.warning;
+    else delete cache.errors[value.path];
+    if (publish && cache.complete) {
+      setCaptureTimes({ ...cache.values }); setCaptureErrors({ ...cache.errors });
+    }
+  }
+
   function recordFilterRead(value: MediaMetadata) {
     const updates = filterReadUpdates.current;
     if (updates?.listing === listing) updates.values.set(value.path, value);
@@ -521,6 +534,7 @@ export function BrowserWorkspace({
     const cache = metadataRequests.current;
     if (!listing || cache.listing !== listing || !listing.files.some((file) => file.path === value.path)) return;
     recordFilterRead(value);
+    recordCaptureRead(value, true);
     supersedeMetadataRequest(value.path, value);
     cache.recent.delete(value.path);
     if (!value.warning) cache.recent.set(value.path, value);
@@ -541,38 +555,64 @@ export function BrowserWorkspace({
 
   useEffect(() => {
     if (sortField !== 'captureTime' || !listing) {
-      setCaptureLoading(false);
+      setCaptureLoading(false); captureBusy.current = false; captureRetry.current = null;
       return;
     }
     let active = true; const controller = new AbortController();
-    let cursor = 0;
+    let cursor = 0; let completed = 0; let lastReportAt = performance.now();
     if (captureCache.current.listing !== listing) {
-      captureCache.current = { listing, values: {}, complete: false };
+      captureCache.current = { listing, values: {}, errors: {}, complete: false };
     }
-    captureCache.current.complete = false;
-    const values = captureCache.current.values;
-    setCaptureLoading(true);
+    const cache = captureCache.current;
+    const retry = captureRetry.current?.listing === listing ? captureRetry.current.paths : null;
+    captureRetry.current = null;
+    const files = listing.files.filter(file => retry ? retry.has(file.path) : !(file.path in cache.values));
+    cache.complete = false;
+    captureBusy.current = files.length > 0;
+    setCaptureLoading(files.length > 0);
+    setCaptureProgress({ completed, total: files.length });
     const worker = async () => {
-      while (active && cursor < listing.files.length) {
-        const file = listing.files[cursor++];
-        if (file.path in values) continue;
-        try {
-          const details = await getCachedMetadata(file.path, listing, controller.signal);
-          if (!(file.path in values)) values[file.path] = metadataCaptureTime(details);
-        } catch {
-          if (!(file.path in values)) values[file.path] = null;
+      while (active && cursor < files.length) {
+        const file = files[cursor++];
+        const previous = cache.values[file.path]; const previousError = cache.errors[file.path];
+        let details: MediaMetadata;
+        try { details = await getCachedMetadata(file.path, listing, controller.signal); }
+        catch (caught) { details = metadataReadFailure(file.path, null, caught); }
+        if (!active) return;
+        // A preview or inspector refresh may have superseded this read while it was pending.
+        if (cache.values[file.path] === previous && cache.errors[file.path] === previousError) {
+          recordCaptureRead(details); recordFilterRead(details);
+        }
+        completed += 1;
+        const now = performance.now();
+        if (completed === files.length || now - lastReportAt >= 150) {
+          setCaptureProgress({ completed, total: files.length }); lastReportAt = now;
         }
       }
     };
     void Promise.all(Array.from({ length: 4 }, worker)).then(() => {
-      if (active) {
-        captureCache.current.complete = true;
-        setCaptureTimes({ ...values });
-        setCaptureLoading(false);
-      }
+      if (!active) return;
+      cache.complete = true;
+      setCaptureTimes({ ...cache.values }); setCaptureErrors({ ...cache.errors });
+      captureBusy.current = false; setCaptureLoading(false);
     });
-    return () => { active = false; controller.abort(); };
-  }, [getCachedMetadata, listing, sortField]);
+    return () => { active = false; controller.abort(); captureBusy.current = false; };
+  }, [getCachedMetadata, listing, sortField, captureAttempt]);
+
+  function retryCaptureTimes() {
+    if (!listing || captureBusy.current || sortField !== 'captureTime') return;
+    const paths = new Set(Object.keys(captureErrors));
+    if (!paths.size) return;
+    captureBusy.current = true;
+    captureRetry.current = { listing, paths };
+    for (const path of paths) {
+      metadataRequests.current.recent.delete(path);
+      supersedeMetadataRequest(path);
+      metadataRequests.current.refresh.add(path);
+    }
+    if (paths.has(selectedPath)) setMetadataAttempt(current => current + 1);
+    setCaptureAttempt(current => current + 1);
+  }
 
   useEffect(() => {
     const query = metadataQuery.trim().toLocaleLowerCase('zh-CN');
@@ -599,7 +639,7 @@ export function BrowserWorkspace({
       paths.delete(details.path);
       failedPaths.delete(details.path);
       if (details.warning) failedPaths.add(details.path);
-      else if (captureCache.current.listing === listing) captureCache.current.values[details.path] = metadataCaptureTime(details);
+      recordCaptureRead(details);
       if (details.summary.some((field) => `${field.label} ${field.value}`.toLocaleLowerCase('zh-CN').includes(query))) paths.add(details.path);
     };
     setMetadataFilterLoading(true);
@@ -632,8 +672,9 @@ export function BrowserWorkspace({
       if (filterReadUpdates.current === updates) filterReadUpdates.current = null;
       setMetadataFilter({ listing, query, paths, errors: failedPaths.size, failedPaths });
       setMetadataFilterLoading(false);
-      if ((retry || updates.values.size > 0) && captureCache.current.listing === listing && captureCache.current.complete) {
+      if (captureCache.current.listing === listing && captureCache.current.complete) {
         setCaptureTimes({ ...captureCache.current.values });
+        setCaptureErrors({ ...captureCache.current.errors });
       }
     });
     return () => { active = false; controller.abort(); if (filterReadUpdates.current === updates) filterReadUpdates.current = null; };
@@ -823,7 +864,12 @@ export function BrowserWorkspace({
         </Notice>
       ) : null}
       {sortField === 'captureTime' && listing ? <small>有时区的时间先按实际时刻排序；未知时区另组按相机时间排序，缺失时间排末尾。</small> : null}
-      {captureLoading ? <div className="background-status"><Spinner label="读取当前目录的拍摄时间，完成后统一排序" /></div> : null}
+      {captureLoading ? <div className="background-status"><Spinner label={`读取当前目录的拍摄时间 ${captureProgress.completed} / ${captureProgress.total}，完成后统一排序`} /></div> : null}
+      {sortField === 'captureTime' && Object.keys(captureErrors).length > 0 ? <div role="status" aria-live="polite"><Notice tone="warning"><div className="metadata-read-warning">
+        <span>{Object.keys(captureErrors).length} 个文件的拍摄时间读取失败，排序结果可能不完整。</span>
+        <details><summary>查看拍摄时间读取失败原因</summary><p>{[...new Set(Object.values(captureErrors))].slice(0, 3).join('；')}</p></details>
+        <Button tone="quiet" disabled={captureLoading} onClick={retryCaptureTimes}>重试未读取的拍摄时间</Button>
+      </div></Notice></div> : null}
       {metadataFilterQuery && metadataFilter && !metadataFilterPending && metadataFilter.errors > 0 ? (
         <Notice tone="warning"><div className="metadata-read-warning">
           <span>{metadataFilter.errors} 个文件的元数据未能完整读取，筛选结果可能不完整。</span>
@@ -922,7 +968,7 @@ export function BrowserWorkspace({
                   <strong title={file.name}>{file.name}</strong>
                   <span>
                     {formatBytes(file.size)}
-                    {sortField === 'captureTime' && captureTimes[file.path] == null ? ' · 无拍摄时间' : ''}
+                    {sortField === 'captureTime' ? captureErrors[file.path] ? ' · 拍摄时间读取失败' : !(file.path in captureTimes) ? ' · 拍摄时间未读取' : captureTimes[file.path] == null ? ' · 无拍摄时间' : '' : ''}
                   </span>
                 </button>
               )}

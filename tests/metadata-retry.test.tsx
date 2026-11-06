@@ -398,3 +398,98 @@ test('取消筛选只释放筛选消费者，检查器仍需的读取不中断�
   await select(files[1].name);
   expect(window.photography.cancelMetadata).toHaveBeenCalledWith(selected[1]);
 });
+
+const captureRetryButton = () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试未读取的拍摄时间');
+async function captureSort(value = 'captureTime') {
+  const select = document.querySelector<HTMLSelectElement>('[aria-label="排序字段"]')!;
+  await act(async () => { select.value = value; select.dispatchEvent(new Event('change', { bubbles: true })); });
+}
+const timed = (path: string, second = '01'): MediaMetadata => ({ ...details(path), summary: [{ group: '拍摄', label: '拍摄时间', value: `2026:11:06 12:00:${second}` }] });
+
+test.each(['warning', 'rejection'] as const)('capture sort shows %s separately from a genuine missing time and retries only failures', async failure => {
+  vi.mocked(window.photography.getMetadata).mockImplementation(async path => {
+    if (path === files[1].path) {
+      if (failure === 'rejection') throw new Error('介质暂时不可读');
+      return warning(path);
+    }
+    return path === files[0].path ? timed(path, '02') : details(path);
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await captureSort();
+  const card = (name: string) => [...document.querySelectorAll('.media-card')].find(item => item.querySelector('strong')?.textContent === name)!;
+  expect(card('two.jpg').textContent).toContain('拍摄时间读取失败');
+  expect(card('three.jpg').textContent).toContain('无拍摄时间');
+  expect(document.body.textContent).toContain(failure === 'rejection' ? '介质暂时不可读' : '元数据工具暂不可用');
+  await captureSort('name'); await captureSort();
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(3);
+  let finish!: (value: MediaMetadata) => void;
+  vi.mocked(window.photography.getMetadata).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => { captureRetryButton()!.click(); captureRetryButton()!.click(); });
+  expect(captureRetryButton()?.disabled).toBe(true);
+  expect(window.photography.getMetadata).toHaveBeenCalledTimes(4);
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('one.jpg');
+  await act(async () => finish(timed(files[1].path, '00')));
+  expect(captureRetryButton()).toBeUndefined();
+  expect([...document.querySelectorAll('.media-card strong')].map(item => item.textContent)).toEqual(['two.jpg', 'one.jpg', 'three.jpg']);
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('one.jpg');
+});
+
+test('capture retry can fail again and a successful inspector refresh clears its warning', async () => {
+  vi.mocked(window.photography.getMetadata).mockImplementation(async path => path === files[1].path ? warning(path) : timed(path));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />)); await captureSort();
+  vi.mocked(window.photography.getMetadata).mockRejectedValueOnce(new Error('再次失败'));
+  await act(async () => captureRetryButton()!.click());
+  expect(document.body.textContent).toContain('再次失败'); expect(captureRetryButton()?.disabled).toBe(false);
+  await select('two.jpg');
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(timed(files[1].path));
+  await act(async () => document.querySelector<HTMLButtonElement>('.media-inspector [aria-label="重试读取元数据"]')!.click());
+  expect(captureRetryButton()).toBeUndefined();
+  expect(document.querySelector('.media-card.is-selected')?.textContent).not.toContain('拍摄时间读取失败');
+});
+
+test('capture retry uses four workers and switching sort drops late results and queued work', async () => {
+  const many = Array.from({ length: 7 }, (_, i) => ({ ...files[0], name: `${i}.jpg`, path: `/photos/${i}.jpg` }));
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', files: many, directories: [], warnings: [] });
+  vi.mocked(window.photography.getMetadata).mockImplementation(async path => path === many[0].path ? timed(path) : warning(path));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />)); await captureSort();
+  const pending: Array<{ path: string; finish: (value: MediaMetadata) => void }> = [];
+  vi.mocked(window.photography.getMetadata).mockImplementation(path => new Promise(finish => pending.push({ path, finish })));
+  await act(async () => captureRetryButton()!.click());
+  expect(pending).toHaveLength(4);
+  await captureSort('name');
+  await act(async () => pending.forEach(({ path, finish }) => finish(timed(path, '02'))));
+  expect(pending).toHaveLength(4);
+  await captureSort();
+  expect(document.body.textContent).toContain('6 个文件的拍摄时间读取失败');
+  expect(captureRetryButton()?.disabled).toBe(false);
+});
+
+test('leaving a directory cancels capture retry without adding failures to the new directory', async () => {
+  vi.mocked(window.photography.getMetadata).mockImplementation(async path => path === files[1].path ? warning(path) : timed(path));
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />)); await captureSort();
+  let finish!: (value: MediaMetadata) => void;
+  vi.mocked(window.photography.getMetadata).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => captureRetryButton()!.click());
+  window.photography.chooseDirectory = vi.fn().mockResolvedValue({ path: '/other' });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/other', files: [], directories: [], warnings: [] });
+  await clickText('更换浏览起点');
+  await act(async () => finish(warning(files[1].path)));
+  expect(captureRetryButton()).toBeUndefined();
+  expect(document.body.textContent).not.toContain('拍摄时间读取失败');
+});
+
+test('a fresh filter read after cache eviction publishes capture failures at the batch boundary', async () => {
+  const many = Array.from({ length: 140 }, (_, index) => ({ ...files[0], path: `/photos/${index}.jpg`, name: `${index}.jpg` }));
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', files: many, directories: [], warnings: [] });
+  const reads = new Map<string, number>();
+  vi.mocked(window.photography.getMetadata).mockImplementation(async path => {
+    const count = (reads.get(path) ?? 0) + 1; reads.set(path, count);
+    return path === many[1].path && count > 1 ? warning(path) : timed(path);
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={{ ...preferences, browser: { ...preferences.browser, sortField: 'captureTime' } }} setPreferences={vi.fn()} />));
+  expect(captureRetryButton()).toBeUndefined();
+  await query('拍摄');
+  expect(reads.get(many[1].path)).toBe(2);
+  expect(document.body.textContent).toContain('1 个文件的拍摄时间读取失败');
+  expect(captureRetryButton()).toBeTruthy();
+});
