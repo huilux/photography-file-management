@@ -1,0 +1,30 @@
+/** @vitest-environment jsdom */
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, expect, test, vi } from 'vitest';
+import { PathPicker } from '../src/renderer/components/Ui';
+import type { PhotographyApi } from '../src/shared/contracts';
+let root: Root;
+afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
+test('通用路径选择器明确选择对象，完整路径可读、复制并用 Esc 返回入口', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const copyPath = vi.fn().mockResolvedValue(undefined);
+  window.photography = { copyPath } as unknown as PhotographyApi;
+  root=createRoot(document.body.appendChild(document.createElement('div')));
+  const path='/media/摄影素材/非常长的拍摄批次目录/原始文件';
+  const choose=vi.fn();
+  await act(async () => root.render(<PathPicker label="素材来源 · 只读" path={path} onChoose={choose} />));
+  expect(document.querySelector<HTMLButtonElement>('.path-picker button')?.getAttribute('aria-label')).toBe('更换素材来源 · 只读');
+  const summary=document.querySelector('summary')!;
+  expect(summary).toBeTruthy();
+  expect(summary.hasAttribute('aria-controls')).toBe(false);
+  await act(async () => { summary.click(); await new Promise(resolve=>setTimeout(resolve,0)); });
+  const field=document.querySelector<HTMLTextAreaElement>('[aria-label="素材来源 · 只读完整路径"]')!;
+  expect(field.value).toBe(path);expect(field.readOnly).toBe(true);
+  await act(async () => [...document.querySelectorAll('button')].find(e=>e.textContent==='复制路径')!.click());
+  expect(copyPath).toHaveBeenCalledWith(path);
+  await act(async () => field.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(summary);
+  expect(choose).not.toHaveBeenCalled();
+});

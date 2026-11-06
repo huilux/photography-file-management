@@ -6,6 +6,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ButtonHTMLAttributes, PropsWithChildren, ReactNode } from 'react';
+import { PathDetails } from './PathDetails';
 
 type ButtonTone = 'primary' | 'secondary' | 'quiet' | 'danger';
 
@@ -59,11 +60,9 @@ export function PathPicker({
     <div className={`path-picker ${compact ? 'path-picker--compact' : ''}`}>
       <div className="path-picker__copy">
         <span className="eyebrow">{label}</span>
-        <span className={`path-picker__path ${path ? '' : 'is-empty'}`}>
-          {path || '尚未选择目录'}
-        </span>
+        {path ? <PathDetails label={label} path={path} /> : <span className="path-picker__path is-empty">尚未选择目录</span>}
       </div>
-      <Button tone="quiet" onClick={onChoose} disabled={disabled}>
+      <Button tone="quiet" aria-label={`${path ? '更换' : '选择'}${label}`} onClick={onChoose} disabled={disabled}>
         <FolderOpen size={16} />
         {path ? '更换' : '选择'}
       </Button>
@@ -85,8 +84,8 @@ export function Notice({
           ? XCircle
           : Info;
   return (
-    <div className={`notice notice--${tone}`}>
-      <Icon size={18} />
+    <div className={`notice notice--${tone}`} role={tone === 'danger' ? 'alert' : tone === 'success' ? 'status' : undefined}>
+      <Icon size={18} aria-hidden="true" />
       <div>
         {title ? <strong>{title}</strong> : null}
         <div>{children}</div>

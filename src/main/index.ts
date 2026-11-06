@@ -82,7 +82,7 @@ function createWindow(importService: ImportService, classification: Classificati
     minWidth: 1080,
     minHeight: 680,
     show: false,
-    backgroundColor: '#010102',
+    backgroundColor: '#202122',
     title: '摄影素材管理',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

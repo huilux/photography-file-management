@@ -1,5 +1,6 @@
 import {
   ArchiveRestore,
+  Aperture,
   Files,
   FolderDown,
   FolderInput,
@@ -72,7 +73,7 @@ const navigation: Array<{
   },
   {
     id: 'duplicates',
-    label: '重复检查',
+    label: '重复文件扫描',
     hint: '内容指纹比对',
     description: '递归检查内容重复的文件，手动选择副本后可移入回收站。',
     shortcut: 'Alt 5',
@@ -320,9 +321,7 @@ export function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand__aperture" aria-hidden="true">
-            <span />
-          </div>
+          <div className="brand__aperture" aria-hidden="true"><Aperture size={27} strokeWidth={1.6} /></div>
           <div>
             <strong>摄影素材台</strong>
             <span>FRAME / FILE</span>
@@ -342,6 +341,7 @@ export function App() {
                 }`}
                 onClick={() => void switchWorkspace(item.id)}
                 disabled={fileOperationExecuting}
+                title={`${item.label} · ${item.description} (${item.shortcut})`}
                 aria-current={active ? 'page' : undefined}
                 aria-keyshortcuts={`Alt+${index + 1}`}
               >
@@ -444,6 +444,7 @@ export function App() {
               </>
             )}
           </div>
+          {activeWorkspace === 'browser' ? <div id="browser-heading-tools" className="workspace-heading__tools" /> : null}
         </header>
 
         <section className={`workspace workspace--${activeWorkspace}`}>

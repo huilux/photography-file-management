@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { WindowOperationNotice } from './components/WindowOperationNotice';
 import './styles.css';
+import './workbench.css';
 
 const root = document.getElementById('root');
 if (!root) {

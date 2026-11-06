@@ -48,11 +48,11 @@ test('快速切换工作区时旧的偏好保存响应不能把用户带回上�
   const navigation = [...document.querySelectorAll<HTMLButtonElement>('.sidebar__nav button')];
   await act(async () => navigation[1].click());
   await act(async () => navigation[4].click());
-  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('重复检查');
+  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('重复文件扫描');
   await act(async () => finishBrowser({ ...saved, lastWorkspace: 'browser' }));
-  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('重复检查');
+  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('重复文件扫描');
   await act(async () => finishDuplicates({ ...saved, lastWorkspace: 'duplicates' }));
-  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('重复检查');
+  expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('重复文件扫描');
 });
 
 test('导航保存响应只更新所在工作区，不覆盖同时更新的其他偏好', async () => {
