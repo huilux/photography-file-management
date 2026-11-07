@@ -21,6 +21,7 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
   const [category, setCategory] = useState('all');
   const [loadAttempt, setLoadAttempt] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const requestGeneration = useRef(0);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     const background: Array<{ node: HTMLElement; inert: boolean; hidden: string | null }> = [];
@@ -57,24 +58,25 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
   const selectedAvailable = !applicationId || !!choices?.applications.some((app) => app.id === applicationId);
 
   useEffect(() => {
-    let active = true;
-    setChoices(null); setError('');
+    const generation = ++requestGeneration.current;
+    setChoices(null); setError(''); setBusy(false);
     void window.photography.listOpenApplications(path).then((value) => {
-      if (!active) return;
+      if (generation !== requestGeneration.current) return;
       setChoices(value);
       setApplicationId(value.defaultApplicationId ?? '');
       if (loadAttempt) dialogRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
-    }).catch((caught) => { if (active) setError(errorMessage(caught)); });
-    return () => { active = false; };
+    }).catch((caught) => { if (generation === requestGeneration.current) setError(errorMessage(caught)); });
+    return () => { requestGeneration.current += 1; };
   }, [path, loadAttempt]);
   async function open() {
+    const generation = requestGeneration.current;
     setBusy(true);
     setError('');
     try {
       await window.photography.openWith({ path, applicationId: applicationId || null, remember });
-      onClose();
-    } catch (caught) { setError(errorMessage(caught)); }
-    finally { setBusy(false); }
+      if (generation === requestGeneration.current) onClose();
+    } catch (caught) { if (generation === requestGeneration.current) setError(errorMessage(caught)); }
+    finally { if (generation === requestGeneration.current) setBusy(false); }
   }
   return (
     <div ref={dialogRef} className="modal-backdrop open-with-overlay" role="dialog" aria-modal="true" aria-labelledby="open-with-title" onKeyDown={(event) => {
