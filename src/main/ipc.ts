@@ -147,8 +147,11 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC.preferencesGet, async () => services.preferences.get());
   ipcMain.handle(IPC.preferencesRecoverySummary, () => services.preferences.getRecoverySummary());
+  let classificationSettingsRevision = 0;
+  let classificationSettingsSaves = 0;
   ipcMain.handle(IPC.preferencesResetCorrupted, async () => {
     const result = await services.preferences.resetCorrupted();
+    classificationSettingsRevision += 1;
     services.classification.clearPreparedPlans();
     services.reconcile.clearPreparedPlans();
     services.importer.invalidatePlan();
@@ -156,15 +159,20 @@ export function registerIpcHandlers(
   });
   ipcMain.handle(IPC.preferencesUpdate, async (_event, raw: unknown) => {
     const patch = parseOrThrow(preferencesPatchSchema, raw) as PreferencesPatch;
-    if (patch.sidecarExtensions) {
-      services.classification.clearPreparedPlans();
-      services.reconcile.clearPreparedPlans();
-    }
-    if (patch.classification && ('defaultRules' in patch.classification
+    const affectsClassification = Boolean(patch.sidecarExtensions || patch.classification && ('defaultRules' in patch.classification
       || 'keepEmptySourceFolders' in patch.classification
       || 'excludedExtensions' in patch.classification
-      || 'purposeConfig' in patch.classification)) services.classification.clearPreparedPlans();
-    return services.preferences.update(patch);
+      || 'purposeConfig' in patch.classification));
+    if (affectsClassification) {
+      classificationSettingsRevision += 1;
+      classificationSettingsSaves += 1;
+    }
+    try {
+      if (affectsClassification) services.classification.clearPreparedPlans();
+      if (patch.sidecarExtensions) services.reconcile.clearPreparedPlans();
+      return await services.preferences.update(patch);
+    }
+    finally { if (affectsClassification) classificationSettingsSaves -= 1; }
   });
 
   ipcMain.handle(IPC.directoryChoose, async (_event, raw: unknown) => {
@@ -289,8 +297,11 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.classificationPlan, (event, raw: unknown) => {
     const request = parseOrThrow(classificationPlanRequestSchema, raw);
     return preparations.run(event, request.taskId, async task => {
+      const revision = classificationSettingsRevision;
+      if (classificationSettingsSaves) throw new Error('归类设置正在保存，请保存完成后重新检查计划');
       const preferences = await services.preferences.get();
       task?.signal.throwIfAborted();
+      if (revision !== classificationSettingsRevision || classificationSettingsSaves) throw new Error('归类设置已变化，请重新检查计划');
       const excluded = preferences.classification?.excludedExtensions ?? [];
       const checked = { ...request,
         exclusions: excluded.length ? [{ path: request.root, extensions: excluded }] : [],
