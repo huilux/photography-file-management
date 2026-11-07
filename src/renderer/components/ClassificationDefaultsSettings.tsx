@@ -86,14 +86,14 @@ export function ClassificationDefaultsSettings({ preferences, setPreferences, on
       {rows.map((row, index) => <div className="classification-default-rules__row" key={row.id}>
         <span className="classification-default-rules__number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
         <span className="classification-default-rules__mobile-label classification-default-rules__mobile-label--extensions">文件后缀</span>
-        <input className="classification-default-rules__extensions-input" aria-label={`规则 ${index + 1} 文件后缀`} value={row.extensionInput} placeholder="JPG, JPEG"
+        <input className="classification-default-rules__extensions-input" aria-label={`规则 ${index + 1} 文件后缀`} value={row.extensionInput} disabled={saving} placeholder="JPG, JPEG"
           onChange={(event) => { setRows((current) => current.map((item) => item.id === row.id ? { ...item, extensionInput: event.target.value } : item)); setMessage(''); }} />
         <span className="classification-default-rules__mobile-label classification-default-rules__mobile-label--target">目标目录</span>
-        <input className="classification-default-rules__target-input" aria-label={`规则 ${index + 1} 目标目录`} value={row.folderName} placeholder="JPG 或 Photo/JPG"
+        <input className="classification-default-rules__target-input" aria-label={`规则 ${index + 1} 目标目录`} value={row.folderName} disabled={saving} placeholder="JPG 或 Photo/JPG"
           onChange={(event) => { setRows((current) => current.map((item) => item.id === row.id ? { ...item, folderName: event.target.value } : item)); setMessage(''); }} />
-        <IconButton label={`删除默认规则 ${index + 1}`} onClick={() => { setRows((current) => current.filter((item) => item.id !== row.id)); setMessage(''); }}><Trash2 size={16} /></IconButton>
+        <IconButton label={`删除默认规则 ${index + 1}`} disabled={saving} onClick={() => { setRows((current) => current.filter((item) => item.id !== row.id)); setMessage(''); }}><Trash2 size={16} /></IconButton>
       </div>)}
-      <Button tone="quiet" onClick={() => { setRows((current) => [...current, { id: crypto.randomUUID(), folderName: '', extensionInput: '' }]); setMessage(''); }}><Plus size={16} />添加默认规则</Button>
+      <Button tone="quiet" disabled={saving} onClick={() => { setRows((current) => [...current, { id: crypto.randomUUID(), folderName: '', extensionInput: '' }]); setMessage(''); }}><Plus size={16} />添加默认规则</Button>
     </div>
     <p className="classification-defaults-help">后缀用逗号或空格分隔；目录用 / 表示层级，例如 Photo/RAW、Video/Original/MOV。未配置的格式保持原位。</p>
     </section>

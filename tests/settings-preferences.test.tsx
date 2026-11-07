@@ -93,3 +93,34 @@ test('归类设置保存期间空目录偏好不可继续编辑', async () => {
     expect(keepEmpty.disabled).toBe(true);
   } finally {await act(async()=>root.unmount());host.remove();}
 });
+
+test.each(['success', 'failure'])('归类规则保存期间锁定全部编辑，%s 后恢复并保留已提交草稿', async outcome => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preferences = structuredClone(DEFAULT_PREFERENCES);
+  let finish!: () => void;
+  window.photography = { updatePreferences: vi.fn(patch => new Promise((resolve, reject) => {
+    finish = () => outcome === 'success'
+      ? resolve({ ...preferences, classification: { ...preferences.classification!, ...patch.classification } })
+      : reject(new Error('settings disk unavailable'));
+  })) } as unknown as PhotographyApi;
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+  try {
+    await act(async () => root.render(<SettingsWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+    const target = host.querySelector<HTMLInputElement>('[aria-label="规则 1 目标目录"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(target, 'Photo/Edited');
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const save = [...host.querySelectorAll<HTMLButtonElement>('button')].find(e => e.textContent?.includes('保存归类设置'))!;
+    await act(async () => save.click());
+    const controls = [...host.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.classification-default-rules input,.classification-default-rules button')];
+    expect(controls.every(control => control.disabled)).toBe(true);
+    const count = host.querySelectorAll('.classification-default-rules__row').length;
+    await act(async () => controls.filter(control => control instanceof HTMLButtonElement).forEach(control => control.click()));
+    expect(host.querySelectorAll('.classification-default-rules__row')).toHaveLength(count);
+    await act(async () => finish());
+    expect(controls.every(control => !control.disabled)).toBe(true);
+    expect(target.value).toBe('Photo/Edited');
+    expect(host.textContent).toContain(outcome === 'success' ? '归类设置已保存' : 'settings disk unavailable');
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
