@@ -237,37 +237,27 @@ export function App() {
 
   const finishImportRecovery = useCallback(async (summary: ImportRecoverySummary) => {
     if (!preferences) {
-      setImportRecovery({ required: false });
+      await loadStartup();
       return;
     }
     const importer = {
-      ...preferences.importer,
-      sourceRoot: summary.sourceRoot ?? preferences.importer.sourceRoot,
-      destinationParent:
-        summary.destinationRoot ?? preferences.importer.destinationParent,
+      ...(summary.sourceRoot !== undefined ? { sourceRoot: summary.sourceRoot } : {}),
+      ...(summary.destinationRoot !== undefined ? { destinationParent: summary.destinationRoot } : {}),
     };
-    const optimistic = { ...preferences, lastWorkspace: 'import' as const, importer };
-    const applyImportPreferences = (current: AppPreferences | null, fallback: AppPreferences): AppPreferences => current
-      ? {
-          ...current,
-          lastWorkspace: 'import',
-          importer: { ...current.importer, sourceRoot: importer.sourceRoot, destinationParent: importer.destinationParent },
-        }
-      : fallback;
     try {
-      const saved = await window.photography.updatePreferences({
+      setPreferenceError('');
+      await window.photography.updatePreferences({
         lastWorkspace: 'import',
-        importer: {
-          sourceRoot: importer.sourceRoot,
-          destinationParent: importer.destinationParent,
-        },
+        importer,
       });
-      setPreferences((current) => applyImportPreferences(current, saved));
-    } catch {
-      setPreferences((current) => applyImportPreferences(current, optimistic));
+    } catch (caught) {
+      setPreferenceError(`恢复后的导入路径未能保存：${errorMessage(caught)}`);
     }
-    setImportRecovery({ required: false });
-  }, [preferences]);
+    await loadStartup();
+    setPreferences(current => current ? {
+      ...current, lastWorkspace: 'import', importer: { ...current.importer, ...importer },
+    } : current);
+  }, [loadStartup, preferences]);
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
@@ -297,7 +287,7 @@ export function App() {
     return (
       <RecoveryWorkspace
         summary={recovery}
-        onRecovered={() => setRecovery({ required: false })}
+        onRecovered={() => void loadStartup()}
       />
     );
   }

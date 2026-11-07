@@ -3,16 +3,16 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { DEFAULT_PREFERENCES } from '../src/main/services/preferences';
-import type { PhotographyApi } from '../src/shared/contracts';
+import type { AppPreferences, ImportRecoverySummary, PhotographyApi } from '../src/shared/contracts';
 
 vi.mock('../src/renderer/screens/BrowserWorkspace', () => ({ BrowserWorkspace: () => <div>浏览内容</div> }));
 vi.mock('../src/renderer/screens/ClassificationWorkspace', () => ({ ClassificationWorkspace: () => <div>归类内容</div> }));
 vi.mock('../src/renderer/screens/DuplicatesWorkspace', () => ({ DuplicatesWorkspace: () => <div>重复内容</div> }));
 vi.mock('../src/renderer/screens/ReconcileWorkspace', () => ({ ReconcileWorkspace: () => <div>对账内容</div> }));
 vi.mock('../src/renderer/screens/SettingsWorkspace', () => ({ SettingsWorkspace: () => <div>设置内容</div> }));
-vi.mock('../src/renderer/screens/ImportWorkspace', () => ({ ImportWorkspace: () => <div>导入内容</div> }));
+vi.mock('../src/renderer/screens/ImportWorkspace', () => ({ ImportWorkspace: ({ preferences }: { preferences: AppPreferences }) => <div>导入内容 {preferences.importer.sourceRoot} {preferences.importer.destinationParent} {preferences.sidecarExtensions.join(',')}</div> }));
 vi.mock('../src/renderer/screens/RecoveryWorkspace', () => ({ RecoveryWorkspace: ({ onRecovered }: { onRecovered: () => void }) => <button onClick={onRecovered}>完成归类恢复</button> }));
-vi.mock('../src/renderer/screens/ImportRecoveryWorkspace', () => ({ ImportRecoveryWorkspace: ({ onRecovered }: { onRecovered: (summary: { required: boolean }) => void }) => <button onClick={() => onRecovered({ required: false })}>完成导入恢复</button> }));
+vi.mock('../src/renderer/screens/ImportRecoveryWorkspace', () => ({ ImportRecoveryWorkspace: ({ summary, onRecovered }: { summary: ImportRecoverySummary; onRecovered: (summary: ImportRecoverySummary) => void }) => <button onClick={() => onRecovered(summary)}>完成导入恢复</button> }));
 
 import { App } from '../src/renderer/App';
 
@@ -37,6 +37,82 @@ async function click(label: string) {
   await act(async () => button!.click());
 }
 function corruptPreferences() { vi.mocked(window.photography.getPreferences).mockRejectedValue(new Error('invalid JSON')); }
+
+async function beginRecovery(kind: 'classification' | 'import') {
+  vi.mocked(window.photography.getRecoverySummary).mockResolvedValueOnce({ required: kind === 'classification' });
+  vi.mocked(window.photography.getImportRecoverySummary).mockResolvedValueOnce({ required: kind === 'import' });
+  await act(async () => root.render(<App />));
+}
+
+test.each(['classification', 'import'] as const)('%s 恢复结束后等待重新读取全部状态，仍有恢复记录时不能解锁', async kind => {
+  await beginRecovery(kind);
+  let finish!: (summary: ImportRecoverySummary) => void;
+  vi.mocked(window.photography.getImportRecoverySummary).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(kind === 'classification' ? '完成归类恢复' : '完成导入恢复');
+  for (const read of [window.photography.getFileTask, window.photography.getPreferences, window.photography.getRecoverySummary, window.photography.getImportRecoverySummary]) {
+    expect(read).toHaveBeenCalledTimes(2);
+  }
+  expect(document.body.textContent).toContain('正在读取本地状态');
+  expect(document.querySelector('.sidebar')).toBeNull();
+  await act(async () => finish({ required: true }));
+  expect(document.body.textContent).toBe('完成导入恢复');
+  expect(document.querySelector('.sidebar')).toBeNull();
+});
+
+test.each(['classification', 'import'] as const)('%s 恢复后状态读取失败保留门禁，重试成功才返回工作区', async kind => {
+  await beginRecovery(kind);
+  vi.mocked(window.photography.getImportRecoverySummary).mockRejectedValueOnce(new Error('fresh recovery lookup failed'));
+  await click(kind === 'classification' ? '完成归类恢复' : '完成导入恢复');
+  expect(document.body.textContent).toContain('fresh recovery lookup failed');
+  expect(document.querySelector('.sidebar')).toBeNull();
+  await click('重新读取本地状态');
+  expect(document.querySelector('.sidebar')).not.toBeNull();
+});
+
+test('导入恢复后偏好保存失败仍保留恢复来源，并合并重新读取的其他偏好', async () => {
+  const preferences = { ...structuredClone(DEFAULT_PREFERENCES), lastWorkspace: 'browser' as const };
+  vi.mocked(window.photography.getPreferences).mockResolvedValue(preferences);
+  vi.mocked(window.photography.getImportRecoverySummary).mockResolvedValueOnce({ required: true, sourceRoot: '/card/recovered', destinationRoot: '/photos/recovered' });
+  await act(async () => root.render(<App />));
+  vi.mocked(window.photography.updatePreferences).mockRejectedValueOnce(new Error('settings save failed'));
+  vi.mocked(window.photography.getPreferences).mockResolvedValue({ ...preferences, theme: 'light', sidecarExtensions: ['PP3'] });
+  await click('完成导入恢复');
+  expect(document.body.textContent).toContain('导入内容 /card/recovered /photos/recovered PP3');
+  expect(document.body.textContent).toContain('恢复后的导入路径未能保存：settings save failed');
+  expect(document.documentElement.dataset.theme).toBe('light');
+});
+
+test('恢复记录缺少来源路径时保留重新读取的选择器起点', async () => {
+  const preferences = { ...structuredClone(DEFAULT_PREFERENCES), importer: { includeHidden: false, sourceRoot: '/card/old', destinationParent: '/photos/old' } };
+  vi.mocked(window.photography.getPreferences).mockResolvedValue(preferences);
+  await beginRecovery('import');
+  vi.mocked(window.photography.updatePreferences).mockRejectedValueOnce(new Error('settings save failed'));
+  vi.mocked(window.photography.getPreferences).mockResolvedValue({ ...preferences, importer: { includeHidden: false, sourceRoot: '/card/new', destinationParent: '/photos/new' } });
+  await click('完成导入恢复');
+  expect(window.photography.updatePreferences).toHaveBeenCalledWith({ lastWorkspace: 'import', importer: {} });
+  expect(document.body.textContent).toContain('导入内容 /card/new /photos/new');
+});
+
+test('导入恢复后偏好重读失败不能沿用旧设置解锁', async () => {
+  await beginRecovery('import');
+  corruptPreferences();
+  await click('完成导入恢复');
+  expect(document.body.textContent).toContain('本地设置需要处理');
+  expect(document.body.textContent).not.toContain('导入内容');
+  expect(document.querySelector('.sidebar')).toBeNull();
+});
+
+test('后续导入恢复保存成功后不保留上次的路径保存错误', async () => {
+  vi.mocked(window.photography.getImportRecoverySummary).mockResolvedValue({ required: true });
+  await act(async () => root.render(<App />));
+  vi.mocked(window.photography.updatePreferences).mockRejectedValueOnce(new Error('previous save failed'));
+  await click('完成导入恢复');
+  expect(document.body.textContent).toBe('完成导入恢复');
+  vi.mocked(window.photography.getImportRecoverySummary).mockResolvedValue({ required: false });
+  await click('完成导入恢复');
+  expect(document.body.textContent).toContain('导入内容');
+  expect(document.body.textContent).not.toContain('恢复后的导入路径未能保存');
+});
 
 test('启动读取失败可重试，不必重启应用或重置设置', async () => {
   vi.mocked(window.photography.getRecoverySummary).mockRejectedValueOnce(new Error('disk temporarily unavailable'));
@@ -88,8 +164,10 @@ test('设置损坏不遮挡归类和导入恢复，依次处理后才显示设�
   vi.mocked(window.photography.getImportRecoverySummary).mockResolvedValue({ required: true });
   await act(async () => root.render(<App />));
   expect(document.body.textContent).toBe('完成归类恢复');
+  vi.mocked(window.photography.getRecoverySummary).mockResolvedValue({ required: false });
   await click('完成归类恢复');
   expect(document.body.textContent).toBe('完成导入恢复');
+  vi.mocked(window.photography.getImportRecoverySummary).mockResolvedValue({ required: false });
   await click('完成导入恢复');
   expect(document.body.textContent).toContain('备份原设置并恢复默认值');
   expect(document.querySelector('.sidebar')).toBeNull();
@@ -103,6 +181,7 @@ test('设置恢复后仍按重新读取的素材恢复状态进入门禁', async
   await click('备份原设置并恢复默认值');
   expect(document.body.textContent).toBe('完成归类恢复');
   expect(document.querySelector('.sidebar')).toBeNull();
+  vi.mocked(window.photography.getRecoverySummary).mockResolvedValue({ required: false });
   await click('完成归类恢复');
   expect(document.body.textContent).toContain('对账内容');
   expect(document.body.textContent).toContain('/private/preferences.backup-123.json');

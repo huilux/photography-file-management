@@ -691,7 +691,7 @@ describe('mounted-media import workspace', () => {
       totalMoves: 4,
       updatedAt: '2026-08-25T03:00:00.000Z',
     });
-    api.getImportRecoverySummary.mockResolvedValueOnce({
+    api.getImportRecoverySummary.mockResolvedValue({
       required: true,
       sourceRoot: '/media/CARD',
       destinationRoot: '/photos/import-second',
@@ -717,6 +717,7 @@ describe('mounted-media import workspace', () => {
     expect(api.discardRecovery).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain('检测到未完成的素材复制');
     expect(document.body.textContent).toContain('仅移除应用恢复记录');
+    api.getImportRecoverySummary.mockResolvedValue({ required: false });
     await click(button('放弃恢复记录'));
     expect(api.discardImportRecovery).toHaveBeenCalledTimes(1);
     expect(document.querySelector('.workspace--import')).not.toBeNull();
