@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, useRef } from 'react';
+import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { VirtualMediaGrid } from '../src/renderer/components/VirtualMediaGrid';
@@ -10,7 +10,8 @@ let resize!: () => void;
 const files = Array.from({ length: 10_000 }, (_, id) => ({ path: `/photos/${id}.jpg` }));
 function Harness({ size = 184, items = files }: { size?: number; items?: typeof files }) {
   const ref = useRef<HTMLDivElement>(null);
-  return <VirtualMediaGrid files={items} thumbSize={size} gridRef={ref} renderFile={file => <button key={file.path}>{file.path}</button>} />;
+  const [selected, setSelected] = useState(items[0]?.path ?? "");
+  return <VirtualMediaGrid files={items} thumbSize={size} gridRef={ref} selectedPath={selected} onSelect={setSelected} renderFile={(file, index) => <button key={file.path} data-grid-index={index} tabIndex={selected === file.path ? 0 : -1}>{file.path}</button>} />;
 }
 function visibleTopRow() {
   const grid = document.querySelector<HTMLElement>('.media-grid')!;
@@ -70,4 +71,47 @@ test('连续拖动密度和反复显隐检查器不累积向前漂移', async ()
     expect(visibleTopRow(), `width=${nextWidth}, thumbnail=${size}`).toContain(anchor);
     expect(document.querySelectorAll('button').length).toBeLessThan(100);
   }
+});
+
+async function press(key: string, modifiers: KeyboardEventInit = {}) {
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifiers })));
+}
+
+test('方向键按实际列数移动，首尾不循环，跳到未挂载照片后仍只挂载视口附近', async () => {
+  await act(async () => root.render(<Harness />));
+  document.querySelector<HTMLButtonElement>('[data-grid-index="0"]')!.focus();
+  await press('ArrowRight'); expect(document.activeElement?.textContent).toBe(files[1].path);
+  await press('ArrowDown'); expect(document.activeElement?.textContent).toBe(files[5].path);
+  await press('ArrowLeft'); expect(document.activeElement?.textContent).toBe(files[4].path);
+  await press('ArrowUp'); expect(document.activeElement?.textContent).toBe(files[0].path);
+  await press('ArrowLeft'); expect(document.activeElement?.textContent).toBe(files[0].path);
+  await press('End'); expect(document.activeElement?.textContent).toBe(files.at(-1)!.path);
+  expect(document.querySelectorAll('button').length).toBeLessThan(100);
+  expect(document.querySelectorAll('button[tabindex="0"]')).toHaveLength(1);
+  await press('ArrowRight'); expect(document.activeElement?.textContent).toBe(files.at(-1)!.path);
+  await press('Home'); expect(document.activeElement?.textContent).toBe(files[0].path);
+  expect(document.querySelector<HTMLElement>('.media-grid')!.scrollTop).toBeLessThanOrEqual(11);
+});
+
+test('翻页和改变面板宽度后的键盘导航使用当前布局，组合键保留自身用途', async () => {
+  await act(async () => root.render(<Harness />));
+  document.querySelector<HTMLButtonElement>('[data-grid-index="0"]')!.focus();
+  await press('PageDown'); expect(document.activeElement?.textContent).toBe(files[12].path);
+  await press('PageUp'); expect(document.activeElement?.textContent).toBe(files[0].path);
+  for (const modifiers of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }]) {
+    await press('End', modifiers); expect(document.activeElement?.textContent).toBe(files[0].path);
+  }
+  await act(async () => { width = 1200; resize(); });
+  await press('ArrowDown'); expect(document.activeElement?.textContent).toBe(files[6].path);
+});
+
+test('手动滚动使当前照片卸载后，重新聚焦网格会恢复当前照片和唯一 Tab 入口', async () => {
+  await act(async () => root.render(<Harness />));
+  await scrollDeep();
+  const grid = document.querySelector<HTMLElement>('.media-grid')!;
+  expect(grid.tabIndex).toBe(0);
+  await act(async () => grid.focus());
+  expect(document.activeElement?.textContent).toBe(files[0].path);
+  expect(grid.tabIndex).toBe(-1);
+  expect(document.querySelectorAll('button[tabindex="0"]')).toHaveLength(1);
 });

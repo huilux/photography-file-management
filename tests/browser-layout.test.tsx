@@ -39,6 +39,7 @@ afterEach(async () => { await act(async () => root.unmount()); document.body.rep
 
 test('素材浏览收起路径行、调整目录栏，并使用共用紧凑预览', async () => {
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  expect(document.querySelector('.thumbnail-size input')?.getAttribute('aria-label')).toBe('缩略图大小');
   const details = document.querySelector<HTMLDetailsElement>('.browser-current-path')!;
   expect(details.open).toBe(false);
   await act(async () => details.querySelector('summary')!.click());
@@ -189,4 +190,52 @@ test('全部元数据长键名单独换行，字段搜索不改变素材筛选�
   await act(async () => document.querySelectorAll<HTMLButtonElement>('.media-card')[1].click());
   expect(document.querySelector<HTMLInputElement>('[aria-label="搜索当前文件元数据"]')?.value).toBe('');
   expect(document.querySelector('.media-inspector')?.textContent).toContain('Fujifilm');
+});
+
+test('文件夹栏与检查器可独立收起，展开后保留目录树、当前照片及读取观察', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.media-card')[1].click());
+  const tree = document.querySelector<HTMLElement>('#browser-folder-rail')!;
+  const reads = vi.mocked(window.photography.listDirectory).mock.calls.length;
+  const click = async (label: string) => act(async () => document.querySelector<HTMLButtonElement>(`.browser-toolbar [aria-label="${label}"]`)!.click());
+  await click('收起文件夹栏');
+  expect(getComputedStyle(tree).display).toBe('none');
+  expect(document.querySelector('.media-inspector__title strong')?.textContent).toBe('1.jpg');
+  await click('收起检查器');
+  expect(document.querySelector('.media-inspector')).toBeNull();
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('1.jpg');
+  await click('展开文件夹栏'); await click('展开检查器');
+  expect(document.querySelector('#browser-folder-rail')).toBe(tree);
+  expect(getComputedStyle(tree).display).not.toBe('none');
+  expect(document.querySelector('.media-inspector__title strong')?.textContent).toBe('1.jpg');
+  expect(window.photography.listDirectory).toHaveBeenCalledTimes(reads);
+});
+
+test.each(['Enter', ' '])('网格按 %j 打开大图，关闭后聚焦当前查看照片并可继续选片', async key => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  const card = document.querySelector<HTMLButtonElement>('.media-card')!;
+  await act(async () => { card.focus(); card.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+  expect(document.querySelector('.file-preview-dialog')).not.toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="下一项"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')!.click());
+  await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+  expect(document.activeElement).toBe(document.querySelector('.media-card.is-selected'));
+  expect(document.activeElement?.textContent).toContain('1.jpg');
+  expect(document.querySelector('.browser-statusbar')?.textContent).toContain('当前第 2 / 2 项');
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })));
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('0.jpg');
+});
+
+test('对比选择条使用主进程支持的缩略图尺寸并能直接移除照片', async () => {
+  vi.mocked(window.photography.getThumbnail).mockImplementation(async (_path, size) => {
+    if (size !== undefined && size < 96) throw new Error('size：Invalid input');
+    return { dataUrl: 'data:image/jpeg;base64,FIXTURE', width: 40, height: 30, source: 'cache' };
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(e => e.textContent === '挑选照片对比')!.click());
+  await act(async () => document.querySelectorAll<HTMLButtonElement>('.media-card').forEach(e => e.click()));
+  expect(document.querySelectorAll('img.comparison-chip__thumbnail')).toHaveLength(2);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="移除对比照片 0.jpg"]')!.click());
+  expect(document.querySelectorAll('img.comparison-chip__thumbnail')).toHaveLength(1);
+  expect(document.querySelector('.browser-comparison-tools')?.textContent).toContain('已选 1 / 4');
 });

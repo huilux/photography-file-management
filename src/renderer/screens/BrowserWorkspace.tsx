@@ -8,6 +8,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   SlidersHorizontal,
@@ -70,6 +72,10 @@ import {
 } from '../lib/format';
 
 type KindFilter = 'all' | 'image' | 'raw' | 'video' | 'other';
+const kindFilters: Array<{ value: KindFilter; label: string }> = [
+  { value: 'all', label: '全部' }, { value: 'image', label: '图片' },
+  { value: 'raw', label: 'RAW' }, { value: 'video', label: '视频' }, { value: 'other', label: '其他' },
+];
 
 function isWithinBrowserRoot(directory: string, root: string): boolean {
   if (!root) return true;
@@ -187,6 +193,7 @@ export function BrowserWorkspace({
   };
   const [metadataExpanded, setMetadataExpanded] = useState(false);
   const [showInspector, setShowInspector] = useState(true);
+  const [showFolders, setShowFolders] = useState(true);
   const [headingHost, setHeadingHost] = useState<HTMLElement | null>(null);
   useEffect(() => { setHeadingHost(document.getElementById('browser-heading-tools')); }, []);
   const [treeWidth, setTreeWidth] = useState(() => window.innerWidth <= 1320 ? 196 : 216);
@@ -558,6 +565,14 @@ export function BrowserWorkspace({
     setMetadataAttempt((current) => current + 1);
   }
 
+  function closePreview() {
+    setPreviewPath('');
+    requestAnimationFrame(() => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      (gridRef.current ?? searchInputRef.current)?.focus({ preventScroll: true });
+    });
+  }
+
   useEffect(() => {
     if (sortField !== 'captureTime' || !listing) {
       setCaptureLoading(false); captureBusy.current = false; captureRetry.current = null;
@@ -722,18 +737,25 @@ export function BrowserWorkspace({
     }
   }
 
-  const visibleFiles = useMemo(() => {
+  const matchingFiles = useMemo(() => {
     if (!listing) return [];
     const query = search.trim().toLocaleLowerCase('zh-CN');
     const metadataFilterQuery = metadataQuery.trim().toLocaleLowerCase('zh-CN');
     const matchingPaths = metadataFilter?.listing === listing && metadataFilter.query === metadataFilterQuery
       ? metadataFilter.paths : null;
-    const filtered = listing.files.filter(
+    return listing.files.filter(
       (file) =>
-        (kindFilter === 'all' || file.kind === kindFilter) &&
         (!query || file.name.toLocaleLowerCase('zh-CN').includes(query)) &&
         (!matchingPaths || matchingPaths.has(file.path)),
     );
+  }, [listing, metadataFilter, metadataQuery, search]);
+  const kindCounts = useMemo(() => {
+    const counts = { all: matchingFiles.length, image: 0, raw: 0, video: 0, other: 0 };
+    for (const file of matchingFiles) if (file.kind !== 'sidecar') counts[file.kind] += 1;
+    return counts;
+  }, [matchingFiles]);
+  const visibleFiles = useMemo(() => {
+    const filtered = kindFilter === 'all' ? matchingFiles : matchingFiles.filter(file => file.kind === kindFilter);
     const direction = sortDirection === 'asc' ? 1 : -1;
     return [...filtered].sort((left, right) => {
       if (sortField === 'modifiedTime') {
@@ -745,7 +767,7 @@ export function BrowserWorkspace({
       }
       return naturalCollator.compare(left.name, right.name) * direction;
     });
-  }, [captureTimes, kindFilter, listing, metadataFilter, metadataQuery, search, sortDirection, sortField]);
+  }, [captureTimes, kindFilter, matchingFiles, sortDirection, sortField]);
 
   const metadataFilterQuery = metadataQuery.trim().toLocaleLowerCase('zh-CN');
   const metadataFilterPending = Boolean(metadataFilterQuery) && (
@@ -783,6 +805,7 @@ export function BrowserWorkspace({
   const directoryName = currentDirectory.split('/').filter(Boolean).at(-1) || '/';
   const viewTools = <div className="browser-view-tools"><Button tone="quiet" aria-pressed={compareMode} onClick={() => setCompareMode(value => !value)}><Columns2 size={15} />{compareMode ? '结束挑选照片' : '挑选照片对比'}</Button><IconButton label="延时素材体检" disabled={!listing || loading} onClick={() => setShowTimelapseAudit(true)}><Film size={17} /></IconButton></div>;
   const clearFilters = () => { setSearch(''); setKindFilter('all'); setMetadataQuery(''); searchInputRef.current?.focus(); };
+  const hasFilters = Boolean(search.trim() || kindFilter !== 'all' || metadataQuery.trim());
 
   return (
     <>
@@ -814,16 +837,9 @@ export function BrowserWorkspace({
             <input ref={searchInputRef} aria-label="搜索当前目录" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索当前目录" />
             {search ? <button type="button" className="search-field__clear" aria-label="清除文件名搜索" onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}><X size={14} /></button> : null}
           </div>
-          <select value={kindFilter} onChange={(event) => setKindFilter(event.target.value as KindFilter)} aria-label="文件类型">
-            <option value="all">全部类型</option>
-            <option value="image">普通图片</option>
-            <option value="raw">RAW</option>
-            <option value="video">视频</option>
-            <option value="other">其他文件</option>
-          </select>
           <Button tone="quiet" className="browser-filter-toggle" aria-expanded={metadataExpanded} aria-controls="browser-metadata-filter" onClick={() => { setMetadataExpanded(value => !value); if (!metadataExpanded) requestAnimationFrame(() => metadataInputRef.current?.focus()); }}><SlidersHorizontal size={15} />元数据筛选{metadataQuery.trim() ? <span className="browser-filter-active" title={metadataQuery}>1</span> : null}</Button>
           <span className="browser-toolbar-spacer" />
-          <select
+          <label className="browser-sort"><span>排序</span><select
             value={sortField}
             onChange={(event) => void changeSort(event.target.value as BrowserSortField, sortDirection)}
             aria-label="排序字段"
@@ -831,7 +847,7 @@ export function BrowserWorkspace({
             <option value="name">文件名</option>
             <option value="captureTime">拍摄时间</option>
             <option value="modifiedTime">修改时间</option>
-          </select>
+          </select></label>
           <IconButton
             label={sortDirection === 'asc' ? '当前升序，点击改为降序' : '当前降序，点击改为升序'}
             onClick={() => void changeSort(sortField, sortDirection === 'asc' ? 'desc' : 'asc')}
@@ -840,9 +856,12 @@ export function BrowserWorkspace({
           </IconButton>
           <label className="thumbnail-size">
             <span>缩略图</span>
-            <input type="range" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
+            <input type="range" aria-label="缩略图大小" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
           </label>
+          <div className="browser-panel-tools" role="group" aria-label="浏览面板">
+          <IconButton label={showFolders ? '收起文件夹栏' : '展开文件夹栏'} aria-expanded={showFolders} aria-controls="browser-folder-rail" onClick={() => setShowFolders(value => !value)}>{showFolders ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</IconButton>
           <IconButton label={showInspector ? '收起检查器' : '展开检查器'} aria-pressed={showInspector} onClick={() => setShowInspector(value => !value)}>{showInspector ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</IconButton>
+          </div>
           {headingHost ? createPortal(viewTools, headingHost) : viewTools}
         </div>
         <div id="browser-metadata-filter" className="browser-metadata-filter search-field" hidden={!metadataExpanded}>
@@ -851,6 +870,13 @@ export function BrowserWorkspace({
           {metadataQuery ? <button type="button" className="search-field__clear" aria-label="清除元数据筛选" onClick={() => { setMetadataQuery(''); metadataInputRef.current?.focus(); }}><X size={14} /></button> : null}
           <small>读取完成后一次性更新</small>
         </div>
+        {hasFilters ? <div className="browser-active-filters" role="group" aria-label="当前筛选条件">
+          <span>当前筛选</span>
+          {search.trim() ? <button type="button" title={search} aria-label={`移除文件名筛选 ${search.trim()}`} onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}><span>文件名：{search.trim()}</span><X size={13} aria-hidden="true" /></button> : null}
+          {kindFilter !== 'all' ? <button type="button" aria-label="移除文件类型筛选" onClick={() => { setKindFilter('all'); searchInputRef.current?.focus(); }}><span>类型：{kindFilters.find(item => item.value === kindFilter)?.label}</span><X size={13} aria-hidden="true" /></button> : null}
+          {metadataQuery.trim() ? <button type="button" title={metadataQuery} aria-label={`移除元数据筛选 ${metadataQuery.trim()}`} onClick={() => { setMetadataQuery(''); searchInputRef.current?.focus(); }}><span>元数据：{metadataQuery.trim()}</span><X size={13} aria-hidden="true" /></button> : null}
+          <Button tone="quiet" onClick={clearFilters}>清除全部筛选</Button>
+        </div> : null}
       </div>
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
@@ -884,12 +910,12 @@ export function BrowserWorkspace({
 
       {compareMode || compareFiles.length ? <div className="browser-comparison-tools">
         <strong>已选 {compareFiles.length} / 4</strong><span>可跨目录挑选</span>
-        <div className="browser-comparison-queue">{compareFiles.map((file, index) => <button className="comparison-chip" key={file.path} title={file.path} aria-label={`移除对比照片 ${file.name}`} onClick={() => setCompareFiles(current => current.filter(item => item.path !== file.path))}><span>{index + 1} · {file.name}</span><X size={13} /></button>)}</div>
+        <div className="browser-comparison-queue">{compareFiles.map((file, index) => <button className="comparison-chip" key={file.path} title={file.path} aria-label={`移除对比照片 ${file.name}`} onClick={() => setCompareFiles(current => current.filter(item => item.path !== file.path))}><Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={128} alt="" className="comparison-chip__thumbnail" /><span>{index + 1} · {file.name}</span><X size={13} aria-hidden="true" /></button>)}</div>
         <Button tone="quiet" disabled={!compareFiles.length} onClick={() => { setCompareFiles([]); setCompareNotice(''); }}>清空对比选择</Button>
         <Button tone="primary" disabled={compareFiles.length < 2} onClick={() => setComparing(true)}>开始对比</Button>
       </div> : null}
       {compareNotice ? <div className="browser-compare-notice" role="status">{compareNotice}</div> : null}
-      <div ref={layoutRef} className={`browser-layout ${showInspector ? '' : 'browser-layout--no-inspector'}`} style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}>
+      <div ref={layoutRef} className={`browser-layout ${showInspector ? '' : 'browser-layout--no-inspector'} ${showFolders ? '' : 'browser-layout--no-folders'}`} style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}>
         <BrowserDirectoryTree root={root} listing={listing} sidecarExtensions={preferences.sidecarExtensions} onNavigate={directory => { if (directory !== listing?.directory) void loadDirectory(directory); }} />
 
         <div
@@ -928,9 +954,11 @@ export function BrowserWorkspace({
 
         <section className="media-grid-wrap">
           <div className="media-grid-heading">
-            <span>{metadataFilterPending ? `正在按元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : `${visibleFiles.length} 个素材`}</span>
-            <small>{compareMode ? '照片与 RAW · 最多 4 张' : '单击查看 · 双击大图'}</small>
+            <div className="browser-kind-filters" role="group" aria-label="文件类型">
+              {kindFilters.map(({ value, label }) => <button key={value} type="button" data-kind={value} aria-pressed={kindFilter === value} onClick={() => setKindFilter(value)}><span>{label}</span><small>{metadataFilterPending ? '…' : kindCounts[value]}</small></button>)}
+            </div>
           </div>
+          <div className="browser-result-summary"><span role="status">{metadataFilterPending ? `正在按元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : `${visibleFiles.length} 个素材`}</span><small>{compareMode ? '照片与 RAW · 最多 4 张' : '仅当前目录 · 不含子文件夹'}</small></div>
           {loading ? (
             <div className="browser-grid-loading"><Spinner label="正在读取目录" /><div className="browser-grid-skeleton" aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <div key={index} />)}</div></div>
           ) : metadataFilterPending ? (
@@ -944,16 +972,18 @@ export function BrowserWorkspace({
                 : '当前筛选下没有素材'
             }{listing?.files.length && (search || kindFilter !== 'all' || metadataQuery) ? <Button onClick={clearFilters}>清除筛选</Button> : null}</div>
           ) : (
-            <VirtualMediaGrid files={visibleFiles} thumbSize={thumbSize} gridRef={gridRef}
-              renderFile={(file) => (
+            <VirtualMediaGrid files={visibleFiles} thumbSize={thumbSize} gridRef={gridRef} selectedPath={selectedPath} onSelect={setSelectedPath}
+              renderFile={(file, index) => (
                 <button
                   key={file.path}
+                  data-grid-index={index}
+                  tabIndex={selectedPath === file.path ? 0 : -1}
                   className={`media-card ${selectedPath === file.path ? 'is-selected' : ''} ${compareFiles.some(item => item.path === file.path) ? 'is-compare-selected' : ''}`}
                   aria-pressed={compareMode ? compareFiles.some(item => item.path === file.path) : selectedPath === file.path}
                   onClick={() => compareMode ? toggleCompareFile(file) : setSelectedPath(file.path)}
                   onDoubleClick={() => { if (!compareMode) setPreviewPath(file.path); }}
                   onKeyDown={(event) => {
-                    if (event.key !== 'Enter') return;
+                    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== 'Enter' && (event.key !== ' ' || compareMode))) return;
                     event.preventDefault();
                     if (compareMode) toggleCompareFile(file);
                     else { setSelectedPath(file.path); setPreviewPath(file.path); }
@@ -1029,9 +1059,9 @@ export function BrowserWorkspace({
         </aside> : null}
       </div>
       <footer className="browser-statusbar" aria-label="浏览状态">
-        <span><ShieldCheck size={13} />只读浏览</span><span>{visibleFiles.length} / {listing?.files.length ?? 0} 个素材</span><span>{compareMode ? `对比已选 ${compareFiles.length} 张` : `当前查看 ${selected ? 1 : 0} 项`}</span>
+        <span><ShieldCheck size={13} />只读浏览</span><span>{visibleFiles.length} / {listing?.files.length ?? 0} 个素材</span><span>{compareMode ? `对比已选 ${compareFiles.length} 张` : selected ? `当前第 ${visibleFiles.findIndex(file => file.path === selectedPath) + 1} / ${visibleFiles.length} 项` : '未选择素材'}</span>
         <span className="browser-statusbar__task" role="status">{loading ? '正在读取目录' : metadataFilterPending ? `元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : captureLoading ? '正在读取拍摄时间' : listing?.warnings.length ? '目录读取不完整' : error ? '目录状态需检查' : '目录已读取'}</span>
-        <span className="browser-statusbar__keys"><kbd>Enter</kbd> 大图 <kbd>Esc</kbd> 返回</span>
+        <span className="browser-statusbar__keys"><kbd>↑↓←→</kbd> 选片 <kbd>空格</kbd> 大图</span>
       </footer>
       {copiedPath ? <span className="browser-copy-feedback" role="status">已复制完整路径</span> : null}
 
@@ -1042,7 +1072,7 @@ export function BrowserWorkspace({
           files={visibleFiles}
           initialPath={previewPath}
           onSelect={(file) => setSelectedPath(file.path)}
-          onClose={() => setPreviewPath('')}
+          onClose={closePreview}
           onMetadataRead={receivePreviewMetadata}
         />
       ) : null}

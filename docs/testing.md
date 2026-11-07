@@ -74,7 +74,8 @@ npm test
 | 路径与外部应用 | 完整路径/明确对象/复制反馈及焦点；应用枚举的大小上限、FIFO 拒绝及普通配置链接、参数数组启动、拒绝未枚举应用、按后缀关联、失败原位重读、底层隔离和旧窗口打开结果不影响新窗口。 | [path-picker](../tests/path-picker.test.tsx)、[open-with](../tests/open-with.test.ts)、[open-with-dialog](../tests/open-with-dialog.test.tsx) |
 | 清理停止与进度 | 主框架任务归属、取消/导航/退出保留完成前缀和释放监听；目录检查/字节比较中停止、主体清理后附属完成、后续组保留与可重试、停止同时系统失败仍报告、停止请求失败可重试及未处理勾选保留。 | [cleanup-tasks](../tests/cleanup-tasks.test.ts)、[reconcile-delete](../tests/reconcile-delete.test.ts)、[duplicate-service](../tests/duplicate-service.test.ts)、[reconcile-ipc](../tests/reconcile-ipc.test.ts)、[reconcile-workspace](../tests/reconcile-workspace.test.tsx)、[duplicates-workspace](../tests/duplicates-workspace.test.tsx) |
 | 计划与清理确认分页 | 万项导入/归类计划挂载有界、问题/来源/原位分页、筛选和数据变化重置、页外冲突仍阻止、确认全范围及取消初始焦点。 | [plan-pagination](../tests/plan-pagination.test.tsx)、[classification-workspace](../tests/classification-workspace.test.tsx)、[reconcile-workspace](../tests/reconcile-workspace.test.tsx)、[duplicates-workspace](../tests/duplicates-workspace.test.tsx) |
-| 大目录与重排 | 万张网格和胶片条挂载有界、排序有界派发；密度/窗口/检查器改变保持顶部锚点，结果集合变化重置；合成两万项导入索引/批次/虚拟行与固定流缓冲。 | [browser-performance](../tests/browser-performance.test.tsx)、[virtual-media-grid-viewport](../tests/virtual-media-grid-viewport.test.tsx)、[import-performance](../tests/import-performance.test.ts) |
+| 大目录与重排 | 万张网格和胶片条挂载有界、排序有界派发；密度/窗口/面板改变保持顶部锚点，结果集合变化重置；网格方向键/翻页/首尾跨虚拟行时保持焦点和挂载有界；合成两万项导入索引/批次/虚拟行与固定流缓冲。 | [browser-performance](../tests/browser-performance.test.tsx)、[virtual-media-grid-viewport](../tests/virtual-media-grid-viewport.test.tsx)、[import-performance](../tests/import-performance.test.ts) |
+| 浏览筛选与面板 | 组合条件下格式计数、零结果仍可切换、隐藏元数据输入仍显示活动条件、分别/全部清除及焦点；两侧面板独立收起保留树和照片，大图关闭回到当前选片。 | [browser-filter-controls](../tests/browser-filter-controls.test.tsx)、[browser-layout](../tests/browser-layout.test.tsx)、[browser-metadata-filter](../tests/browser-metadata-filter.test.tsx) |
 
 ## 故障注入与证据边界
 

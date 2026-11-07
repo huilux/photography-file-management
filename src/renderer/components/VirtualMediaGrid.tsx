@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
 /** Fixed-height rows keep rendering proportional to the viewport, not the directory. */
-export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize, gridRef, renderFile }: {
+export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize, gridRef, selectedPath, onSelect, renderFile }: {
   files: T[];
   thumbSize: number;
   gridRef: RefObject<HTMLDivElement | null>;
-  renderFile: (file: T) => ReactNode;
+  selectedPath: string;
+  onSelect: (path: string) => void;
+  renderFile: (file: T, index: number) => ReactNode;
 }) {
   const [viewport, setViewport] = useState({ width: 760, height: 640 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -20,6 +22,27 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
   const top = Math.min(scrollTop, maxScrollTop);
   const firstRow = Math.max(0, Math.floor(top / rowHeight) - 1);
   const lastRow = Math.min(rowCount, Math.ceil((top + viewport.height) / rowHeight) + 1);
+  const selectedIndex = files.findIndex(file => file.path === selectedPath);
+  const selectedMounted = selectedIndex >= firstRow * columns && selectedIndex < lastRow * columns;
+  const pendingFocus = useRef<{ files: T[]; index: number } | null>(null);
+
+  function navigate(index: number) {
+    const element = gridRef.current;
+    if (!element || !files.length) return;
+    index = Math.max(0, Math.min(files.length - 1, index));
+    pendingFocus.current = { files, index };
+    onSelect(files[index].path);
+    const rowTop = Math.floor(index / columns) * rowHeight + 11;
+    const rowBottom = rowTop + rowHeight - 10;
+    const nextTop = Math.min(maxScrollTop, Math.max(0, rowTop < element.scrollTop
+      ? rowTop : rowBottom > element.scrollTop + viewport.height ? rowBottom - viewport.height : element.scrollTop));
+    element.scrollTop = nextTop;
+    programmaticScroll.current = nextTop;
+    scrollAnchor.current = { index: Math.floor(nextTop / rowHeight) * columns, rowOffset: nextTop % rowHeight };
+    setScrollTop(nextTop);
+    const card = element.querySelector<HTMLButtonElement>(`[data-grid-index="${index}"]`);
+    if (card) { pendingFocus.current = null; card.focus({ preventScroll: true }); }
+  }
 
   useLayoutEffect(() => {
     const element = gridRef.current;
@@ -53,7 +76,29 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     setScrollTop(element.scrollTop);
   }, [files, columns, rowHeight, viewport.height, maxScrollTop, gridRef]);
 
+  useLayoutEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending) return;
+    if (pending.files !== files) { pendingFocus.current = null; return; }
+    const card = gridRef.current?.querySelector<HTMLButtonElement>(`[data-grid-index="${pending.index}"]`);
+    if (card) { pendingFocus.current = null; card.focus({ preventScroll: true }); }
+  }, [files, selectedPath, firstRow, lastRow, gridRef]);
+
   return <div className="media-grid media-grid--virtual" ref={gridRef}
+    role="group" aria-label="素材缩略图" tabIndex={selectedMounted ? -1 : 0}
+    onFocus={event => { if (event.target === event.currentTarget) navigate(selectedIndex < 0 ? Math.floor(top / rowHeight) * columns : selectedIndex); }}
+    onKeyDown={event => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const page = Math.max(1, Math.floor(viewport.height / rowHeight)) * columns;
+      const index = Math.max(0, selectedIndex);
+      const destinations: Record<string, number> = {
+        ArrowLeft: index - 1, ArrowRight: index + 1, ArrowUp: index - columns, ArrowDown: index + columns,
+        Home: 0, End: files.length - 1, PageUp: index - page, PageDown: index + page,
+      };
+      if (!(event.key in destinations)) return;
+      event.preventDefault();
+      navigate(destinations[event.key]);
+    }}
     onScroll={(event) => {
       const nextTop = event.currentTarget.scrollTop;
       if (nextTop !== programmaticScroll.current) {
@@ -69,7 +114,7 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
           top: row * rowHeight, height: rowHeight - 10,
           gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
         }}>
-          {files.slice(row * columns, (row + 1) * columns).map((file) => renderFile(file))}
+          {files.slice(row * columns, (row + 1) * columns).map((file, offset) => renderFile(file, row * columns + offset))}
         </div>;
       })}
     </div>

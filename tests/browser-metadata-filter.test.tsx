@@ -47,7 +47,7 @@ test('元数据筛选只显示当前目录匹配的素材，清除筛选恢复�
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect([...document.querySelectorAll('.media-card strong')].map((item) => item.textContent)).toEqual(['two.jpg']);
-  expect(document.querySelector('.media-grid-heading')?.textContent).toContain('1 个素材');
+  expect(document.querySelector('.browser-result-summary')?.textContent).toContain('1 个素材');
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="清除元数据筛选"]')!.click());
   expect(document.activeElement).toBe(input);
   expect(document.querySelectorAll('.media-card')).toHaveLength(3);
@@ -110,7 +110,7 @@ test('元数据筛选显示当前目录的读取进度，清空查询后移除�
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '');
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  expect(document.body.textContent).not.toContain('1 / 3');
+  expect(document.querySelector('.browser-result-summary')?.textContent).not.toContain('1 / 3');
 });
 
 test('单个元数据读取失败不会中断筛选，并提示结果不完整', async () => {
