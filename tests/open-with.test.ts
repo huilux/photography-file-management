@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -29,6 +30,46 @@ test('应用分类和英文名可用于筛选', async () => {
   temporaryDirectories.push(directory);
   await fs.writeFile(path.join(directory, 'viewer.desktop'), '[Desktop Entry]\nType=Application\nName=Viewer\nName[zh_CN]=看图\nExec=viewer %f\nCategories=Graphics;Photography;\n');
   expect((await new DesktopApplications([directory]).list())[0]).toMatchObject({ categories: ['Graphics', 'Photography'], searchNames: ['Viewer', '看图'] });
+});
+
+test.each(['file', 'symlink'])('应用列表跳过超大桌面配置 %s，其他正常应用继续可用', async kind => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'photography-apps-')); temporaryDirectories.push(directory);
+  await fs.writeFile(path.join(directory, 'normal.desktop'), '[Desktop Entry]\nType=Application\nName=Normal\nExec=normal\n');
+  const oversized = path.join(directory, 'oversized.desktop');
+  await fs.writeFile(oversized, '[Desktop Entry]\nType=Application\nName=Oversized\nExec=oversized\n');
+  await fs.truncate(oversized, 1024 * 1024 + 1);
+  if (kind === 'symlink') {
+    const target = path.join(directory, 'oversized-data');
+    await fs.rename(oversized, target); await fs.symlink(target, oversized);
+  }
+  expect((await new DesktopApplications([directory]).list()).map(app => app.name)).toEqual(['Normal']);
+});
+
+test.runIf(process.platform === 'linux').each(['fifo', 'symlink-fifo'])('应用列表跳过 %s 且不把它作为启动候选', async kind => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'photography-apps-')); temporaryDirectories.push(directory);
+  const apps = path.join(directory, 'applications'); await fs.mkdir(apps);
+  await fs.writeFile(path.join(apps, 'normal.desktop'), '[Desktop Entry]\nType=Application\nName=Normal\nExec=normal\n');
+  const broken = path.join(apps, 'broken.desktop');
+  if (kind === 'fifo') execFileSync('mkfifo', [broken]);
+  else { const target = path.join(directory, 'pipe'); execFileSync('mkfifo', [target]); await fs.symlink(target, broken); }
+  const launch = vi.fn(), service = new DesktopApplications([apps], launch);
+  expect((await service.list()).map(app => app.name)).toEqual(['Normal']);
+  const photo = path.join(directory, 'photo.jpg'); await fs.writeFile(photo, 'photo');
+  await expect(service.open(photo, broken)).rejects.toThrow('所选应用已不可用');
+  expect(launch).not.toHaveBeenCalled();
+});
+
+test('普通桌面配置的符号链接仍可枚举并通过原应用标识启动', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'photography-apps-')); temporaryDirectories.push(directory);
+  const apps = path.join(directory, 'applications'); await fs.mkdir(apps);
+  const target = path.join(directory, 'viewer.desktop');
+  await fs.writeFile(target, '[Desktop Entry]\nType=Application\nName=Linked Viewer\nExec=viewer %f\n');
+  const entry = path.join(apps, 'viewer.desktop'); await fs.symlink(target, entry);
+  const photo = path.join(directory, 'photo.jpg'); await fs.writeFile(photo, 'photo');
+  const launch = vi.fn().mockResolvedValue(undefined), service = new DesktopApplications([apps], launch);
+  expect(await service.list()).toMatchObject([{ id: entry, name: 'Linked Viewer' }]);
+  await service.open(photo, entry);
+  expect(launch).toHaveBeenCalledWith('/usr/bin/gio', ['launch', entry, photo]);
 });
 
 test('启动器退出后立即返回，不等待继承输出流的应用退出', async () => {

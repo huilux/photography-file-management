@@ -39,6 +39,8 @@ fs.createReadStream = (target, options) => {
   return stream;
 };
 app.setPath('userData', userData);
+process.env.XDG_DATA_HOME = path.join(fixture, 'desktop-home');
+process.env.XDG_DATA_DIRS = path.join(fixture, 'desktop-system');
 app.commandLine.appendSwitch('disable-gpu');
 app.commandLine.appendSwitch('ozone-platform', 'x11');
 app.commandLine.appendSwitch('remote-debugging-port', process.env.PHOTO_QA_CDP_PORT || '9229');

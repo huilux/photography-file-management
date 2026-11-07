@@ -8,6 +8,19 @@ const importSource = path.join(fixture, 'import-source'), importDestination = pa
 const namedFixtures = Object.fromEntries(['reconcile-a','reconcile-b','classification','duplicates','mixed-media','import-empty-target'].map(name => [name,path.join(fixture,name)]));
 Object.assign(namedFixtures, { photos, 'import-source':importSource, 'import-destination':importDestination });
 for (const directory of [photos,userData,importSource,importDestination]) fs.mkdirSync(directory,{recursive:true});
+const desktopHome = path.join(fixture, 'desktop-home'), applications = path.join(desktopHome, 'applications');
+fs.mkdirSync(applications, { recursive: true });
+fs.mkdirSync(path.join(fixture, 'desktop-system'));
+const desktopEntry = name => `[Desktop Entry]\nType=Application\nName=${name}\nExec=/usr/bin/false %f\nCategories=Graphics;Photography;\n`;
+fs.writeFileSync(path.join(applications, 'viewer.desktop'), desktopEntry('合成图像查看器'));
+const linkedEntry = path.join(desktopHome, 'linked-entry');
+fs.writeFileSync(linkedEntry, desktopEntry('合成链接查看器'));
+fs.symlinkSync(linkedEntry, path.join(applications, 'linked.desktop'));
+const oversizedEntry = path.join(applications, 'oversized.desktop');
+fs.writeFileSync(oversizedEntry, desktopEntry('超大配置应用')); fs.truncateSync(oversizedEntry, 1024 * 1024 + 1);
+const pipe = path.join(desktopHome, 'pipe'); execFileSync('mkfifo', [pipe]);
+fs.symlinkSync(pipe, path.join(applications, 'linked-pipe.desktop'));
+execFileSync('mkfifo', [path.join(applications, 'blocked.desktop')]);
 (async () => {
   const source = process.env.PHOTO_QA_SAMPLE
     ? fs.readFileSync(process.env.PHOTO_QA_SAMPLE)

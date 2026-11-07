@@ -4,6 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import type { DesktopApplication } from '../../shared/contracts';
 import { assertRealFile } from './filesystem';
+import { readFileBuffer } from './file-content';
+
+const MAX_DESKTOP_ENTRY_BYTES = 1024 * 1024;
 
 /** GIO is a short-lived launcher. Its children must not keep IPC pending via pipes. */
 export function launchDesktopApplication(command: string, args: string[]): Promise<void> {
@@ -49,7 +52,8 @@ export class DesktopApplications {
         seen.add(name);
         try {
           const id = path.join(directory, name);
-          const content = await fs.readFile(id, 'utf8');
+          const resolved = await fs.realpath(id);
+          const content = (await readFileBuffer(resolved, MAX_DESKTOP_ENTRY_BYTES)).toString('utf8');
           const values = new Map<string, string>();
           let inEntry = false;
           for (const line of content.split(/\r?\n/u)) {
