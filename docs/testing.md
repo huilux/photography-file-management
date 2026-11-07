@@ -57,7 +57,7 @@ npm test
 | 范围 | 回归约束 | 测试入口 |
 | --- | --- | --- |
 | 浏览附属归属 | 完整名、RAW 优先、版本化 XMP、歧义不冒充唯一归属、属性读取失败降级、链接替换与取消、卡片/检查器分级及刷新替换。 | [browser-sidecars](../tests/browser-sidecars.test.ts)、[browser-sidecars-ui](../tests/browser-sidecars-ui.test.tsx) |
-| 浏览与目录树 | 根内导航、历史和刷新选择回退、空状态、请求乱序、绝对位置偏好；可见数量最多两项后台读取，名称/箭头/键盘各自语义、StrictMode 与刷新优先。 | [browser-layout](../tests/browser-layout.test.tsx)、[browser-navigation](../tests/browser-navigation.test.tsx)、[browser-preferences-validation](../tests/browser-preferences-validation.test.ts)、[browser-directory-tree](../tests/browser-directory-tree.test.tsx) |
+| 浏览与目录树 | 根内导航、历史和刷新选择回退、空状态、请求乱序、绝对位置偏好；可见数量最多两项后台读取，整行/箭头/键盘各自语义、双击与连续点击不反向收起、StrictMode 与刷新优先。 | [browser-layout](../tests/browser-layout.test.tsx)、[browser-navigation](../tests/browser-navigation.test.tsx)、[browser-preferences-validation](../tests/browser-preferences-validation.test.ts)、[browser-directory-tree](../tests/browser-directory-tree.test.tsx) |
 | 目录筛选 | 只匹配当前目录概要，批量完成统一提交、最多四项并发、查询变更停止后续派发、失败不冒充完整、清除保持焦点。 | [browser-metadata-filter](../tests/browser-metadata-filter.test.tsx) |
 | 元数据观察与显示 | 工具前后身份/ctime 核对，替换/移走/链接/工具失败；显示属性与图像观察一致，不修改原文件描述或计划、不引发重复读取。 | [metadata-file-observation](../tests/metadata-file-observation.test.ts)、[metadata-file-view](../tests/metadata-file-view.test.tsx)、[metadata-summary](../tests/metadata-summary.test.ts) |
 | 元数据统一调度 | 四项活跃读取、共享消费者与最后取消、排队取消不启动工具、显式刷新不复用旧任务、身份变化隔离、主框架取消和退出，以及浏览检查器/筛选消费者互不误取消。 | [metadata-service](../tests/metadata-service.test.ts)、[metadata-ipc](../tests/metadata-ipc.test.ts)、[metadata-retry](../tests/metadata-retry.test.tsx) |

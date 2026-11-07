@@ -180,7 +180,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 .folder-rail__heading strong {font-family:var(--display);font-size:12px;margin:0;}
 .folder-rail__heading>span {font-size:11px;color:var(--muted);white-space:nowrap;}
 .browser-tree-scroll {flex:1;min-height:0;overflow:auto;padding:10px 4px;}
-.browser-tree-node .folder-row {display:flex;gap:0;min-height:36px;padding:0 4px 0 calc(var(--tree-depth)*12px);border:0;border-radius:2px;}
+.browser-tree-node .folder-row {display:flex;gap:0;min-height:36px;padding:0 4px 0 calc(var(--tree-depth)*12px);border:0;border-radius:2px;cursor:pointer;}
 .browser-tree-node .folder-row.is-active {color:var(--text);background:var(--accent-soft);box-shadow:inset 2px 0 var(--accent);}
 .browser-tree-open,.browser-tree-toggle {display:flex;align-items:center;justify-content:center;height:36px;padding:0;background:none;color:inherit;border-radius:2px;}
 .browser-tree-toggle {width:22px;flex-shrink:0;}

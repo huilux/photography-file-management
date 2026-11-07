@@ -194,3 +194,45 @@ test('changing the tree root cancels old UUIDs and old responses cannot populate
   expect(document.querySelector('[aria-label="打开文件夹 old-grandchild"]')).toBeNull();
   expect(document.querySelector('[aria-label="打开文件夹 new-child"]')).not.toBeNull();
 });
+
+test.each([2, 3])('连续点击名称 %i 次始终进入并展开，不反向收起', async clicks => {
+  await act(async () => render());
+  const name = document.querySelector<HTMLButtonElement>('[aria-label="打开文件夹 child"]')!;
+  await act(async () => name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
+  await act(async () => render('/photos', listing('/photos/child', ['nested'], 2)));
+  await act(async () => {
+    name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    name.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+    if (clicks === 3) name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 3 }));
+  });
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).not.toBeNull();
+  expect(document.querySelector('[data-tree-path="/photos/child"]')?.getAttribute('aria-expanded')).toBe('true');
+  expect(document.querySelector('[aria-label="打开文件夹 child"]')?.getAttribute('aria-current')).toBe('location');
+});
+
+test('单击文件夹整行的空白也进入目录，箭头仍只控制展开', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', ['nested'], 2));
+  await act(async () => render());
+  const row = document.querySelector('[data-tree-path="/photos/child"] > .folder-row')!;
+  await act(async () => row.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(navigate).toHaveBeenCalledWith('/photos/child');
+  await act(async () => render('/photos', listing('/photos/child', ['nested'], 2)));
+  navigate.mockClear();
+  await click('收起文件夹 child');
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).toBeNull();
+  expect(navigate).not.toHaveBeenCalled();
+  await click('展开文件夹 child');
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).not.toBeNull();
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+test('没有子目录时，空箭头占位也属于可单击进入的整行', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', [], 2));
+  await act(async () => render());
+  await click('展开文件夹 child');
+  const slot = document.querySelector<HTMLElement>('[data-tree-path="/photos/child"] > .folder-row > .browser-tree-toggle')!;
+  await act(async () => slot.click());
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(navigate).toHaveBeenCalledWith('/photos/child');
+});
