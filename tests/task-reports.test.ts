@@ -94,11 +94,15 @@ test('history keeps ten reports including the just-saved report even after the c
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
   await f.reports.recordImport(plan, { status: 'completed', copied: 1, skipped: 0, failed: 0, issues: [], message: '完成', destinationRoot: f.destination }, new Date().toISOString());
   vi.setSystemTime(new Date('2020-01-01T00:00:00Z'));
-  const results = await Promise.all(Array.from({ length: 11 }, () => f.reports.recordImport(plan,
+  const results = await Promise.all(Array.from({ length: 10 }, () => f.reports.recordImport(plan,
     { status: 'blocked', copied: 0, skipped: 0, failed: 0, issues: [], message: '未开始', destinationRoot: f.destination }, new Date().toISOString())));
+  expect(results.every(result => result.reportId)).toBe(true);
+  // Concurrent source checks can finish out of invocation order.
+  const latest = await f.reports.recordImport(plan,
+    { status: 'blocked', copied: 0, skipped: 0, failed: 0, issues: [], message: '最后保存', destinationRoot: f.destination }, new Date().toISOString());
   const list = await f.reports.list();
   expect(list.reports).toHaveLength(10);
-  expect(list.reports.some(report => report.id === results.at(-1)?.reportId)).toBe(true);
+  expect(list.reports.some(report => report.id === latest.reportId)).toBe(true);
 });
 
 test('damaged and symlink reports are reported without losing readable history; exports obey write gates', async () => {
