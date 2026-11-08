@@ -2,13 +2,14 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
 
 /** Fixed-height rows keep rendering proportional to the viewport, not the directory. */
-export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize, gridRef, selectedPath, onSelect, renderFile }: {
+export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize, gridRef, selectedPath, onSelect, renderFile, preserveAnchorRevision = 0 }: {
   files: T[];
   thumbSize: number;
   gridRef: RefObject<HTMLDivElement | null>;
   selectedPath: string;
   onSelect: (path: string) => void;
   renderFile: (file: T, index: number) => ReactNode;
+  preserveAnchorRevision?: number;
 }) {
   const keyboardMode = useKeyboardMode();
   const navigationKey = useNavigationKey();
@@ -56,13 +57,13 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     observer.observe(element);
     return () => observer.disconnect();
   }, [gridRef]);
-  const previousLayout = useRef<{ files: T[]; columns: number; rowHeight: number } | null>(null);
+  const previousLayout = useRef<{ files: T[]; columns: number; rowHeight: number; revision: number } | null>(null);
   useLayoutEffect(() => {
     const element = gridRef.current;
     const previous = previousLayout.current;
-    previousLayout.current = { files, columns, rowHeight };
+    previousLayout.current = { files, columns, rowHeight, revision: preserveAnchorRevision };
     if (!element) return;
-    if (!previous || previous.files !== files) {
+    if (!previous || (previous.files !== files && previous.revision === preserveAnchorRevision)) {
       scrollAnchor.current = { index: 0, rowOffset: 0 };
       programmaticScroll.current = 0;
       element.scrollTop = 0;
@@ -71,13 +72,25 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     }
     // Reflow around the old top photo, rather than the old pixel offset.
     // This also keeps browsing context when changing thumbnail density.
-    const anchor = Math.min(Math.max(0, files.length - 1), scrollAnchor.current.index);
+    const oldPath = previous.files[scrollAnchor.current.index]?.path;
+    const retainedIndex = previous.files !== files ? files.findIndex(file => file.path === oldPath) : -1;
+    const anchor = Math.min(Math.max(0, files.length - 1), retainedIndex < 0 ? scrollAnchor.current.index : retainedIndex);
+    scrollAnchor.current.index = anchor;
     const rowOffset = Math.min(scrollAnchor.current.rowOffset, Math.max(0, rowHeight - 11));
     const nextTop = Math.min(maxScrollTop, Math.floor(anchor / columns) * rowHeight + rowOffset);
     element.scrollTop = nextTop;
+    const focused = element.querySelector<HTMLElement>('[data-grid-index]:focus');
+    if (focused) {
+      const card = focused.getBoundingClientRect(), bounds = element.getBoundingClientRect();
+      const delta = card.top < bounds.top ? card.top - bounds.top : Math.max(0, card.bottom - bounds.bottom);
+      if (delta) {
+        element.scrollTop += delta;
+        scrollAnchor.current = { index: Math.floor(element.scrollTop / rowHeight) * columns, rowOffset: element.scrollTop % rowHeight };
+      }
+    }
     programmaticScroll.current = element.scrollTop;
     setScrollTop(element.scrollTop);
-  }, [files, columns, rowHeight, viewport.height, maxScrollTop, gridRef]);
+  }, [files, columns, rowHeight, viewport.height, maxScrollTop, gridRef, preserveAnchorRevision]);
 
   useLayoutEffect(() => {
     const pending = pendingFocus.current;

@@ -14,7 +14,7 @@ export const taskFileLabels: Record<TaskFileStatus, string> = {
 };
 export const taskStatusLabels = { completed: '完成', stopped: '已停止', blocked: '未开始', failed: '未完整完成', 'rolled-back': '已回滚' };
 
-export const taskKindLabels = { import: '素材导入', classification: '导入归类', 'reconcile-cleanup': '对账清理', 'duplicate-cleanup': '重复清理' };
+export const taskKindLabels = { import: '素材导入', classification: '导入归类', 'reconcile-cleanup': '对账清理', 'duplicate-cleanup': '重复清理', 'browser-cleanup': '浏览清理' };
 
 export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const [report, setReport] = useState<TaskReport | null>(null);
@@ -36,7 +36,7 @@ export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => v
   const files = useMemo(() => report?.files.filter(file => filter === 'all' || file.status === filter) ?? [], [report, filter]);
   const pages = Math.max(1, Math.ceil(files.length / 100));
   const currentPage = Math.min(page, pages - 1);
-  const cleanup = report?.kind === 'reconcile-cleanup' || report?.kind === 'duplicate-cleanup';
+  const cleanup = report?.kind === 'reconcile-cleanup' || report?.kind === 'duplicate-cleanup' || report?.kind === 'browser-cleanup';
   async function exportReport() {
     setExporting(true); setError(''); setExported('');
     try { setExported(await window.photography.exportTaskReport(id) ?? ''); }
@@ -54,8 +54,8 @@ export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => v
         <div><h2>{taskKindLabels[report.kind]} · {taskStatusLabels[report.status]}</h2><p>{report.message}</p></div>
         <dl className="task-report-facts">
           <div><dt>开始</dt><dd>{formatDate(report.startedAt)}</dd></div><div><dt>结束</dt><dd>{formatDate(report.finishedAt)}</dd></div>
-          <div><dt>{report.kind === 'reconcile-cleanup' ? '目录 A' : cleanup ? '扫描目录' : '来源'}</dt><dd><code>{report.sourceRoot}</code></dd></div>
-          {report.kind !== 'duplicate-cleanup' ? <div><dt>{cleanup ? '目录 B' : '目标'}</dt><dd><code>{report.destinationRoot}</code></dd></div> : null}
+          <div><dt>{report.kind === 'reconcile-cleanup' ? '目录 A' : report.kind === 'browser-cleanup' ? '浏览起点' : cleanup ? '扫描目录' : '来源'}</dt><dd><code>{report.sourceRoot}</code></dd></div>
+          {report.kind !== 'duplicate-cleanup' ? <div><dt>{report.kind === 'browser-cleanup' ? '清理目录' : cleanup ? '目录 B' : '目标'}</dt><dd><code>{report.destinationRoot}</code></dd></div> : null}
           {cleanup ? <div><dt>清理方式</dt><dd>{report.deletionMode === 'permanent' ? '永久删除' : '系统回收站'}</dd></div> : null}
           {report.kind === 'import' ? <div><dt>新副本校验</dt><dd>{report.verification === 'sha256' ? 'SHA-256 完整内容校验' : '写入与大小校验'}</dd></div> : null}
         </dl>

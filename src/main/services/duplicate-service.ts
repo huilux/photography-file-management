@@ -133,6 +133,8 @@ export class DuplicateService {
     if (this.prepared?.scanId === scanId) this.prepared = null;
   }
 
+  invalidate(): void { this.prepared = null; this.active?.controller.abort(); }
+
   async trash(
     request: DuplicateTrashRequest,
     trashFile: (filePath: string) => Promise<void>,

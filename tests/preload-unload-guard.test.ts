@@ -12,7 +12,7 @@ import '../src/preload/index';
 
 beforeEach(() => electron.ipcRenderer.sendSync.mockReset());
 
-test.each<FileOperationOwner>(['classification', 'import', 'reconcile', 'duplicates', 'report'])('window unload is cancelled while the main process owns %s, then allowed after release', (owner) => {
+test.each<FileOperationOwner>(['classification', 'import', 'reconcile', 'duplicates', 'browser', 'report'])('window unload is cancelled while the main process owns %s, then allowed after release', (owner) => {
   const lock = new FileOperationLock();
   electron.ipcRenderer.sendSync.mockImplementation(() => lock.currentOwner === null);
   const release = lock.acquire(owner)!;
@@ -54,4 +54,16 @@ test('failed write requests release the lifecycle guard and read requests do not
   void api.getMetadata('/qa/read-only.jpg');
   const idle = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(idle);
   expect(idle.defaultPrevented).toBe(false);
+});
+
+
+test('browser trash preflight owns the unload guard before its lock and releases it after failure', async () => {
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls[0][1] as PhotographyApi;
+  let fail!: (error: Error) => void;
+  electron.ipcRenderer.invoke.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  electron.ipcRenderer.sendSync.mockImplementation((_channel, pending) => pending !== true);
+  const pending = api.executeBrowserTrash({ taskId: crypto.randomUUID(), planId: crypto.randomUUID() });
+  const busy = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(busy); expect(busy.defaultPrevented).toBe(true);
+  fail(new Error('changed')); await expect(pending).rejects.toThrow('changed');
+  const idle = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(idle); expect(idle.defaultPrevented).toBe(false);
 });

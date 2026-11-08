@@ -1,5 +1,7 @@
 import { registerDuplicateScan } from './duplicate-scan-ipc';
 import { registerImportScan } from './import-scan-ipc';
+import { registerBrowserTrash } from './browser-trash-ipc';
+import type { BrowserTrashService } from './services/browser-trash';
 import { FileTask } from './file-task';
 import { createCleanupTasks } from './cleanup-ipc';
 import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
@@ -50,6 +52,7 @@ export interface IpcServices {
   thumbnail: ThumbnailService;
   thumbnailCache: ThumbnailCache;
   taskReports: TaskReportStore;
+  browserTrash: BrowserTrashService;
   metadata?: MetadataService;
 }
 
@@ -60,6 +63,7 @@ export function registerIpcHandlers(
   const preparations = createPreparationTasks(getWindow);
   const metadata = services.metadata ?? createMetadataService();
   const cleanups = createCleanupTasks(getWindow);
+  const browserTrash = registerBrowserTrash(getWindow, services.browserTrash, preparations, cleanups, path => shell.trashItem(path));
   const fileTask = new FileTask();
   const sendFileProgress = (channel: string, progress: unknown) => {
     const window = getWindow();
@@ -150,15 +154,19 @@ export function registerIpcHandlers(
   let classificationSettingsRevision = 0;
   let classificationSettingsSaves = 0;
   ipcMain.handle(IPC.preferencesResetCorrupted, async () => {
-    const result = await services.preferences.resetCorrupted();
-    classificationSettingsRevision += 1;
-    services.classification.clearPreparedPlans();
-    services.reconcile.clearPreparedPlans();
-    services.importer.invalidatePlan();
-    return result;
+    const finish = browserTrash.beginSettingsChange();
+    try {
+      const result = await services.preferences.resetCorrupted();
+      classificationSettingsRevision += 1;
+      services.classification.clearPreparedPlans();
+      services.reconcile.clearPreparedPlans();
+      services.importer.invalidatePlan();
+      return result;
+    } finally { finish(); }
   });
   ipcMain.handle(IPC.preferencesUpdate, async (_event, raw: unknown) => {
     const patch = parseOrThrow(preferencesPatchSchema, raw) as PreferencesPatch;
+    const finishBrowserSettings = patch.sidecarExtensions || patch.browser?.root !== undefined ? browserTrash.beginSettingsChange() : undefined;
     const affectsClassification = Boolean(patch.sidecarExtensions || patch.classification && ('defaultRules' in patch.classification
       || 'keepEmptySourceFolders' in patch.classification
       || 'excludedExtensions' in patch.classification
@@ -172,7 +180,7 @@ export function registerIpcHandlers(
       if (patch.sidecarExtensions) services.reconcile.clearPreparedPlans();
       return await services.preferences.update(patch);
     }
-    finally { if (affectsClassification) classificationSettingsSaves -= 1; }
+    finally { if (affectsClassification) classificationSettingsSaves -= 1; finishBrowserSettings?.(); }
   });
 
   ipcMain.handle(IPC.directoryChoose, async (_event, raw: unknown) => {

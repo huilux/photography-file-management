@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, File, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, File, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
 import { formatBytes, formatDate } from '../lib/format';
@@ -8,7 +8,7 @@ import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
 import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
 import { modifiedShortcut, ownsPreviewKeys, previewCloseKey } from '../lib/preview-shortcuts';
-import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
+import { useKeyboardMode, useNavigationKey, useTrashKey } from '../lib/keyboard-mode';
 import { isTopViewer } from './ViewerDialog';
 import type { MetadataViewMode } from './MetadataFields';
 
@@ -24,6 +24,8 @@ export function FilePreviewDialog({
   toolbarAction,
   footer,
   onMetadataRead,
+  onRequestTrash,
+  suspended = false,
 }: {
   file: FileDescriptor;
   index: number;
@@ -35,9 +37,12 @@ export function FilePreviewDialog({
   toolbarAction?: ReactNode;
   footer?: ReactNode;
   onMetadataRead?: (metadata: MediaMetadata) => void;
+  onRequestTrash?: () => void;
+  suspended?: boolean;
 }) {
   const keyboardMode = useKeyboardMode();
   const navigationKey = useNavigationKey();
+  const trashKey = useTrashKey(Boolean(onRequestTrash) && !suspended);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
@@ -68,6 +73,7 @@ export function FilePreviewDialog({
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       if (!isTopViewer(dialogRef.current)) return;
+      if (trashKey(event)) { onRequestTrash?.(); return; }
       const blocked = modifiedShortcut(event);
       const key = navigationKey(event);
       if (blocked) return;
@@ -81,7 +87,7 @@ export function FilePreviewDialog({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose, onMove, index, total, keyboardMode, navigationKey]);
+  }, [onClose, onMove, index, total, keyboardMode, navigationKey, trashKey, onRequestTrash]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -144,10 +150,11 @@ export function FilePreviewDialog({
     <span tabIndex={0} aria-hidden="true" data-preview-focus-guard="start" onFocus={() => focusBoundary(true)} />
     <header className="file-preview-dialog__header">
       {navigation}{identity}{toolbarAction}
+      {onRequestTrash ? <IconButton label="移入回收站" title={keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）'} disabled={suspended} onClick={onRequestTrash}><Trash2 size={17} /></IconButton> : null}
       <IconButton label="关闭快速预览" title={keyboardMode === 'vim' ? '关闭预览（q / Esc）' : '关闭预览（Esc）'} onClick={onClose}><X size={19} /></IconButton>
     </header>
     <div className="file-preview-dialog__body">
-      {canPreview ? (
+      {suspended ? <div className="inline-empty" role="status">正在移入回收站…</div> : canPreview ? (
         <SingleFilePreview key={file.path} file={file} compact onMetadataRead={receiveMetadata} metadataMode={metadataMode} onMetadataModeChange={setMetadataMode} />
       ) : (
         <div className="file-preview__generic-layout">

@@ -13,7 +13,7 @@ const userData = path.join(fixture, 'userdata');
 const choices = [];
 const exportChoices = [];
 const importSource = path.join(fixture, 'import-source'), importDestination = path.join(fixture, 'import-destination');
-const namedFixtures = Object.fromEntries(['reconcile-a','reconcile-b','classification','duplicates','mixed-media','import-empty-target','task-source','task-target','task-classification','byte-scan'].map(name => [name,path.join(fixture,name)]));
+const namedFixtures = Object.fromEntries(['reconcile-a','reconcile-b','classification','duplicates','mixed-media','import-empty-target','task-source','task-target','task-classification','byte-scan','browser-trash'].map(name => [name,path.join(fixture,name)]));
 Object.assign(namedFixtures, { photos, 'import-source': importSource, 'import-destination': importDestination });
 fs.mkdirSync(photos); fs.mkdirSync(userData);
 fs.mkdirSync(importSource); fs.mkdirSync(importDestination);
@@ -49,6 +49,11 @@ app.on('browser-window-created', (_event, window) => window.webContents.setBackg
 (async () => {
   execFileSync('node', [path.join(__dirname, 'prepare-workbench-fixture.cjs'), fixture], { stdio: 'inherit' });
   for (const name of ['task-source', 'task-target', 'task-classification']) fs.mkdirSync(namedFixtures[name]);
+  fs.mkdirSync(namedFixtures['browser-trash']);
+  for (let index = 1; index <= 205; index++) fs.copyFileSync(path.join(photos, 'IMG_0000.JPG'), path.join(namedFixtures['browser-trash'], `shot-${String(index).padStart(3, '0')}.JPG`));
+  for (const name of ['ambiguous.JPG', 'ambiguous.PNG']) fs.copyFileSync(path.join(photos, 'IMG_0000.JPG'), path.join(namedFixtures['browser-trash'], name));
+  fs.writeFileSync(path.join(namedFixtures['browser-trash'], 'shot-001.RW2'), 'synthetic RAW');
+  for (const name of ['shot-001.JPG.xmp', 'shot-001.xmp', 'ambiguous.xmp']) fs.writeFileSync(path.join(namedFixtures['browser-trash'], name), `<xmp>${name}</xmp>`);
   const byteFolder = path.join(namedFixtures['byte-scan'], '很长的查重目录'.repeat(5));
   fs.mkdirSync(byteFolder, { recursive: true });
   for (let index = 0; index < 3; index++) fs.writeFileSync(path.join(byteFolder, `相同内容的大文件-${index}.JPG`), Buffer.alloc(2 * 1024 * 1024, 7));

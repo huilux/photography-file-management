@@ -245,6 +245,12 @@ const identitySchema = z.object({
   dev: z.number().nonnegative(),
 });
 
+export const browserTrashPlanSchema = z.object({
+  taskId: z.string().uuid(), root: absolutePathSchema, path: absolutePathSchema,
+  identity: identitySchema.strict(), ctimeMs: z.number().nonnegative(),
+}).strict();
+export const browserTrashExecuteSchema = z.object({ taskId: z.string().uuid(), planId: z.string().uuid() }).strict();
+
 export const videoPlaybackRequestSchema = z.object({
   path: absolutePathSchema,
   identity: identitySchema,

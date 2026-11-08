@@ -9,10 +9,10 @@ let width = 810;
 let height = 704;
 let resize!: () => void;
 const files = Array.from({ length: 10_000 }, (_, id) => ({ path: `/photos/${id}.jpg` }));
-function Harness({ size = 184, items = files }: { size?: number; items?: typeof files }) {
+function Harness({ size = 184, items = files, revision = 0 }: { size?: number; items?: typeof files; revision?: number }) {
   const ref = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(items[0]?.path ?? "");
-  return <VirtualMediaGrid files={items} thumbSize={size} gridRef={ref} selectedPath={selected} onSelect={setSelected} renderFile={(file, index) => <button key={file.path} data-grid-index={index} tabIndex={selected === file.path ? 0 : -1}>{file.path}</button>} />;
+  return <VirtualMediaGrid preserveAnchorRevision={revision} files={items} thumbSize={size} gridRef={ref} selectedPath={selected} onSelect={setSelected} renderFile={(file, index) => <button key={file.path} data-grid-index={index} tabIndex={selected === file.path ? 0 : -1}>{file.path}</button>} />;
 }
 function visibleTopRow() {
   const grid = document.querySelector<HTMLElement>('.media-grid')!;
@@ -153,4 +153,15 @@ test('手动滚动使当前照片卸载后，重新聚焦网格会恢复当前�
   expect(document.activeElement?.textContent).toBe(files[0].path);
   expect(grid.tabIndex).toBe(-1);
   expect(document.querySelectorAll('button[tabindex="0"]')).toHaveLength(1);
+});
+
+
+test('deletion keeps the old top photo while a later filter change resets the viewport', async () => {
+  await act(async () => root.render(<Harness />));
+  const anchor = await scrollDeep();
+  const remaining = files.slice(1);
+  await act(async () => root.render(<Harness items={remaining} revision={1} />));
+  expect(visibleTopRow()).toContain(anchor);
+  await act(async () => root.render(<Harness items={[...remaining].reverse()} revision={1} />));
+  expect(document.querySelector<HTMLElement>('.media-grid')!.scrollTop).toBe(0);
 });

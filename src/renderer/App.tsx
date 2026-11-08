@@ -111,7 +111,8 @@ export function App() {
   const [preferenceError, setPreferenceError] = useState('');
   const [importExecuting, setImportExecuting] = useState(false);
   const [classificationExecuting, setClassificationExecuting] = useState(false);
-  const fileOperationExecuting = importExecuting || classificationExecuting;
+  const [browserExecuting, setBrowserExecuting] = useState(false);
+  const fileOperationExecuting = importExecuting || classificationExecuting || browserExecuting;
   const workspaceChangeGeneration = useRef(0);
   const themeChangeGeneration = useRef(0);
   const [classificationHandoff, setClassificationHandoff] = useState<{
@@ -445,7 +446,7 @@ export function App() {
             ) : (
               <>
                 <span className="read-only-dot" />
-                <span><small>操作模式</small><strong>只读检查</strong></span>
+                <span><small>操作模式</small><strong>浏览与清理</strong></span>
               </>
             )}
           </div>
@@ -465,6 +466,7 @@ export function App() {
             <BrowserWorkspace
               preferences={preferences}
               setPreferences={setPreferences}
+              onExecutionStateChange={setBrowserExecuting}
             />
           ) : null}
           {activeWorkspace === 'import' ? (

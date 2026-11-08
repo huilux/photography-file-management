@@ -143,6 +143,32 @@ export interface ThumbnailResult {
   message?: string;
 }
 
+export interface BrowserTrashPlanRequest {
+  taskId: string;
+  root: string;
+  path: string;
+  identity: FileIdentity;
+  ctimeMs: number;
+}
+export interface BrowserTrashPlan {
+  id: string;
+  root: string;
+  directory: string;
+  file: FileDescriptor;
+  sidecars: FileDescriptor[];
+  retainedSidecars: FileDescriptor[];
+  affectsUndo: boolean;
+}
+export interface BrowserTrashResult {
+  removedPaths: string[];
+  failures: Array<{ path: string; reason: string }>;
+  stopped?: boolean;
+  reportId?: string;
+  reportError?: string;
+  listing?: DirectoryListing;
+  refreshError?: string;
+}
+
 export interface MetadataField {
   group: string;
   label: string;
@@ -614,7 +640,7 @@ export interface TaskReportFile {
 export interface TaskReport {
   version: 1;
   id: string;
-  kind: 'import' | 'classification' | 'reconcile-cleanup' | 'duplicate-cleanup';
+  kind: 'import' | 'classification' | 'reconcile-cleanup' | 'duplicate-cleanup' | 'browser-cleanup';
   deletionMode?: 'trash' | 'permanent';
   status: ImportExecutionResult['status'] | ClassificationExecutionResult['status'];
   startedAt: string;
@@ -742,6 +768,9 @@ export interface PhotographyApi {
   onCleanupProgress(listener: (progress: CleanupProgress) => void): () => void;
   reconcileDelete(request: ReconcileDeleteRequest): Promise<ReconcileDeleteResult>;
   listDirectory(directory: string, sidecarExtensions: string[], requestId?: string): Promise<DirectoryListing>;
+  prepareBrowserTrash(request: BrowserTrashPlanRequest): Promise<BrowserTrashPlan>;
+  executeBrowserTrash(request: { taskId: string; planId: string }): Promise<BrowserTrashResult>;
+  invalidateBrowserTrash(): Promise<void>;
   cancelThumbnail(requestId: string): Promise<void>;
   getThumbnail(path: string, size?: number, regenerate?: boolean, requestId?: string): Promise<ThumbnailResult>;
   getThumbnailCacheSummary(): Promise<ThumbnailCacheSummary>;

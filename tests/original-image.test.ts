@@ -60,3 +60,13 @@ test('bounds live leases and closes an active response when released', async () 
   const url = await service.open(source); const response = await service.respond(request(url)); service.release(url);
   await expect(response.text()).rejects.toThrow();
 });
+
+
+test('revoking a cleanup group releases only its media leases', async () => {
+  const other = path.join(root, 'other.JPG'); await fs.copyFile(file, other);
+  const affected = await service.open(source);
+  const retained = await service.open(descriptorFromStats(other, await fs.lstat(other)));
+  service.revokePaths(new Set([file]));
+  expect((await service.respond(request(affected))).status).toBe(410);
+  expect(await (await service.respond(request(retained))).text()).toBe('0123456789');
+});

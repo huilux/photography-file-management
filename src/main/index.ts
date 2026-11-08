@@ -12,6 +12,7 @@ import { createThumbnailCache } from './services/thumbnail-cache';
 import { createThumbnailQueue } from './services/thumbnail-queue';
 import { createThumbnailService } from './services/thumbnail';
 import { TaskReportStore } from './services/task-reports';
+import { BrowserTrashService } from './services/browser-trash';
 import { registerWindowUnloadGuard } from './window-unload-guard';
 import { VIDEO_SCHEME, VideoPlaybackService } from './services/video-playback';
 import { registerVideoPlayback, registerOriginalImage } from './video-playback-ipc';
@@ -153,14 +154,21 @@ if (primaryInstance) {
     const taskReports = new TaskReportStore(storageDirectory, fileOperationLock);
     const importService = new ImportService(storageDirectory, fileOperationLock, undefined, taskReports);
     const classificationService = new ClassificationService(storageDirectory, fileOperationLock, taskReports);
+    const preferences = new PreferencesStore(storageDirectory);
+    const reconcile = new ReconcileService(fileOperationLock, undefined, taskReports);
+    const duplicates = new DuplicateService(fileOperationLock, taskReports);
+    const browserTrash = new BrowserTrashService(fileOperationLock, taskReports, {
+      preferences: () => preferences.get(), undoImpact: paths => classificationService.getUndoImpact(paths),
+      beforeRemove: paths => { originalImages.revokePaths(paths); videoPlayback.revokePaths(paths); },
+      removed: () => { classificationService.clearPreparedPlans(); reconcile.clearPreparedPlans(); duplicates.invalidate(); importService.invalidatePlan(); },
+    });
     registerIpcHandlers(
       () => mainWindow,
       {
-        preferences: new PreferencesStore(storageDirectory),
+        preferences,
         classification: classificationService,
         importer: importService,
-        reconcile: new ReconcileService(fileOperationLock, undefined, taskReports),
-        duplicates: new DuplicateService(fileOperationLock, taskReports),
+        reconcile, duplicates, browserTrash,
         thumbnail: createThumbnailService({ cache: thumbnailCache, queue: thumbnailQueue }),
         thumbnailCache,
         taskReports,

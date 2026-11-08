@@ -51,3 +51,31 @@ export function useNavigationKey() {
     return event.key;
   }, [mode]);
 }
+
+/** Deletion shortcuts only request confirmation in the surface that owns the file. */
+export function useTrashKey(enabled = true) {
+  const mode = useKeyboardMode();
+  const prefix = useRef<{ time: number; target: EventTarget | null } | null>(null);
+  useEffect(() => {
+    const reset = () => { prefix.current = null; };
+    reset();
+    document.addEventListener('focusin', reset);
+    window.addEventListener('blur', reset);
+    return () => { document.removeEventListener('focusin', reset); window.removeEventListener('blur', reset); };
+  }, [enabled, mode]);
+  return useCallback((event: KeyEvent): boolean => {
+    if (!enabled || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.nativeEvent?.isComposing || ownsPreviewKeys(event.target)) {
+      prefix.current = null; return false;
+    }
+    const previous = prefix.current;
+    prefix.current = null;
+    if (event.key !== 'Delete' && !(mode === 'vim' && event.key === 'd')) return false;
+    event.preventDefault(); event.stopPropagation();
+    if (event.repeat) return false;
+    if (event.key === 'Delete') return true;
+    const now = Date.now();
+    if (previous?.target === event.target && now - previous.time < 1000) return true;
+    prefix.current = { time: now, target: event.target };
+    return false;
+  }, [enabled, mode]);
+}

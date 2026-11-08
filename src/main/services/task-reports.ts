@@ -17,7 +17,7 @@ const MAX_SUMMARY_BYTES = 256 * 1024;
 const idSchema = z.string().uuid();
 const reportPath = z.string().min(1).max(32768).refine(value => path.isAbsolute(value) && !value.includes('\0'));
 const reportFields = {
-  id: idSchema, kind: z.enum(['import', 'classification', 'reconcile-cleanup', 'duplicate-cleanup']),
+  id: idSchema, kind: z.enum(['import', 'classification', 'reconcile-cleanup', 'duplicate-cleanup', 'browser-cleanup']),
   deletionMode: z.enum(['trash', 'permanent']).optional(),
   status: z.enum(['completed', 'stopped', 'blocked', 'failed', 'rolled-back']),
   startedAt: z.string().datetime(), finishedAt: z.string().datetime(),
@@ -34,13 +34,13 @@ const reportSchema: z.ZodType<TaskReport> = z.object({
     size: z.number().nonnegative().optional(), verification: z.enum(['size', 'sha256', 'existing-identical']).optional(),
   }).strict()),
 }).strict().superRefine((report, context) => {
-  const cleanup = report.kind === 'reconcile-cleanup' || report.kind === 'duplicate-cleanup';
+  const cleanup = report.kind === 'reconcile-cleanup' || report.kind === 'duplicate-cleanup' || report.kind === 'browser-cleanup';
   if (cleanup ? !report.deletionMode || report.files.some(file => !file.role || file.target !== undefined)
     : report.files.some(file => !file.target) || report.deletionMode !== undefined) {
     context.addIssue({ code: 'custom', message: '任务报告文件字段与任务类型不符' });
   }
-  if (report.kind === 'duplicate-cleanup' && report.deletionMode !== 'trash') {
-    context.addIssue({ code: 'custom', message: '重复清理仅允许回收站方式' });
+  if ((report.kind === 'duplicate-cleanup' || report.kind === 'browser-cleanup') && report.deletionMode !== 'trash') {
+    context.addIssue({ code: 'custom', message: '浏览与重复清理仅允许回收站方式' });
   }
 });
 
@@ -210,7 +210,7 @@ export class TaskReportStore {
   }
 
   recordCleanup(
-    kind: 'reconcile-cleanup' | 'duplicate-cleanup', sourceRoot: string, destinationRoot: string,
+    kind: 'reconcile-cleanup' | 'duplicate-cleanup' | 'browser-cleanup', sourceRoot: string, destinationRoot: string,
     deletionMode: 'trash' | 'permanent', planned: Array<Pick<TaskReportFile, 'source' | 'size' | 'role'>>,
     result: { removedPaths: string[]; failures: Array<{ path: string; reason: string }>; stopped?: boolean }, startedAt: string,
   ) {

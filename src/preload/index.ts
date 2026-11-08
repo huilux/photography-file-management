@@ -48,6 +48,9 @@ const api: PhotographyApi = {
   reconcileDelete: (request) => invokeFileOperation(IPC.reconcileDelete, request),
   listDirectory: (directory, sidecarExtensions, requestId = crypto.randomUUID()) =>
     ipcRenderer.invoke(IPC.browserList, { directory, sidecarExtensions, requestId }),
+  prepareBrowserTrash: (request) => ipcRenderer.invoke(IPC.browserTrashPlan, request),
+  executeBrowserTrash: (request) => invokeFileOperation(IPC.browserTrashExecute, request),
+  invalidateBrowserTrash: () => ipcRenderer.invoke(IPC.browserTrashInvalidate),
   getThumbnail: (path, size = 480, regenerate = false, requestId) =>
     ipcRenderer.invoke(IPC.mediaThumbnail, { path, size, regenerate, requestId }),
   cancelThumbnail: (requestId) => ipcRenderer.invoke(IPC.mediaThumbnailCancel, requestId),

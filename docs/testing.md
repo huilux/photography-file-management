@@ -57,6 +57,7 @@ npm test
 
 | 范围 | 回归约束 | 测试入口 |
 | --- | --- | --- |
+| 浏览清理 | 一次性主框架授权、取消/重载/崩溃、目录/身份/ctime/归属/规则/撤销影响变化阻断；主体与附属失败、安全停止、回收站结果报告、卸载保护、浏览专属能力、快捷键保护、连续选片与筛选缓存、删除保留锚点。 | [browser-trash](../tests/browser-trash.test.ts)、[browser-trash-ipc](../tests/browser-trash-ipc.test.ts)、[browser-trash-ui](../tests/browser-trash-ui.test.tsx)、[virtual-media-grid-viewport](../tests/virtual-media-grid-viewport.test.tsx)、[preload-unload-guard](../tests/preload-unload-guard.test.ts) |
 | 浏览附属归属 | 完整名、RAW 优先、版本化 XMP、歧义不冒充唯一归属、属性读取失败降级、链接替换与取消、卡片/检查器分级及刷新替换。 | [browser-sidecars](../tests/browser-sidecars.test.ts)、[browser-sidecars-ui](../tests/browser-sidecars-ui.test.tsx) |
 | 浏览与目录树 | 根内导航、历史和刷新选择回退、空状态、请求乱序、绝对位置偏好；本层文件夹/文件双计数、素材/附属组成、零/未知/读取中/失败/不完整及长数字、最多两项后台读取；整行单击导航保留展开状态、双击切换展开、箭头事件独立、迟到导航不撤销收起、键盘与 StrictMode、刷新优先。 | [browser-layout](../tests/browser-layout.test.tsx)、[browser-navigation](../tests/browser-navigation.test.tsx)、[browser-preferences-validation](../tests/browser-preferences-validation.test.ts)、[browser-directory-tree](../tests/browser-directory-tree.test.tsx)、[browser-sidecars](../tests/browser-sidecars.test.ts) |
 | 目录筛选 | 只匹配当前目录概要，批量完成统一提交、最多四项并发、查询变更停止后续派发、失败不冒充完整、清除保持焦点。 | [browser-metadata-filter](../tests/browser-metadata-filter.test.tsx) |

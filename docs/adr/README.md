@@ -23,3 +23,4 @@ ADR 记录决策原因与代价，当前行为以[功能规格](../functional-sp
 | [0017](0017-in-memory-file-task-reattachment.md) | 界面重建接回主进程文件任务 | 已接受 |
 | [0018](0018-cleanup-task-reports.md) | 有界清理任务结果报告 | 已接受 |
 | [0019](0019-owned-directory-reads.md) | 目录读取与素材来源扫描的窗口归属 | 已接受 |
+| [0020](0020-confirmed-browser-trash.md) | 浏览页的一次性回收站授权 | 已接受 |

@@ -29,6 +29,7 @@ import {
   Search,
   SquareArrowOutUpRight,
   X,
+  Trash2,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import {
@@ -45,6 +46,7 @@ import {
 import type {
   AppPreferences,
   BrowserFile,
+  BrowserTrashResult,
   FileDescriptor,
   BrowserSortField,
   DirectoryListing,
@@ -54,7 +56,9 @@ import type {
 import { Thumbnail } from '../components/Thumbnail';
 import { BrowserDirectoryTree } from '../components/BrowserDirectoryTree';
 import { VirtualMediaGrid } from '../components/VirtualMediaGrid';
-import { useKeyboardMode } from '../lib/keyboard-mode';
+import { useKeyboardMode, useTrashKey } from '../lib/keyboard-mode';
+import { BrowserTrashDialog } from '../components/BrowserTrashDialog';
+import { TaskReportAction } from '../components/TaskReportDialog';
 import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
 import { TimelapseAuditDialog } from '../components/TimelapseAuditDialog';
 import { PhotoComparison } from '../components/PhotoComparison';
@@ -117,9 +121,11 @@ function MetadataList({
 export function BrowserWorkspace({
   preferences,
   setPreferences,
+  onExecutionStateChange,
 }: {
   preferences: AppPreferences;
   setPreferences: Dispatch<SetStateAction<AppPreferences | null>>;
+  onExecutionStateChange?: (busy: boolean) => void;
 }) {
   const [root, setRoot] = useState(preferences.browser.root ?? '');
   const [listing, setListing] = useState<DirectoryListing | null>(null);
@@ -166,6 +172,11 @@ export function BrowserWorkspace({
   } | null>(null);
   const [thumbSize, setThumbSize] = useState(184);
   const [previewPath, setPreviewPath] = useState('');
+  const [trashTarget, setTrashTarget] = useState<FileDescriptor | null>(null);
+  const [trashExecuting, setTrashExecuting] = useState(false);
+  const [trashResult, setTrashResult] = useState<BrowserTrashResult | null>(null);
+  const [preserveAnchorRevision, setPreserveAnchorRevision] = useState(0);
+  const trashKey = useTrashKey(!trashTarget && !previewPath);
   const [showTimelapseAudit, setShowTimelapseAudit] = useState(false);
   const [compareMode, setCompareMode] = useState(false);
   const [compareFiles, setCompareFiles] = useState<FileDescriptor[]>([]);
@@ -396,6 +407,8 @@ export function BrowserWorkspace({
     refresh?: boolean;
   } = {}) {
     const generation = ++navigationGeneration.current;
+    setTrashTarget(null);
+    void window.photography.invalidateBrowserTrash?.().catch(() => undefined);
     directoryRequest.current?.cancel();
     const request = requestDirectoryListing(directory, preferences.sidecarExtensions);
     directoryRequest.current = request;
@@ -545,11 +558,13 @@ export function BrowserWorkspace({
   function recordCaptureRead(value: MediaMetadata, publish = false) {
     const cache = captureCache.current;
     if (cache.listing !== listing) return;
+    const before = JSON.stringify(cache.values[value.path]);
+    const previousError = cache.errors[value.path];
     const captured = metadataCaptureTime(value);
     cache.values[value.path] = value.warning ? captured ?? cache.values[value.path] ?? null : captured;
     if (value.warning) cache.errors[value.path] = value.warning;
     else delete cache.errors[value.path];
-    if (publish && cache.complete) {
+    if (publish && cache.complete && (before !== JSON.stringify(cache.values[value.path]) || previousError !== cache.errors[value.path])) {
       setCaptureTimes({ ...cache.values }); setCaptureErrors({ ...cache.errors });
     }
   }
@@ -603,6 +618,7 @@ export function BrowserWorkspace({
     const cache = captureCache.current;
     const retry = captureRetry.current?.listing === listing ? captureRetry.current.paths : null;
     captureRetry.current = null;
+    if (!retry && cache.complete && listing.files.every(file => file.path in cache.values)) return;
     const files = listing.files.filter(file => retry ? retry.has(file.path) : !(file.path in cache.values));
     cache.complete = false;
     captureBusy.current = files.length > 0;
@@ -664,6 +680,7 @@ export function BrowserWorkspace({
     let cursor = 0;
     const retry = filterRetry.current?.listing === listing && filterRetry.current.query === query ? filterRetry.current : null;
     filterRetry.current = null;
+    if (!retry && metadataFilter?.listing === listing && metadataFilter.query === query) return;
     const files = retry ? listing.files.filter((file) => retry.failedPaths.has(file.path)) : listing.files;
     const failedPaths = new Set<string>();
     let completed = 0;
@@ -805,6 +822,54 @@ export function BrowserWorkspace({
   const selectedMetadataError = metadataCurrent ? metadataError : '';
   const selected = sourceSelected ? fileWithMetadataInfo(sourceSelected, selectedMetadata) : undefined;
 
+  const canTrash = !loading && !metadataFilterPending && !captureLoading && !listing?.warnings.length && !trashTarget;
+  function requestTrash(file: FileDescriptor) {
+    const observed = listing?.files.find(item => item.path === file.path);
+    if (canTrash && observed) { setTrashResult(null); setTrashTarget(observed); }
+  }
+  function closeTrash() {
+    setTrashTarget(null);
+    requestAnimationFrame(() => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]') || document.activeElement !== document.body) return;
+      (gridRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ?? gridRef.current ?? searchInputRef.current)?.focus();
+    });
+  }
+  function receiveTrashResult(result: BrowserTrashResult) {
+    setTrashResult(result);
+    if (!listing || !result.removedPaths.length) return;
+    const removed = new Set(result.removedPaths);
+    const survivors = listing.files.filter(file => !removed.has(file.path));
+    const next = result.listing ?? {
+      ...listing, files: survivors.map(file => ({ ...file, sidecars: [], sidecarStatus: 'incomplete' as const })),
+      sidecarCount: Math.max(0, listing.sidecarCount - result.removedPaths.filter(path => !listing.files.some(file => file.path === path)).length),
+      warnings: [...listing.warnings, { path: listing.directory, reason: result.refreshError ?? '清理后未能刷新目录，请刷新后继续清理' }],
+    };
+    const unchanged = !next.warnings.length && survivors.length === next.files.length && survivors.every((file, index) => fileReadKey(file) === fileReadKey(next.files[index]));
+    if (unchanged) {
+      if (captureCache.current.listing === listing) {
+        const cache = captureCache.current;
+        cache.listing = next;
+        for (const path of removed) { delete cache.values[path]; delete cache.errors[path]; }
+        setCaptureTimes({ ...cache.values }); setCaptureErrors({ ...cache.errors });
+      }
+      const cache = metadataRequests.current;
+      if (cache.listing === listing) metadataRequests.current = { listing: next, pending: new Map(), reads: new Map(), refresh: new Set(), recent: new Map([...cache.recent].filter(([path]) => !removed.has(path))), superseded: new Map() };
+      if (metadataFilter?.listing === listing) {
+        const failedPaths = new Set([...metadataFilter.failedPaths].filter(path => !removed.has(path)));
+        setMetadataFilter({ ...metadataFilter, listing: next, paths: new Set([...metadataFilter.paths].filter(path => !removed.has(path))), failedPaths, errors: failedPaths.size });
+      }
+    }
+    const index = visibleFiles.findIndex(file => file.path === trashTarget?.path);
+    const remaining = visibleFiles.filter(file => !removed.has(file.path) && next.files.some(item => item.path === file.path));
+    const nextPath = remaining[Math.min(Math.max(0, index), remaining.length - 1)]?.path ?? '';
+    setSelectedPath(nextPath);
+    if (previewPath) setPreviewPath(nextPath);
+    setCompareFiles(current => current.filter(file => !removed.has(file.path)));
+    setPreserveAnchorRevision(current => current + 1);
+    setListing(next);
+  }
+  const trashFeedback = trashResult ? <div className="browser-trash-result" role="status"><span>{trashResult.removedPaths.length ? `已移入回收站 ${trashResult.removedPaths.length} 个文件。` : '未移入任何文件。'}{trashResult.stopped ? '任务已停止。' : ''}{trashResult.failures.length ? `${trashResult.failures.length} 个文件未成功，请查看任务报告。` : ''}{trashResult.refreshError}</span><TaskReportAction reportId={trashResult.reportId} reportError={trashResult.reportError} /></div> : null;
+
   if (!root && !listing) {
     return (
       <EmptyState
@@ -812,7 +877,7 @@ export function BrowserWorkspace({
         title="选择一处素材目录"
         action={<Button tone="primary" onClick={() => void chooseRoot()}><FolderOpen size={17} />选择浏览起点</Button>}
       >
-        浏览当前文件夹中的图片、RAW、视频与元数据。所有打开和检查操作都不会修改素材。
+        浏览当前文件夹中的图片、RAW、视频与元数据；清理素材前会单独核对并确认回收范围。
         {error ? <Notice tone="danger">{error}</Notice> : null}
       </EmptyState>
     );
@@ -932,7 +997,11 @@ export function BrowserWorkspace({
         <Button tone="primary" disabled={compareFiles.length < 2} onClick={() => setComparing(true)}>开始对比</Button>
       </div> : null}
       {compareNotice ? <div className="browser-compare-notice" role="status">{compareNotice}</div> : null}
-      <div ref={layoutRef} className={`browser-layout ${showInspector ? '' : 'browser-layout--no-inspector'} ${showFolders ? '' : 'browser-layout--no-folders'}`} style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}>
+      <div ref={layoutRef} className={`browser-layout ${showInspector ? '' : 'browser-layout--no-inspector'} ${showFolders ? '' : 'browser-layout--no-folders'}`} style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}
+        onKeyDown={event => {
+          if (document.querySelector('[role="dialog"][aria-modal="true"]') || !(event.target instanceof Element) || !event.target.closest('.media-grid, .media-inspector')) return;
+          if (trashKey(event) && sourceSelected) requestTrash(sourceSelected);
+        }}>
         <BrowserDirectoryTree root={root} listing={listing} sidecarExtensions={preferences.sidecarExtensions} onNavigate={directory => { if (directory !== listing?.directory) void loadDirectory(directory); }} />
 
         <div
@@ -989,7 +1058,7 @@ export function BrowserWorkspace({
                 : '当前筛选下没有素材'
             }{listing?.files.length && (search || kindFilter !== 'all' || metadataQuery) ? <Button onClick={clearFilters}>清除筛选</Button> : null}</div>
           ) : (
-            <VirtualMediaGrid files={visibleFiles} thumbSize={thumbSize} gridRef={gridRef} selectedPath={selectedPath} onSelect={setSelectedPath}
+            <VirtualMediaGrid files={visibleFiles} preserveAnchorRevision={preserveAnchorRevision} thumbSize={thumbSize} gridRef={gridRef} selectedPath={selectedPath} onSelect={setSelectedPath}
               renderFile={(file, index) => (
                 <button
                   key={file.path}
@@ -1034,7 +1103,7 @@ export function BrowserWorkspace({
           {selected ? (
             <>
               <div className="media-inspector__preview" onDoubleClick={() => setPreviewPath(selected.path)}>
-                <Thumbnail path={selected.path} kind={selected.kind} identity={selected.identity} ctimeMs={selected.ctimeMs} size={760} alt={selected.name} retryable />
+                {trashExecuting ? <Spinner label="正在移入回收站" /> : <Thumbnail path={selected.path} kind={selected.kind} identity={selected.identity} ctimeMs={selected.ctimeMs} size={760} alt={selected.name} retryable />}
                 <IconButton label="全窗口预览" onClick={() => setPreviewPath(selected.path)}>
                   <Maximize2 size={17} />
                 </IconButton>
@@ -1049,6 +1118,7 @@ export function BrowserWorkspace({
                 <Button tone="quiet" aria-label={copiedPath === selected.path ? '已复制路径' : '复制路径'} onClick={() => void copySelectedPath(selected.path)}>{copiedPath === selected.path ? <Check size={15} /> : <Copy size={15} />}{copiedPath === selected.path ? '已复制' : '复制路径'}</Button>
                 <Button tone="quiet" aria-label="在文件管理器中显示" onClick={() => void showSelectedInFolder(selected.path)}><FolderSearch size={15} />定位</Button>
                 <IconButton label="用默认应用打开" onClick={() => void openSelectedPath(selected.path)}><SquareArrowOutUpRight size={17} /></IconButton>
+                <IconButton label="移入回收站" title={keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）'} disabled={!canTrash} onClick={() => requestTrash(selected)}><Trash2 size={17} /></IconButton>
               </div>
               {selected.sidecars.length > 0 || selected.possibleSidecars?.length || selected.sidecarStatus === 'incomplete' ? (
                 <div className="sidecar-list" aria-label="附属文件归属">
@@ -1076,11 +1146,12 @@ export function BrowserWorkspace({
         </aside> : null}
       </div>
       <footer className="browser-statusbar" aria-label="浏览状态">
-        <span><ShieldCheck size={13} />只读浏览</span><span>{visibleFiles.length} / {listing?.files.length ?? 0} 个素材</span><span>{compareMode ? `对比已选 ${compareFiles.length} 张` : selected ? `当前第 ${visibleFiles.findIndex(file => file.path === selectedPath) + 1} / ${visibleFiles.length} 项` : '未选择素材'}</span>
+        <span><ShieldCheck size={13} />浏览与清理</span><span>{visibleFiles.length} / {listing?.files.length ?? 0} 个素材</span><span>{compareMode ? `对比已选 ${compareFiles.length} 张` : selected ? `当前第 ${visibleFiles.findIndex(file => file.path === selectedPath) + 1} / ${visibleFiles.length} 项` : '未选择素材'}</span>
         <span className="browser-statusbar__task" role="status">{loading ? '正在读取目录' : metadataFilterPending ? `元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : captureLoading ? '正在读取拍摄时间' : listing?.warnings.length ? '目录读取不完整' : error ? '目录状态需检查' : '目录已读取'}</span>
         <span className="browser-statusbar__keys"><kbd>{keyboardMode === 'vim' ? 'hjkl' : '↑↓←→'}</kbd> 选片 {keyboardMode === 'vim' ? <><kbd>/</kbd> 搜索 </> : null}<kbd>空格</kbd> 大图</span>
       </footer>
       {copiedPath ? <span className="browser-copy-feedback" role="status">已复制完整路径</span> : null}
+      {!previewPath ? trashFeedback : null}
 
       {showTimelapseAudit ? <TimelapseAuditDialog initialDirectory={listing?.directory ?? ''} onClose={() => setShowTimelapseAudit(false)} /> : null}
       {comparing ? <PhotoComparison files={compareFiles} onClose={() => setComparing(false)} /> : null}
@@ -1091,8 +1162,12 @@ export function BrowserWorkspace({
           onSelect={(file) => setSelectedPath(file.path)}
           onClose={closePreview}
           onMetadataRead={receivePreviewMetadata}
+          onRequestTrash={canTrash ? requestTrash : undefined}
+          suspended={trashExecuting}
+          feedback={trashFeedback}
         />
       ) : null}
+      {trashTarget ? <BrowserTrashDialog root={root} file={trashTarget} onClose={closeTrash} onResult={receiveTrashResult} onExecuting={busy => { setTrashExecuting(busy); onExecutionStateChange?.(busy); }} /> : null}
     </>
   );
 }

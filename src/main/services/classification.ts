@@ -1206,6 +1206,12 @@ export class ClassificationService {
     };
   }
 
+  async getUndoImpact(paths: readonly string[]): Promise<string | null> {
+    const undo = await readJson(this.undoPath, undoSchema);
+    const selected = new Set(paths);
+    return undo?.moves.some(move => selected.has(move.target)) ? `${undo.root}\0${undo.completedAt}` : null;
+  }
+
   async undoLast(): Promise<ClassificationExecutionResult> {
     if (this.undoPreparing || this.operationLock.currentOwner) {
       return {

@@ -495,3 +495,4 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 .keyboard-shortcuts-table caption {text-align:left;font-weight:600;margin-bottom:8px;}
 .keyboard-shortcuts-table th,.keyboard-shortcuts-table td {padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;}
 .keyboard-shortcuts-table th {width:130px;white-space:nowrap;}
+.file-preview-dialog.has-footer:has(.browser-trash-result) { grid-template-rows: 40px minmax(0, 1fr) auto; }

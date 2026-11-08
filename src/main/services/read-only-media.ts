@@ -55,6 +55,11 @@ export class ReadOnlyMediaService {
     for (const url of this.leases.keys()) this.release(url);
   }
 
+  revokePaths(paths: ReadonlySet<string>): void {
+    this.revision += 1;
+    for (const [url, lease] of this.leases) if (paths.has(lease.path)) this.release(url);
+  }
+
   async respond(request: Request): Promise<Response> {
     // Exact bearer URLs only: no path decoding, arbitrary file URLs, query strings, or redirects.
     const lease = this.leases.get(request.url);
