@@ -65,3 +65,6 @@ python3 tests/electron/check-vim-keys.py /tmp/photography-vim-keys
 `check-browser-trash.py` 验证浏览专属入口、Delete / Vim dd、默认取消焦点、唯一与歧义附属、主体/附属真实回收、同名 RAW 保留、大图连续选片、末项回退、深层滚动、筛选保留、报告及深浅主题 1440/1280/1080 布局与 axe。它实际回收本次生成的合成素材；必须使用隔离夹具与私有 `XDG_DATA_HOME`，不能连接日常用户窗口。
 
 部分容器的 `/tmp` 与用户目录分属不同挂载，GIO 会拒绝在该内部挂载使用回收站。此时可在用户文件系统创建专用空夹具父目录，将 `TMPDIR` 和初始 `XDG_DATA_HOME` 指向其中，再启动本测试 harness；脚本用 `PHOTO_QA_FIXTURE_PARENT` 显式指定同一父目录。仍只允许带 `photography-workbench-qa-` 前缀的本次夹具，回收结果必须能在夹具或其父目录的私有 `desktop-home/Trash` 中核对字节。不得为通过测试而改用永久删除或模拟系统成功。
+
+
+`check-browser-multiselect.py` 使用相同的私有夹具与系统回收站约束，验证 Ctrl/Shift 多选、跨虚拟行连选、双击保留勾选、操作条 Esc 焦点、筛选隐藏选择、100 项物理文件分页、批量确认取消、真实批量回收与报告、全部候选选中仍保留歧义附属、准备取消和执行前安全停止；同时核对其他素材字节、切换目录清空选择及三种尺寸/深浅主题/axe。可在 `check-browser-trash.py` 后运行，脚本根据当前夹具核对未处理素材，不依赖已由单文件回归移入的文件。

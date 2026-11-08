@@ -246,8 +246,8 @@ const identitySchema = z.object({
 });
 
 export const browserTrashPlanSchema = z.object({
-  taskId: z.string().uuid(), root: absolutePathSchema, path: absolutePathSchema,
-  identity: identitySchema.strict(), ctimeMs: z.number().nonnegative(),
+  taskId: z.string().uuid(), root: absolutePathSchema,
+  files: z.array(z.object({ path: absolutePathSchema, identity: identitySchema.strict(), ctimeMs: z.number().nonnegative() }).strict()).min(1).max(100_000),
 }).strict();
 export const browserTrashExecuteSchema = z.object({ taskId: z.string().uuid(), planId: z.string().uuid() }).strict();
 

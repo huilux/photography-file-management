@@ -172,7 +172,11 @@ export function BrowserWorkspace({
   } | null>(null);
   const [thumbSize, setThumbSize] = useState(184);
   const [previewPath, setPreviewPath] = useState('');
-  const [trashTarget, setTrashTarget] = useState<FileDescriptor | null>(null);
+  const [trashTarget, setTrashTarget] = useState<FileDescriptor[] | null>(null);
+  const [multiMode, setMultiMode] = useState(false);
+  const [batchFiles, setBatchFiles] = useState<Map<string, FileDescriptor>>(new Map());
+  const [selectionNotice, setSelectionNotice] = useState('');
+  const selectionAnchor = useRef('');
   const [trashExecuting, setTrashExecuting] = useState(false);
   const [trashResult, setTrashResult] = useState<BrowserTrashResult | null>(null);
   const [preserveAnchorRevision, setPreserveAnchorRevision] = useState(0);
@@ -407,6 +411,9 @@ export function BrowserWorkspace({
     refresh?: boolean;
   } = {}) {
     const generation = ++navigationGeneration.current;
+    if (options.saveRoot || directory !== listing?.directory) {
+      setMultiMode(false); setBatchFiles(new Map()); selectionAnchor.current = ''; setSelectionNotice('');
+    }
     setTrashTarget(null);
     void window.photography.invalidateBrowserTrash?.().catch(() => undefined);
     directoryRequest.current?.cancel();
@@ -822,15 +829,59 @@ export function BrowserWorkspace({
   const selectedMetadataError = metadataCurrent ? metadataError : '';
   const selected = sourceSelected ? fileWithMetadataInfo(sourceSelected, selectedMetadata) : undefined;
 
+  const visiblePaths = useMemo(() => new Set(visibleFiles.map(file => file.path)), [visibleFiles]);
+  const hiddenSelected = [...batchFiles.keys()].filter(path => !visiblePaths.has(path)).length;
+  useEffect(() => {
+    if (!listing || !batchFiles.size) return;
+    const current = new Map(listing.files.map(file => [file.path, file]));
+    const kept = new Map([...batchFiles].filter(([path, observed]) => fileReadKey(observed) === fileReadKey(current.get(path))));
+    if (kept.size !== batchFiles.size) { setBatchFiles(kept); setSelectionNotice('目录已变化，已移除消失或身份变化的选择，请核对剩余项。'); }
+  }, [listing]);
+
   const canTrash = !loading && !metadataFilterPending && !captureLoading && !listing?.warnings.length && !trashTarget;
-  function requestTrash(file: FileDescriptor) {
-    const observed = listing?.files.find(item => item.path === file.path);
-    if (canTrash && observed) { setTrashResult(null); setTrashTarget(observed); }
+  function requestTrash(files: FileDescriptor[]) {
+    if (!canTrash || !listing || !files.length) return;
+    const observed = new Map(listing.files.map(file => [file.path, file]));
+    const targets = files.map(file => observed.get(file.path)).filter((file): file is BrowserFile => Boolean(file));
+    if (targets.length !== files.length || targets.some((file, index) => fileReadKey(file) !== fileReadKey(files[index]))) { setSelectionNotice('所选文件已变化，请刷新目录并重新选择。'); return; }
+    setTrashResult(null); setTrashTarget(files);
   }
-  function closeTrash() {
-    setTrashTarget(null);
+  function requestBatchTrash() {
+    const ordered = [...visibleFiles.filter(file => batchFiles.has(file.path)), ...(listing?.files.filter(file => batchFiles.has(file.path) && !visiblePaths.has(file.path)) ?? [])];
+    requestTrash(ordered.map(file => batchFiles.get(file.path)!));
+  }
+  function selectBatch(path: string, range = false, additive = false) {
+    if (!listing || loading || metadataFilterPending) return;
+    const anchor = visiblePaths.has(selectionAnchor.current) ? selectionAnchor.current : selectedPath;
+    setMultiMode(true); setCompareMode(false); setSelectionNotice('');
+    setBatchFiles(current => {
+      if (range) {
+        const start = visibleFiles.findIndex(file => file.path === anchor), end = visibleFiles.findIndex(file => file.path === path);
+        const next = additive ? new Map(current) : new Map<string, FileDescriptor>();
+        for (const file of visibleFiles.slice(Math.min(start < 0 ? end : start, end), Math.max(start, end) + 1)) next.set(file.path, file);
+        return next;
+      }
+      const next = new Map(current);
+      if (!multiMode && additive) { const previous = listing.files.find(file => file.path === selectedPath); if (previous) next.set(previous.path, previous); }
+      const file = listing.files.find(file => file.path === path);
+      if (next.has(path)) next.delete(path); else if (file) next.set(path, file);
+      return next;
+    });
+    if (!range) selectionAnchor.current = path;
+    else if (!visiblePaths.has(selectionAnchor.current)) selectionAnchor.current = anchor;
+    setSelectedPath(path);
+  }
+  function selectAllVisible() {
+    if (loading || metadataFilterPending) return;
+    setMultiMode(true); setCompareMode(false); setSelectionNotice('');
+    setBatchFiles(new Map(visibleFiles.map(file => [file.path, file])));
+    selectionAnchor.current = selectedPath;
+  }
+  function exitMultiMode() { setMultiMode(false); setBatchFiles(new Map()); selectionAnchor.current = ''; setSelectionNotice(''); restoreGridFocus(); }
+  function closeTrash() { setTrashTarget(null); restoreGridFocus(); }
+  function restoreGridFocus() {
     requestAnimationFrame(() => {
-      if (document.querySelector('[role="dialog"][aria-modal="true"]') || document.activeElement !== document.body) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]') || document.activeElement !== document.body && !document.activeElement?.matches(':disabled')) return;
       (gridRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ?? gridRef.current ?? searchInputRef.current)?.focus();
     });
   }
@@ -839,9 +890,10 @@ export function BrowserWorkspace({
     if (!listing || !result.removedPaths.length) return;
     const removed = new Set(result.removedPaths);
     const survivors = listing.files.filter(file => !removed.has(file.path));
+    const subjects = new Set(listing.files.map(file => file.path));
     const next = result.listing ?? {
       ...listing, files: survivors.map(file => ({ ...file, sidecars: [], sidecarStatus: 'incomplete' as const })),
-      sidecarCount: Math.max(0, listing.sidecarCount - result.removedPaths.filter(path => !listing.files.some(file => file.path === path)).length),
+      sidecarCount: Math.max(0, listing.sidecarCount - result.removedPaths.filter(path => !subjects.has(path)).length),
       warnings: [...listing.warnings, { path: listing.directory, reason: result.refreshError ?? '清理后未能刷新目录，请刷新后继续清理' }],
     };
     const unchanged = !next.warnings.length && survivors.length === next.files.length && survivors.every((file, index) => fileReadKey(file) === fileReadKey(next.files[index]));
@@ -859,9 +911,12 @@ export function BrowserWorkspace({
         setMetadataFilter({ ...metadataFilter, listing: next, paths: new Set([...metadataFilter.paths].filter(path => !removed.has(path))), failedPaths, errors: failedPaths.size });
       }
     }
-    const index = visibleFiles.findIndex(file => file.path === trashTarget?.path);
-    const remaining = visibleFiles.filter(file => !removed.has(file.path) && next.files.some(item => item.path === file.path));
-    const nextPath = remaining[Math.min(Math.max(0, index), remaining.length - 1)]?.path ?? '';
+    const index = visibleFiles.findIndex(file => file.path === selectedPath);
+    const nextPaths = new Set(next.files.map(file => file.path));
+    const remains = (file: FileDescriptor) => !removed.has(file.path) && nextPaths.has(file.path);
+    const nextPath = visibleFiles.find(file => file.path === selectedPath && remains(file))?.path
+      ?? visibleFiles.slice(index + 1).find(remains)?.path ?? visibleFiles.slice(0, index).reverse().find(remains)?.path ?? '';
+    setBatchFiles(current => new Map([...current].filter(([path]) => !removed.has(path))));
     setSelectedPath(nextPath);
     if (previewPath) setPreviewPath(nextPath);
     setCompareFiles(current => current.filter(file => !removed.has(file.path)));
@@ -885,7 +940,7 @@ export function BrowserWorkspace({
 
   const currentDirectory = listing?.directory ?? root;
   const directoryName = currentDirectory.split('/').filter(Boolean).at(-1) || '/';
-  const viewTools = <div className="browser-view-tools"><Button tone="quiet" aria-pressed={compareMode} onClick={() => setCompareMode(value => !value)}><Columns2 size={15} />{compareMode ? '结束挑选照片' : '挑选照片对比'}</Button><IconButton label="延时素材体检" disabled={!listing || loading} onClick={() => setShowTimelapseAudit(true)}><Film size={17} /></IconButton></div>;
+  const viewTools = <div className="browser-view-tools"><Button tone="quiet" aria-pressed={multiMode} onClick={() => { if (multiMode) exitMultiMode(); else { setMultiMode(true); setCompareMode(false); } }}>{multiMode ? '结束多选' : '多选素材'}</Button><Button tone="quiet" aria-pressed={compareMode} onClick={() => { exitMultiMode(); setCompareMode(value => !value); }}><Columns2 size={15} />{compareMode ? '结束挑选照片' : '挑选照片对比'}</Button><IconButton label="延时素材体检" disabled={!listing || loading} onClick={() => setShowTimelapseAudit(true)}><Film size={17} /></IconButton></div>;
   const clearFilters = () => { setSearch(''); setKindFilter('all'); setMetadataQuery(''); searchInputRef.current?.focus(); };
   const hasFilters = Boolean(search.trim() || kindFilter !== 'all' || metadataQuery.trim());
 
@@ -990,17 +1045,31 @@ export function BrowserWorkspace({
         </div></Notice>
       ) : null}
 
-      {compareMode || compareFiles.length ? <div className="browser-comparison-tools">
+      {!multiMode && (compareMode || compareFiles.length) ? <div className="browser-comparison-tools">
         <strong>已选 {compareFiles.length} / 4</strong><span>可跨目录挑选</span>
         <div className="browser-comparison-queue">{compareFiles.map((file, index) => <button className="comparison-chip" key={file.path} title={file.path} aria-label={`移除对比照片 ${file.name}`} onClick={() => setCompareFiles(current => current.filter(item => item.path !== file.path))}><Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={128} alt="" className="comparison-chip__thumbnail" /><span>{index + 1} · {file.name}</span><X size={13} aria-hidden="true" /></button>)}</div>
         <Button tone="quiet" disabled={!compareFiles.length} onClick={() => { setCompareFiles([]); setCompareNotice(''); }}>清空对比选择</Button>
         <Button tone="primary" disabled={compareFiles.length < 2} onClick={() => setComparing(true)}>开始对比</Button>
       </div> : null}
       {compareNotice ? <div className="browser-compare-notice" role="status">{compareNotice}</div> : null}
+      {multiMode ? <div className="browser-batch-tools" role="group" aria-label="素材多选操作" onKeyDown={event => {
+        if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing) { event.preventDefault(); exitMultiMode(); }
+      }}>
+        <strong role="status">已选 {batchFiles.size} 个素材{hiddenSelected ? `（${hiddenSelected} 项不在当前筛选）` : ''}</strong>
+        <span>Shift 连选 · 空格勾选</span>
+        <Button tone="quiet" disabled={loading || metadataFilterPending || !visibleFiles.length} onClick={selectAllVisible}>全选当前结果</Button>
+        <Button tone="quiet" disabled={!batchFiles.size} onClick={() => { setBatchFiles(new Map()); selectionAnchor.current = ''; restoreGridFocus(); }}>清空选择</Button>
+        <Button tone="danger" disabled={!canTrash || !batchFiles.size} onClick={requestBatchTrash}>将所选素材移入回收站</Button>
+      </div> : null}
+      {selectionNotice ? <div className="browser-compare-notice" role="status">{selectionNotice}</div> : null}
       <div ref={layoutRef} className={`browser-layout ${showInspector ? '' : 'browser-layout--no-inspector'} ${showFolders ? '' : 'browser-layout--no-folders'}`} style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}
         onKeyDown={event => {
           if (document.querySelector('[role="dialog"][aria-modal="true"]') || !(event.target instanceof Element) || !event.target.closest('.media-grid, .media-inspector')) return;
-          if (trashKey(event) && sourceSelected) requestTrash(sourceSelected);
+          if (!ownsPreviewKeys(event.target) && !event.nativeEvent.isComposing) {
+            if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') { event.preventDefault(); selectAllVisible(); return; }
+            if (multiMode && event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); exitMultiMode(); return; }
+          }
+          if (trashKey(event)) { if (multiMode) requestBatchTrash(); else if (sourceSelected) requestTrash([sourceSelected]); }
         }}>
         <BrowserDirectoryTree root={root} listing={listing} sidecarExtensions={preferences.sidecarExtensions} onNavigate={directory => { if (directory !== listing?.directory) void loadDirectory(directory); }} />
 
@@ -1058,24 +1127,30 @@ export function BrowserWorkspace({
                 : '当前筛选下没有素材'
             }{listing?.files.length && (search || kindFilter !== 'all' || metadataQuery) ? <Button onClick={clearFilters}>清除筛选</Button> : null}</div>
           ) : (
-            <VirtualMediaGrid files={visibleFiles} preserveAnchorRevision={preserveAnchorRevision} thumbSize={thumbSize} gridRef={gridRef} selectedPath={selectedPath} onSelect={setSelectedPath}
+            <VirtualMediaGrid files={visibleFiles} preserveAnchorRevision={preserveAnchorRevision} thumbSize={thumbSize} gridRef={gridRef} selectedPath={selectedPath} onSelect={setSelectedPath} onRangeSelect={compareMode ? undefined : path => selectBatch(path, true)}
               renderFile={(file, index) => (
                 <button
                   key={file.path}
                   data-grid-index={index}
                   tabIndex={selectedPath === file.path ? 0 : -1}
-                  className={`media-card ${selectedPath === file.path ? 'is-selected' : ''} ${compareFiles.some(item => item.path === file.path) ? 'is-compare-selected' : ''}`}
-                  aria-pressed={compareMode ? compareFiles.some(item => item.path === file.path) : selectedPath === file.path}
-                  onClick={() => compareMode ? toggleCompareFile(file) : setSelectedPath(file.path)}
-                  onDoubleClick={() => { if (!compareMode) setPreviewPath(file.path); }}
+                  className={`media-card ${selectedPath === file.path ? 'is-selected' : ''} ${compareFiles.some(item => item.path === file.path) ? 'is-compare-selected' : ''} ${multiMode && batchFiles.has(file.path) ? 'is-batch-selected' : ''}`}
+                  aria-pressed={compareMode ? compareFiles.some(item => item.path === file.path) : multiMode ? batchFiles.has(file.path) : selectedPath === file.path}
+                  onClick={event => {
+                    if (compareMode) toggleCompareFile(file);
+                    else if (multiMode || event.ctrlKey || event.metaKey || event.shiftKey) { if (event.detail < 2) selectBatch(file.path, event.shiftKey, event.ctrlKey || event.metaKey); }
+                    else setSelectedPath(file.path);
+                  }}
+                  onDoubleClick={() => { if (!compareMode) { if (multiMode) setBatchFiles(current => new Map(current).set(file.path, file)); setPreviewPath(file.path); } }}
                   onKeyDown={(event) => {
                     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== 'Enter' && (event.key !== ' ' || compareMode))) return;
                     event.preventDefault();
-                    if (compareMode) toggleCompareFile(file);
+                    if (multiMode && event.key === ' ') selectBatch(file.path);
+                    else if (compareMode) toggleCompareFile(file);
                     else { setSelectedPath(file.path); setPreviewPath(file.path); }
                   }}
                 >
                   <div className="media-card__visual">
+                    {multiMode ? <span className={`browser-batch-check ${batchFiles.has(file.path) ? 'is-checked' : ''}`} aria-hidden="true">{batchFiles.has(file.path) ? <Check size={15} /> : null}</span> : null}
                     {compareFiles.some(item => item.path === file.path) ? <span className="comparison-check" aria-hidden="true"><Check size={18} /></span> : null}
                     <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={Math.min(512, Math.ceil(thumbSize * 2))} alt={file.name} lazy root={gridRef} />
                     <span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span>
@@ -1118,7 +1193,7 @@ export function BrowserWorkspace({
                 <Button tone="quiet" aria-label={copiedPath === selected.path ? '已复制路径' : '复制路径'} onClick={() => void copySelectedPath(selected.path)}>{copiedPath === selected.path ? <Check size={15} /> : <Copy size={15} />}{copiedPath === selected.path ? '已复制' : '复制路径'}</Button>
                 <Button tone="quiet" aria-label="在文件管理器中显示" onClick={() => void showSelectedInFolder(selected.path)}><FolderSearch size={15} />定位</Button>
                 <IconButton label="用默认应用打开" onClick={() => void openSelectedPath(selected.path)}><SquareArrowOutUpRight size={17} /></IconButton>
-                <IconButton label="移入回收站" title={keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）'} disabled={!canTrash} onClick={() => requestTrash(selected)}><Trash2 size={17} /></IconButton>
+                {!multiMode ? <IconButton label="移入回收站" title={keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）'} disabled={!canTrash} onClick={() => requestTrash([selected])}><Trash2 size={17} /></IconButton> : null}
               </div>
               {selected.sidecars.length > 0 || selected.possibleSidecars?.length || selected.sidecarStatus === 'incomplete' ? (
                 <div className="sidecar-list" aria-label="附属文件归属">
@@ -1162,12 +1237,12 @@ export function BrowserWorkspace({
           onSelect={(file) => setSelectedPath(file.path)}
           onClose={closePreview}
           onMetadataRead={receivePreviewMetadata}
-          onRequestTrash={canTrash ? requestTrash : undefined}
+          onRequestTrash={canTrash ? file => requestTrash([file]) : undefined}
           suspended={trashExecuting}
           feedback={trashFeedback}
         />
       ) : null}
-      {trashTarget ? <BrowserTrashDialog root={root} file={trashTarget} onClose={closeTrash} onResult={receiveTrashResult} onExecuting={busy => { setTrashExecuting(busy); onExecutionStateChange?.(busy); }} /> : null}
+      {trashTarget ? <BrowserTrashDialog root={root} files={trashTarget} onClose={closeTrash} onResult={receiveTrashResult} onExecuting={busy => { setTrashExecuting(busy); onExecutionStateChange?.(busy); }} /> : null}
     </>
   );
 }

@@ -17,7 +17,7 @@ function setup() {
   const service = { invalidate: vi.fn(), prepare: vi.fn().mockResolvedValue(plan), execute: vi.fn().mockResolvedValue({ removedPaths: [], failures: [] }) };
   const preparations = createPreparationTasks(getWindow), cleanups = createCleanupTasks(getWindow);
   const scope = registerBrowserTrash(getWindow, service as never, preparations, cleanups, vi.fn());
-  const request = { root: '/photos', path: '/photos/A.jpg', taskId: randomUUID(), identity: { size: 10, mtimeMs: 1, ino: 1, dev: 1 }, ctimeMs: 1 };
+  const request = { root: '/photos', taskId: randomUUID(), files: [{ path: '/photos/A.jpg', identity: { size: 10, mtimeMs: 1, ino: 1, dev: 1 }, ctimeMs: 1 }] };
   const invoke = (channel: string, raw?: unknown, origin = event) => handlers.get(channel)!(origin, raw);
   return { sender, event, service, scope, request, plan, invoke, preparations };
 }
@@ -64,7 +64,7 @@ test('an executing authorization cannot be submitted twice, and reload stops its
 
 test('renderer paths and extra deletion mode fields are rejected at the boundary', async () => {
   const { invoke, request, service } = setup();
-  for (const raw of [{ ...request, path: '../A.jpg' }, { ...request, deletionMode: 'permanent' }, { ...request, ctimeMs: -1 }]) await expect(invoke(IPC.browserTrashPlan, raw)).rejects.toThrow();
+  for (const raw of [{ ...request, files: [{ ...request.files[0], path: '../A.jpg' }] }, { ...request, deletionMode: 'permanent' }, { ...request, files: [{ ...request.files[0], ctimeMs: -1 }] }]) await expect(invoke(IPC.browserTrashPlan, raw)).rejects.toThrow();
   expect(service.prepare).not.toHaveBeenCalled();
 });
 
@@ -77,4 +77,14 @@ test('overlapping settings saves block preparation until all finish and revoke o
   second();
   await expect(invoke(IPC.browserTrashExecute, { taskId: randomUUID(), planId: plan.id })).rejects.toThrow('失效');
   await expect(invoke(IPC.browserTrashPlan, { ...request, taskId: randomUUID() })).resolves.toEqual(plan);
+});
+
+test('batch observations are required, bounded and strict at the IPC boundary', async () => {
+  const { invoke, request, service } = setup();
+  for (const files of [[], [{ ...request.files[0], ctimeMs: -1 }], [{ ...request.files[0], deletionMode: 'permanent' }], [{ ...request.files[0], identity: { ...request.files[0].identity, extra: true } }]]) {
+    await expect(invoke(IPC.browserTrashPlan, { ...request, files })).rejects.toThrow();
+  }
+  expect(service.prepare).not.toHaveBeenCalled();
+  await invoke(IPC.browserTrashPlan, { ...request, files: [request.files[0], { ...request.files[0], path: '/photos/B.jpg' }] });
+  expect(service.prepare.mock.calls[0][0].files).toHaveLength(2);
 });

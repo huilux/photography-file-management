@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { BrowserTrashPlan, BrowserTrashResult, FileDescriptor } from '../../shared/contracts';
 import { ConfirmationModal } from './ConfirmationModal';
@@ -11,8 +11,8 @@ import { usePreparationTask } from '../lib/usePreparationTask';
 import { useCleanupTask } from '../lib/useCleanupTask';
 import { errorMessage, formatBytes } from '../lib/format';
 
-export function BrowserTrashDialog({ root, file, onClose, onExecuting, onResult }: {
-  root: string; file: FileDescriptor; onClose(): void; onExecuting(busy: boolean): void; onResult(result: BrowserTrashResult): void;
+export function BrowserTrashDialog({ root, files, onClose, onExecuting, onResult }: {
+  root: string; files: FileDescriptor[]; onClose(): void; onExecuting(busy: boolean): void; onResult(result: BrowserTrashResult): void;
 }) {
   const preparation = usePreparationTask();
   const cleanup = useCleanupTask();
@@ -24,13 +24,13 @@ export function BrowserTrashDialog({ root, file, onClose, onExecuting, onResult 
   useEffect(() => {
     alive.current = true;
     const taskId = preparation.start();
-    if (file.ctimeMs === undefined) { setError('缺少文件观察信息，请关闭后刷新目录再重试'); setPreparing(false); preparation.finish(taskId); }
-    else void window.photography.prepareBrowserTrash({ taskId, root, path: file.path, identity: file.identity, ctimeMs: file.ctimeMs })
+    if (files.some(file => file.ctimeMs === undefined)) { setError('缺少文件观察信息，请关闭后刷新目录再重试'); setPreparing(false); preparation.finish(taskId); }
+    else void window.photography.prepareBrowserTrash({ taskId, root, files: files.map(file => ({ path: file.path, identity: file.identity, ctimeMs: file.ctimeMs! })) })
       .then(value => { if (preparation.isCurrent(taskId)) setPlan(value); })
       .catch(caught => { if (preparation.isCurrent(taskId)) setError(errorMessage(caught)); })
       .finally(() => { if (preparation.isCurrent(taskId)) { preparation.finish(taskId); setPreparing(false); } });
     return () => { alive.current = false; void window.photography.invalidateBrowserTrash?.().catch(() => undefined); };
-  }, [root, file]);
+  }, [root, files]);
 
   async function execute() {
     if (!plan || executing) return;
@@ -43,18 +43,24 @@ export function BrowserTrashDialog({ root, file, onClose, onExecuting, onResult 
     finally { cleanup.finish(taskId); onExecuting(false); if (alive.current) setExecuting(false); }
   }
 
-  const total = plan ? [plan.file, ...plan.sidecars].reduce((sum, item) => sum + item.size, 0) : file.size;
+  const plannedFiles = useMemo(() => plan?.groups.flatMap(group => [
+    { file: group.file, owner: '' }, ...group.sidecars.map(file => ({ file, owner: group.file.name })),
+  ]) ?? files.map(file => ({ file, owner: '' })), [plan, files]);
+  const total = plannedFiles.reduce((sum, item) => sum + item.file.size, 0);
+  const sidecarCount = plan ? plannedFiles.length - plan.groups.length : 0;
   return createPortal(<ConfirmationModal labelledBy="browser-trash-title" busy={executing} onCancel={onClose}>
     <section className="confirmation-dialog browser-trash-dialog">
       <header><h2 id="browser-trash-title">移入回收站</h2><p>只处理本次确认的素材及唯一归属附属文件。可通过系统回收站恢复。</p></header>
       <div className="browser-trash-dialog__body">
-        <div className="browser-trash-file"><Thumbnail className="browser-trash-file__thumbnail" path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={128} alt={file.name} /><div><strong>{file.name}</strong><code>{file.path}</code><span>{formatBytes(total)}</span></div></div>
+        <p>将移入回收站：{files.length} 个素材{sidecarCount ? `和 ${sidecarCount} 个附属文件` : ''}，共 {formatBytes(total)}。</p>
+        <PaginatedList items={plannedFiles} label="回收文件">{visible => <ul className="browser-trash-files">{visible.map(({ file, owner }) => <li key={file.path} className="browser-trash-file">
+          {!owner ? <Thumbnail className="browser-trash-file__thumbnail" path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={128} alt={file.name} lazy /> : null}
+          <div><strong>{file.name}</strong>{owner ? <small>附属文件 · 所属素材：{owner}</small> : null}<code>{file.path}</code></div>
+        </li>)}</ul>}</PaginatedList>
         {preparing ? <PreparationStatus label="核对回收范围" progress={preparation.progress} onCancel={onClose} cancelLabel="取消核对" /> : null}
         {plan ? <>
-          <p>将移入回收站：1 个素材{plan.sidecars.length ? `和 ${plan.sidecars.length} 个附属文件` : ''}。</p>
-          {plan.sidecars.length ? <PaginatedList items={plan.sidecars} label="附属文件">{visible => <ul>{visible.map(item => <li key={item.path}><strong>{item.name}</strong><code>{item.path}</code></li>)}</ul>}</PaginatedList> : null}
           {plan.retainedSidecars.length ? <><Notice tone="warning">{plan.retainedSidecars.length} 个附属文件归属待确认，将保留原位。</Notice><PaginatedList items={plan.retainedSidecars} label="保留的附属文件">{visible => <ul>{visible.map(item => <li key={item.path}><code>{item.path}</code></li>)}</ul>}</PaginatedList></> : null}
-          {plan.affectsUndo ? <Notice tone="warning">此文件涉及最近一次归类撤销记录。移入回收站后，该归类可能无法完整撤销；撤销记录会保留。</Notice> : null}
+          {plan.affectsUndo ? <Notice tone="warning">所选素材涉及最近一次归类撤销记录。移入回收站后，该归类可能无法完整撤销；撤销记录会保留。</Notice> : null}
         </> : null}
         {error ? <Notice tone="danger">{error}</Notice> : null}
         {executing ? <CleanupStatus progress={cleanup.progress} stopping={cleanup.stopping} onStop={() => void cleanup.stop().catch(caught => setError(errorMessage(caught)))} /> : null}

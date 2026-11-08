@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
 
 /** Fixed-height rows keep rendering proportional to the viewport, not the directory. */
-export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize, gridRef, selectedPath, onSelect, renderFile, preserveAnchorRevision = 0 }: {
+export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize, gridRef, selectedPath, onSelect, renderFile, preserveAnchorRevision = 0, onRangeSelect }: {
   files: T[];
   thumbSize: number;
   gridRef: RefObject<HTMLDivElement | null>;
@@ -10,6 +10,7 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
   onSelect: (path: string) => void;
   renderFile: (file: T, index: number) => ReactNode;
   preserveAnchorRevision?: number;
+  onRangeSelect?: (path: string) => void;
 }) {
   const keyboardMode = useKeyboardMode();
   const navigationKey = useNavigationKey();
@@ -30,12 +31,12 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
   const selectedMounted = selectedIndex >= firstRow * columns && selectedIndex < lastRow * columns;
   const pendingFocus = useRef<{ files: T[]; index: number } | null>(null);
 
-  function navigate(index: number) {
+  function navigate(index: number, extend = false) {
     const element = gridRef.current;
     if (!element || !files.length) return;
     index = Math.max(0, Math.min(files.length - 1, index));
     pendingFocus.current = { files, index };
-    onSelect(files[index].path);
+    if (extend && onRangeSelect) onRangeSelect(files[index].path); else onSelect(files[index].path);
     const rowTop = Math.floor(index / columns) * rowHeight + 11;
     const rowBottom = rowTop + rowHeight - 10;
     const nextTop = Math.min(maxScrollTop, Math.max(0, rowTop < element.scrollTop
@@ -105,7 +106,7 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     onFocus={event => { if (event.target === event.currentTarget) navigate(selectedIndex < 0 ? Math.floor(top / rowHeight) * columns : selectedIndex); }}
     onKeyDown={event => {
       const key = navigationKey(event);
-      if (!key || (event.shiftKey && !(keyboardMode === 'vim' && event.key === 'G'))) return;
+      if (!key || (event.shiftKey && !onRangeSelect && !(keyboardMode === 'vim' && event.key === 'G'))) return;
       const page = Math.max(1, Math.floor(viewport.height / rowHeight / (event.ctrlKey ? 2 : 1))) * columns;
       const index = Math.max(0, selectedIndex);
       const destinations: Record<string, number> = {
@@ -114,7 +115,7 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
       };
       if (!(key in destinations)) return;
       event.preventDefault();
-      navigate(destinations[key]);
+      navigate(destinations[key], event.shiftKey && event.key !== 'G');
     }}
     onScroll={(event) => {
       const nextTop = event.currentTarget.scrollTop;

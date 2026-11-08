@@ -146,16 +146,13 @@ export interface ThumbnailResult {
 export interface BrowserTrashPlanRequest {
   taskId: string;
   root: string;
-  path: string;
-  identity: FileIdentity;
-  ctimeMs: number;
+  files: Array<{ path: string; identity: FileIdentity; ctimeMs: number }>;
 }
 export interface BrowserTrashPlan {
   id: string;
   root: string;
   directory: string;
-  file: FileDescriptor;
-  sidecars: FileDescriptor[];
+  groups: Array<{ file: FileDescriptor; sidecars: FileDescriptor[] }>;
   retainedSidecars: FileDescriptor[];
   affectsUndo: boolean;
 }
