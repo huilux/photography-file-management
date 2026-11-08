@@ -6,8 +6,8 @@ import { BrowserDirectoryTree } from '../src/renderer/components/BrowserDirector
 import type { DirectoryListing, PhotographyApi } from '../src/shared/contracts';
 let root: Root;
 const navigate = vi.fn();
-function listing(directory: string, children: string[] = [], count = 0): DirectoryListing {
-  return { directory, parent: '/', files: Array.from({ length: count }, (_, i) => ({ path: `${directory}/${i}.jpg` })) as DirectoryListing['files'], directories: children.map(name => ({ name, path: `${directory}/${name}` })), warnings: [] };
+function listing(directory: string, children: string[] = [], count = 0, sidecarCount = 0): DirectoryListing {
+  return { directory, parent: '/', sidecarCount, files: Array.from({ length: count }, (_, i) => ({ path: `${directory}/${i}.jpg` })) as DirectoryListing['files'], directories: children.map(name => ({ name, path: `${directory}/${name}` })), warnings: [] };
 }
 async function click(label: string) {
   const button = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
@@ -27,11 +27,11 @@ test('只读取明确展开的层级，未知数量不伪装为零，展开不�
   vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', ['grandchild'], 2));
   await act(async () => render());
   expect(window.photography.listDirectory).not.toHaveBeenCalled();
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('—');
+  expect(document.querySelector('[role="treeitem"][aria-label="child"] > .folder-row [data-tree-count="files"]')?.textContent).toBe('—');
   await click('展开文件夹 child');
   expect(window.photography.listDirectory).toHaveBeenCalledOnce();
   expect(window.photography.listDirectory).toHaveBeenCalledWith('/photos/child', ['XMP'], expect.any(String));
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('本层 2');
+  expect(document.querySelector('[role="treeitem"][aria-label="child"] > .folder-row [data-tree-count="files"]')?.textContent).toBe('2');
   expect(document.querySelector('[aria-label="打开文件夹 grandchild"]')).not.toBeNull();
   expect(navigate).not.toHaveBeenCalled();
   await click('打开文件夹 child');
@@ -57,7 +57,7 @@ test('当前目录刷新比更早的树展开请求优先，根与兄弟目录�
   await click('展开文件夹 child');
   await act(async () => render('/photos', listing('/photos/child', ['new'], 4)));
   await act(async () => finish(listing('/photos/child', ['old'], 1)));
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('本层 4');
+  expect(document.querySelector('[role="treeitem"][aria-label="child"] > .folder-row [data-tree-count="files"]')?.textContent).toBe('4');
   expect(document.querySelector('[aria-label="打开文件夹 new"]')).not.toBeNull();
   expect(document.querySelector('[aria-label="打开文件夹 old"]')).toBeNull();
   expect(document.querySelector('[aria-label="打开文件夹 photos"]')).not.toBeNull();
@@ -71,7 +71,7 @@ test('展开读取失败可原位重试，不触发目录导航', async () => {
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('permission denied');
   await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === '重试读取文件夹 child')!.click());
   expect(document.querySelector('[role="alert"]')).toBeNull();
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('本层 5');
+  expect(document.querySelector('[role="treeitem"][aria-label="child"] > .folder-row [data-tree-count="files"]')?.textContent).toBe('5');
   expect(navigate).not.toHaveBeenCalled();
 });
 
@@ -92,7 +92,7 @@ test('较早展开请求晚到的失败不能污染已刷新成功的目录', as
   await act(async () => render('/photos', listing('/photos/child', ['fresh'], 4)));
   expect(document.querySelector('[aria-label="收起文件夹 child"] .browser-tree-loading')).toBeNull();
   await act(async () => rejectRead(new Error('obsolete permission failure')));
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('本层 4');
+  expect(document.querySelector('[role="treeitem"][aria-label="child"] > .folder-row [data-tree-count="files"]')?.textContent).toBe('4');
   expect(document.querySelector('[aria-label="打开文件夹 fresh"]')).not.toBeNull();
   expect(document.querySelector('[role="alert"]')).toBeNull();
 });
@@ -146,7 +146,7 @@ test('可见的折叠目录自动读取直接数量，并发不超过二且不�
     expect(window.photography.listDirectory).toHaveBeenCalledTimes(2);
     await act(async()=>finishes.get('/photos/a')!(listing('/photos/a',['hidden'],7)));
     expect(window.photography.listDirectory).toHaveBeenCalledTimes(3);
-    expect(document.querySelector('[aria-label="打开文件夹 a"] small')?.textContent).toBe('本层 7');
+    expect(document.querySelector('[role="treeitem"][aria-label="a"] > .folder-row [data-tree-count="files"]')?.textContent).toBe('7');
     expect(document.querySelector('[aria-label="打开文件夹 hidden"]')).toBeNull();
     expect(navigate).not.toHaveBeenCalled();
   } finally {vi.unstubAllGlobals();}
@@ -260,18 +260,18 @@ test('父目录本层为零时明确范围，不能当成后代总数或整个�
   vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', [], 4));
   await act(async () => render('/photos', listing('/photos', ['child'], 0)));
   await click('展开文件夹 child');
-  const count = document.querySelector('[aria-label="打开文件夹 photos"] small')!;
-  expect(count.textContent).toBe('本层 0');
+  const count = document.querySelector('[role="treeitem"][aria-label="photos"] > .folder-row [data-tree-count="files"]')!;
+  expect(count.textContent).toBe('0');
   expect(count.getAttribute('title')).toContain('不含子文件夹');
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('本层 4');
-  expect(document.querySelector('.browser-tree-hint')?.textContent).toContain('数量不含子文件夹');
+  expect(document.querySelector('[role="treeitem"][aria-label="child"] > .folder-row [data-tree-count="files"]')?.textContent).toBe('4');
+  expect(document.querySelector('.browser-tree-hint')?.textContent).toContain('仅统计本层');
 });
 
 test('没有子目录时，空箭头占位也属于可单击进入的整行', async () => {
   vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', [], 2));
   await act(async () => render());
   await click('展开文件夹 child');
-  const slot = document.querySelector<HTMLElement>('[data-tree-path="/photos/child"] > .folder-row > .browser-tree-toggle')!;
+  const slot = document.querySelector<HTMLElement>('[data-tree-path="/photos/child"] > .folder-row .browser-tree-toggle')!;
   await act(async () => slot.click());
   expect(navigate).toHaveBeenCalledTimes(1);
   expect(navigate).toHaveBeenCalledWith('/photos/child');
@@ -308,8 +308,55 @@ test('不完整的零数量仍显示加号，未读取的子文件夹不显示�
   const current = listing('/photos', ['child']);
   current.warnings = [{ path: '/photos/unreadable.jpg', reason: 'permission denied' }];
   await act(async () => render('/photos', current));
-  const count = document.querySelector('[aria-label="打开文件夹 photos"] small')!;
-  expect(count.textContent).toBe('本层 0+');
+  const count = document.querySelector('[role="treeitem"][aria-label="photos"] > .folder-row [data-tree-count="files"]')!;
+  expect(count.textContent).toBe('0+');
   expect(count.getAttribute('title')).toContain('读取不完整');
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('—');
+  expect(document.querySelector('[role="treeitem"][aria-label="child"] > .folder-row [data-tree-count="files"]')?.textContent).toBe('—');
+  expect(document.querySelector('[role="treeitem"][aria-label="photos"] > .folder-row [data-tree-count="folders"]')?.textContent).toBe('1');
+  expect(document.querySelector('[role="treeitem"][aria-label="child"] > .folder-row [data-tree-count="folders"]')?.textContent).toBe('—');
+});
+
+test('三列表头及本层双计数包含全部附属文件，不受展开状态影响', async () => {
+  await act(async () => render('/photos', listing('/photos', ['child'], 128, 2)));
+  expect(document.querySelector('.folder-rail__heading')?.textContent).toBe('名称文件夹文件');
+  const row = document.querySelector('[data-tree-path="/photos"]')!;
+  expect(row.querySelector('[data-tree-count="folders"]')?.textContent).toBe('1');
+  expect(row.querySelector('[data-tree-count="files"]')?.textContent).toBe('130');
+  expect(row.getAttribute('aria-description')).toContain('素材 128、附属文件 2');
+  expect(row.querySelector('[data-tree-count="files"]')?.getAttribute('title')).toContain('素材 128、附属文件 2');
+  await act(async () => row.querySelector('[data-tree-count="files"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
+  expect(navigate).toHaveBeenCalledWith('/photos');
+  navigate.mockClear();
+  await click('收起文件夹 photos');
+  expect(row.querySelector('[data-tree-count="folders"]')?.textContent).toBe('1');
+  expect(row.querySelector('[data-tree-count="files"]')?.textContent).toBe('130');
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+test('文件夹内仅有附属文件时，文件数仍非零', async () => {
+  await act(async () => render('/photos', listing('/photos', [], 0, 2)));
+  const row = document.querySelector('[role="treeitem"]')!;
+  expect(row.querySelector('[data-tree-count="folders"]')?.textContent).toBe('0');
+  expect(row.querySelector('[data-tree-count="files"]')?.textContent).toBe('2');
+  expect(row.getAttribute('aria-description')).toContain('素材 0、附属文件 2');
+});
+
+test('双计数的读取中与失败状态均不伪装成零', async () => {
+  let fail!: (reason: Error) => void;
+  vi.mocked(window.photography.listDirectory).mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+  await act(async () => render());
+  await click('展开文件夹 child');
+  const cells = () => [...document.querySelectorAll('[role="treeitem"][aria-label="child"] > .folder-row small')].map(cell => cell.textContent);
+  expect(cells()).toEqual(['…', '…']);
+  await act(async () => fail(new Error('permission denied')));
+  expect(cells()).toEqual(['!', '!']);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('permission denied');
+});
+
+test('较长数量统一加宽两列，不截断数字', async () => {
+  const current = listing('/photos', [], 0, 12345678);
+  current.warnings = [{ path: '/photos/unreadable.xmp', reason: 'permission denied' }];
+  await act(async () => render('/photos', current));
+  expect(document.querySelector('[data-tree-count="files"]')?.textContent).toBe('12345678+');
+  expect(document.querySelector<HTMLElement>('.folder-rail')?.style.getPropertyValue('--browser-tree-count-width')).toBe('63px');
 });

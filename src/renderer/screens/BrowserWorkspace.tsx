@@ -196,7 +196,7 @@ export function BrowserWorkspace({
   const [showFolders, setShowFolders] = useState(true);
   const [headingHost, setHeadingHost] = useState<HTMLElement | null>(null);
   useEffect(() => { setHeadingHost(document.getElementById('browser-heading-tools')); }, []);
-  const [treeWidth, setTreeWidth] = useState(() => window.innerWidth <= 1320 ? 196 : 216);
+  const [treeWidth, setTreeWidth] = useState(() => window.innerWidth <= 1320 ? 232 : 252);
   const [layoutWidth, setLayoutWidth] = useState(1000);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -351,8 +351,8 @@ export function BrowserWorkspace({
   }
 
   const reservedBrowserWidth = () => 6 + 310 + (showInspector ? window.innerWidth <= 1320 ? 276 : 296 : 0);
-  const maxTreeWidth = () => Math.max(150, layoutWidth - reservedBrowserWidth());
-  const setClampedTreeWidth = (width: number) => { treeWidthCustomized.current = true; setTreeWidth(Math.round(Math.min(maxTreeWidth(), Math.max(150, width)))); };
+  const maxTreeWidth = () => Math.max(180, layoutWidth - reservedBrowserWidth());
+  const setClampedTreeWidth = (width: number) => { treeWidthCustomized.current = true; setTreeWidth(Math.round(Math.min(maxTreeWidth(), Math.max(180, width)))); };
   const handleTreePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!draggingTreeRef.current || !layoutRef.current) return;
     setClampedTreeWidth(event.clientX - layoutRef.current.getBoundingClientRect().left);
@@ -366,7 +366,7 @@ export function BrowserWorkspace({
       if (width <= 0) return;
       setLayoutWidth(width);
       const reserved = reservedBrowserWidth();
-      setTreeWidth((current) => Math.min(treeWidthCustomized.current ? current : window.innerWidth <= 1100 ? 180 : window.innerWidth <= 1320 ? 196 : 216, Math.max(150, width - reserved)));
+      setTreeWidth((current) => Math.min(treeWidthCustomized.current ? current : window.innerWidth <= 1100 ? 216 : window.innerWidth <= 1320 ? 232 : 252, Math.max(180, width - reserved)));
     });
     observer.observe(layout);
     return () => observer.disconnect();
@@ -925,7 +925,7 @@ export function BrowserWorkspace({
           title="拖动调整文件树宽度"
           aria-orientation="vertical"
           aria-controls="browser-folder-rail"
-          aria-valuemin={150}
+          aria-valuemin={180}
           aria-valuemax={maxTreeWidth()}
           aria-valuenow={treeWidth}
           tabIndex={0}
@@ -945,7 +945,7 @@ export function BrowserWorkspace({
           onKeyDown={(event) => {
             if (event.key === 'ArrowLeft') setClampedTreeWidth(treeWidth - 20);
             else if (event.key === 'ArrowRight') setClampedTreeWidth(treeWidth + 20);
-            else if (event.key === 'Home') setClampedTreeWidth(150);
+            else if (event.key === 'Home') setClampedTreeWidth(180);
             else if (event.key === 'End') setClampedTreeWidth(maxTreeWidth());
             else return;
             event.preventDefault();

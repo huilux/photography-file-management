@@ -37,7 +37,7 @@ beforeEach(() => {
     chooseDirectory: vi.fn().mockResolvedValue({ path: '/photos' }),
     getUndoSummary: vi.fn().mockResolvedValue({ available: false }),
     scanSourceFolders: vi.fn().mockResolvedValue(scan),
-    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', files: [], directories: [], warnings: [] }),
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', files: [], sidecarCount: 0, directories: [], warnings: [] }),
     cancelPreparation: vi.fn().mockResolvedValue(true),
     cancelDirectoryListing: vi.fn().mockResolvedValue(true),
     onClassificationProgress: vi.fn().mockReturnValue(() => {}),
@@ -202,7 +202,7 @@ test('unmounting during file-mark validation cancels the owned directory read an
   const id = vi.mocked(window.photography.listDirectory).mock.calls[0][2];
   await act(async () => root.render(<div>其他工作区</div>));
   expect(window.photography.cancelPreparation).toHaveBeenCalledWith(id);
-  await act(async () => finish({ directory: '/photos/DCIM', files: [], directories: [], warnings: [] }));
+  await act(async () => finish({ directory: '/photos/DCIM', files: [], sidecarCount: 0, directories: [], warnings: [] }));
   expect(set).not.toHaveBeenCalled();
   expect(window.photography.createClassificationPlan).not.toHaveBeenCalled();
 });

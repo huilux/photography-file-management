@@ -129,6 +129,8 @@ export interface DirectoryListing {
   parent: string | null;
   directories: DirectoryChild[];
   files: BrowserFile[];
+  /** Successfully observed direct sidecars, including orphan and ambiguous files. */
+  sidecarCount: number;
   warnings: ScanWarning[];
 }
 

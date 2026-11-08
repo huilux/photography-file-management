@@ -15,7 +15,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} }, IntersectionObserver: class { observe() {} disconnect() {} } });
   window.localStorage.clear(); onClose.mockClear();
   window.photography = {
-    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, directories: [{ path: '/photos/child', name: 'child' }], warnings: [] }),
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, sidecarCount: 0, directories: [{ path: '/photos/child', name: 'child' }], warnings: [] }),
     getMetadata: vi.fn().mockImplementation(async path => ({ path, summary: [], fields: [], source: 'filesystem' })), getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, source: 'unavailable' }),
     updatePreferences: vi.fn().mockResolvedValue(preferences), openOriginal: vi.fn().mockImplementation(async req => `photo-original://image/${req.identity.ino}`), releaseOriginal: vi.fn().mockResolvedValue(undefined),
   } as unknown as PhotographyApi;
@@ -83,7 +83,7 @@ test('selection persists across directories and a refresh removes changed observ
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
   await click('挑选照片对比'); await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!.click());
   const child={ ...files[1], path: '/photos/child/b.jpg', name: 'b.jpg' };
-  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({ directory: '/photos/child', parent: '/photos', files: [child], directories: [], warnings: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({ directory: '/photos/child', parent: '/photos', files: [child], sidecarCount: 0, directories: [], warnings: [] });
   await act(async () => document.querySelector<HTMLButtonElement>('.folder-rail__children .browser-tree-open')!.click());
   await act(async () => document.querySelector<HTMLButtonElement>('.media-card')!.click()); expect(document.querySelectorAll('.comparison-chip')).toHaveLength(2);
   await click('开始对比'); expect(document.querySelectorAll('.photo-comparison__cell')).toHaveLength(2);
@@ -91,7 +91,7 @@ test('selection persists across directories and a refresh removes changed observ
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true })));
   expect(window.photography.listDirectory).toHaveBeenCalledTimes(reads);
   await click('关闭照片同步对比');
-  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({ directory: '/photos/child', parent: '/photos', files: [], directories: [], warnings: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({ directory: '/photos/child', parent: '/photos', files: [], sidecarCount: 0, directories: [], warnings: [] });
   await click('刷新当前目录'); expect(document.querySelectorAll('.comparison-chip')).toHaveLength(1); expect(document.querySelector('.photo-comparison')).toBeNull();
 });
 

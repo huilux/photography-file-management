@@ -24,7 +24,7 @@ beforeEach(() => {
   window.photography = {
     getMetadata: vi.fn().mockResolvedValue(metadata()),
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
-    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files: [file], directories: [], warnings: [] }),
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files: [file], sidecarCount: 0, directories: [], warnings: [] }),
     updatePreferences: vi.fn().mockResolvedValue({}),
   } as unknown as PhotographyApi;
   root = createRoot(document.body.appendChild(document.createElement('div')));

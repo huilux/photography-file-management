@@ -26,7 +26,7 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
   window.photography = {
     getUndoSummary: vi.fn().mockResolvedValue({ available: false }), onClassificationProgress: vi.fn().mockReturnValue(() => {}),
-    listDirectory: vi.fn().mockResolvedValue({ files: [file(1), file(2), file(3)], warnings: [], directories: [] }),
+    listDirectory: vi.fn().mockResolvedValue({ files: [file(1), file(2), file(3)], warnings: [], sidecarCount: 0, directories: [] }),
     getMetadata: vi.fn().mockImplementation(async (value: string) => ({ path: value, summary: [{ label: '拍摄时间', value: value.endsWith('1.JPG') ? '2026:09:17 12:00:02' : '2026:09:17 12:00:01' }], fields: [] })),
     updatePreferences: vi.fn().mockResolvedValue(structuredClone(DEFAULT_PREFERENCES)),
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, source: 'unavailable' }),
@@ -206,7 +206,7 @@ test('group layout still persists when a running main process rejects new view p
 test('capture sorting reuses unchanged file metadata after revisiting a folder', async () => {
   let changed = false;
   vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) => ({
-    directory, parent: '/media', directories: [], warnings: [],
+    directory, parent: '/media', sidecarCount: 0, directories: [], warnings: [],
     files: [1, 2, 3].map((index) => ({
       ...file(index), path: `${directory}/${index}.JPG`,
       identity: { ...file(index).identity, mtimeMs: changed && directory === '/media' && index === 1 ? 999 : index },
@@ -271,7 +271,7 @@ test('reopening a changed directory removes stale file selections', async () => 
   await change(select('修改用途的对象'), 'files'); await click(document.querySelector<HTMLElement>('[aria-label="选择文件 1.JPG"]')!);
   const details = document.querySelector<HTMLDetailsElement>('.purpose-files')!;
   await act(async () => { details.open = false; details.dispatchEvent(new Event('toggle')); });
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', parent: '/media', directories: [], files: [file(2)], warnings: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', parent: '/media', sidecarCount: 0, directories: [], files: [file(2)], warnings: [] });
   await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); });
   expect(document.body.textContent).toContain('已选 0 / 1');
   expect(button('应用到所选').disabled).toBe(true);
@@ -325,7 +325,7 @@ test('global suffix settings normalize, save and survive remounting', async () =
 
 test('mixed directory uses one purpose control and groups only the selected JPG and RAW', async () => {
   const raw = { ...file(2), name: '2.ARW', path: '/media/mixed/2.ARW', extension: 'ARW', kind: 'raw' as const };
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', parent: '/media', directories: [], warnings: [], files: [file(1), raw, file(3)] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', parent: '/media', sidecarCount: 0, directories: [], warnings: [], files: [file(1), raw, file(3)] });
   let latest: ClassificationAssignment[] = [];
   let latestGroups: TimeLapseGroup[] = [];
   const sidecars = ['XMP'];
@@ -398,7 +398,7 @@ test('10,000 single-file purpose marks update source and directory summaries wit
   const many = Array.from({ length: 10000 }, (_, index) => file(index));
   vi.mocked(window.photography.scanSourceFolders).mockResolvedValue({ root: '/media', rootExtensions: [], warnings: [],
     topLevelFolders: [{ path: '/media/mixed', name: 'mixed', fileCount: many.length, extensions: [{ extension: 'JPG', count: many.length }], children: [] }] });
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', parent: '/media', files: many, warnings: [], directories: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', parent: '/media', files: many, warnings: [], sidecarCount: 0, directories: [] });
   await act(async () => root.render(<ClassificationWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} initialRoot="/media" />));
   await click(document.querySelector('[aria-label="选择 mixed 及子文件夹"]')!);
   await click(document.querySelector('[aria-label="编辑 mixed 的用途"]')!);

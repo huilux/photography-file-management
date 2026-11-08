@@ -23,7 +23,7 @@ function listing(directory: string, files: BrowserFile[] = [], children: string[
     directory,
     parent: directory === '/photos' ? '/' : '/photos',
     files,
-    directories: children.map((name) => ({ name, path: `/photos/${name}` })),
+    sidecarCount: 0, directories: children.map((name) => ({ name, path: `/photos/${name}` })),
     warnings: [],
   };
 }

@@ -17,7 +17,7 @@ beforeEach(() => {
     ResizeObserver: class { observe() {} disconnect() {} }, IntersectionObserver: class { observe() {} disconnect() {} },
   });
   window.photography = {
-    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, directories: [], warnings: [] }),
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, sidecarCount: 0, directories: [], warnings: [] }),
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
     getMetadata: vi.fn().mockImplementation(async path => ({ path, source: 'exiv2', fields: [],
       summary: [{ group: '拍摄', label: '相机', value: path.includes('001') ? 'Lumix' : 'Nikon' }],

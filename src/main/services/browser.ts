@@ -83,6 +83,7 @@ export async function listDirectory(
     parent: parentCandidate === resolved ? null : parentCandidate,
     directories,
     files,
+    sidecarCount: sidecars.length,
     warnings,
   };
 }

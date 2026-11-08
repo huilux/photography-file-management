@@ -23,7 +23,7 @@ beforeEach(() => {
     IntersectionObserver: class { observe() {} disconnect() {} },
   });
   window.photography = {
-    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, directories: [], warnings: [] }),
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, sidecarCount: 0, directories: [], warnings: [] }),
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
     getMetadata: vi.fn().mockImplementation(async (filePath: string): Promise<MediaMetadata> => ({
       path: filePath, source: 'exiv2', fields: [],
@@ -70,7 +70,7 @@ test('元数据筛选限制并发，清除筛选后停止提交旧结果', async
   const manyFiles = Array.from({ length: 100 }, (_, index) => ({
     ...files[0], path: `/photos/${index}.jpg`, name: `${index}.jpg`, stem: `${index}`,
   }));
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', parent: '/', files: manyFiles, directories: [], warnings: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', parent: '/', files: manyFiles, sidecarCount: 0, directories: [], warnings: [] });
   let release!: (value: MediaMetadata) => void;
   vi.mocked(window.photography.getMetadata).mockImplementation(() => new Promise((resolve) => { release = resolve; }));
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));

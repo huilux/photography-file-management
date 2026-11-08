@@ -24,7 +24,7 @@ beforeEach(() => {
   window.photography = {
     getMetadata: vi.fn().mockImplementation(async (filePath) => details(filePath)),
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
-    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, directories: [], warnings: [] }),
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, sidecarCount: 0, directories: [], warnings: [] }),
     updatePreferences: vi.fn().mockResolvedValue(preferences),
   } as unknown as PhotographyApi;
   root = createRoot(document.body.appendChild(document.createElement('div')));
@@ -148,7 +148,7 @@ test('后台拍摄时间排序等待的旧请求也采用大图刷新后的最�
 test('大目录淘汰成功缓存后，旧在途读取仍保留刷新结果的筛选和拍摄时间', async () => {
   const main = { ...files[0], name: '000-main.jpg', path: '/photos/000-main.jpg' };
   const many = [main, ...Array.from({ length: 140 }, (_, index) => ({ ...files[1], name: `${index + 1}.jpg`, path: `/photos/${index + 1}.jpg` }))];
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', parent: '/', files: many, warnings: [], directories: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', parent: '/', files: many, warnings: [], sidecarCount: 0, directories: [] });
   let finishOld!: (value: MediaMetadata) => void; let releaseOthers!: () => void; let mainReads = 0;
   const old = new Promise<MediaMetadata>((resolve) => { finishOld = resolve; });
   const others = new Promise<void>((resolve) => { releaseOthers = resolve; });
@@ -449,7 +449,7 @@ test('capture retry can fail again and a successful inspector refresh clears its
 
 test('capture retry uses four workers and switching sort drops late results and queued work', async () => {
   const many = Array.from({ length: 7 }, (_, i) => ({ ...files[0], name: `${i}.jpg`, path: `/photos/${i}.jpg` }));
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', files: many, directories: [], warnings: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', files: many, sidecarCount: 0, directories: [], warnings: [] });
   vi.mocked(window.photography.getMetadata).mockImplementation(async path => path === many[0].path ? timed(path) : warning(path));
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />)); await captureSort();
   const pending: Array<{ path: string; finish: (value: MediaMetadata) => void }> = [];
@@ -471,7 +471,7 @@ test('leaving a directory cancels capture retry without adding failures to the n
   vi.mocked(window.photography.getMetadata).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   await act(async () => captureRetryButton()!.click());
   window.photography.chooseDirectory = vi.fn().mockResolvedValue({ path: '/other' });
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/other', files: [], directories: [], warnings: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/other', files: [], sidecarCount: 0, directories: [], warnings: [] });
   await clickText('更换浏览起点');
   await act(async () => finish(warning(files[1].path)));
   expect(captureRetryButton()).toBeUndefined();
@@ -480,7 +480,7 @@ test('leaving a directory cancels capture retry without adding failures to the n
 
 test('a fresh filter read after cache eviction publishes capture failures at the batch boundary', async () => {
   const many = Array.from({ length: 140 }, (_, index) => ({ ...files[0], path: `/photos/${index}.jpg`, name: `${index}.jpg` }));
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', files: many, directories: [], warnings: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/photos', files: many, sidecarCount: 0, directories: [], warnings: [] });
   const reads = new Map<string, number>();
   vi.mocked(window.photography.getMetadata).mockImplementation(async path => {
     const count = (reads.get(path) ?? 0) + 1; reads.set(path, count);

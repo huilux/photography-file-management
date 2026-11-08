@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } f
 import type { DirectoryListing } from '../../shared/contracts';
 import { errorMessage } from '../lib/format';
 
-type Node = { directories: DirectoryListing['directories']; count: number; incomplete: boolean };
+type Node = { directories: DirectoryListing['directories']; fileCount: number; sidecarCount: number; incomplete: boolean };
 const within = (path: string, root: string) => path === root || path.startsWith(root === '/' ? '/' : `${root}/`);
 function ancestors(path: string, root: string): string[] {
   if (!within(path, root)) return [];
@@ -44,7 +44,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
 
   function observe(next: DirectoryListing) {
     if (!within(next.directory, root)) return;
-    const node = { directories: next.directories.filter(child => within(child.path, root) && child.path !== next.directory), count: next.files.length, incomplete: next.warnings.length > 0 };
+    const node = { directories: next.directories.filter(child => within(child.path, root) && child.path !== next.directory), fileCount: next.files.length + next.sidecarCount, sidecarCount: next.sidecarCount, incomplete: next.warnings.length > 0 };
     observations.current.set(next.directory, node);
     // A newer authoritative observation supersedes the old loading state as well.
     requests.current.get(next.directory)?.cancel();
@@ -203,34 +203,43 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
     const open = expanded.has(path);
     const selected = listing?.directory === path;
     const mayExpand = !node || node.directories.length > 0;
+    const status = errors.get(path) ?? (pending.has(path) ? '正在读取本层数量' : '可见时后台读取本层数量');
+    const unknownCount = errors.has(path) ? '!' : pending.has(path) ? '…' : '—';
+    const description = node ? `本层 ${node.directories.length} 个文件夹，${node.fileCount} 个文件（素材 ${node.fileCount - node.sidecarCount}、附属文件 ${node.sidecarCount}）${node.incomplete ? '；文件读取不完整，已知数量为下限' : ''}` : status;
     return <div key={path} className="browser-tree-node" role="treeitem" data-tree-path={path} data-tree-name={name}
       aria-label={name} aria-level={depth + 1} aria-posinset={position} aria-setsize={siblings}
-      aria-description={node ? `本层 ${node.count} 个素材${node.incomplete ? '，读取不完整' : ''}` : errors.has(path) ? '数量读取失败，可重试' : '正在按需读取本层素材数量'}
+      aria-description={description}
       aria-selected={selected} aria-expanded={mayExpand ? open : undefined}
       tabIndex={focusedPath === path ? 0 : -1} onFocus={event => { if (event.target === event.currentTarget) setFocusedPath(path); }}
       onKeyDown={event => onTreeKey(event, path)}>
       <div className={`folder-row ${selected ? 'is-active' : ''}`} style={{ '--tree-depth': depth } as CSSProperties}
         onClick={event => { if (event.detail < 2) enter(path); focusPath(path); }}
         onDoubleClick={() => { if (mayExpand) toggle(path); focusPath(path); }}>
-        {mayExpand ? <button type="button" tabIndex={-1} className="browser-tree-toggle" aria-label={`${open ? '收起' : '展开'}文件夹 ${name}`} aria-expanded={open} onClick={event => { event.stopPropagation(); focusPath(path); toggle(path); }} onDoubleClick={event => event.stopPropagation()}>
-          {pending.has(path) ? <RefreshCw size={13} className="browser-tree-loading" /> : open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        </button> : <div className="browser-tree-toggle" aria-hidden="true">{pending.has(path) ? <RefreshCw size={13} className="browser-tree-loading" /> : null}</div>}
-        <button type="button" tabIndex={-1} className="browser-tree-open" title={`${path}\n单击查看素材；双击展开或收起`} aria-label={`打开文件夹 ${name}`} aria-current={selected ? 'location' : undefined}>
-          {selected ? <FolderOpen size={15} /> : <Folder size={15} />}<span>{name}</span>
-          <small title={node ? `本层 ${node.count} 个素材${node.incomplete ? '（读取不完整）' : ''}；不含子文件夹及附属文件，0 不代表子文件夹为空；刷新该目录可更新` : errors.get(path) ?? (pending.has(path) ? '正在读取本层素材数' : '可见时后台读取本层素材数')}>{node ? `本层 ${node.count}${node.incomplete ? '+' : ''}` : errors.has(path) ? '!' : pending.has(path) ? '…' : '—'}</small>
-        </button>
+        <div className="browser-tree-label">
+          {mayExpand ? <button type="button" tabIndex={-1} className="browser-tree-toggle" aria-label={`${open ? '收起' : '展开'}文件夹 ${name}`} aria-expanded={open} onClick={event => { event.stopPropagation(); focusPath(path); toggle(path); }} onDoubleClick={event => event.stopPropagation()}>
+            {pending.has(path) ? <RefreshCw size={13} className="browser-tree-loading" /> : open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </button> : <div className="browser-tree-toggle" aria-hidden="true">{pending.has(path) ? <RefreshCw size={13} className="browser-tree-loading" /> : null}</div>}
+          <button type="button" tabIndex={-1} className="browser-tree-open" title={`${path}\n单击查看素材；双击展开或收起`} aria-label={`打开文件夹 ${name}`} aria-current={selected ? 'location' : undefined}>
+            {selected ? <FolderOpen size={15} /> : <Folder size={15} />}<span>{name}</span>
+          </button>
+        </div>
+        <small data-tree-count="folders" title={node ? `本层 ${node.directories.length} 个子文件夹，不含更深层目录；刷新该目录可更新` : status}>{node ? node.directories.length : unknownCount}</small>
+        <small data-tree-count="files" title={node ? `${description}；不含子文件夹内文件；刷新该目录可更新` : status}>{node ? `${node.fileCount}${node.incomplete ? '+' : ''}` : unknownCount}</small>
       </div>
       {errors.has(path) ? <div className="browser-tree-error" role="alert"><span>{errors.get(path)}</span><button type="button" disabled={pending.has(path)} onClick={() => void read(path)}>重试读取文件夹 {name}</button></div> : null}
       {open && node?.directories.length ? <div className="folder-rail__children" role="group">{node.directories.map((child, index) => renderNode(child.path, child.name, depth + 1, index + 1, node.directories.length))}</div> : null}
     </div>;
   }
 
-  return <aside id="browser-folder-rail" className="folder-rail">
-    <div className="folder-rail__heading"><strong>文件夹</strong><span title="可见目录自动读取本层素材数；不含子目录及附属文件；不完整显示 +">本层素材数</span></div>
-    <div ref={scrollRef} className="browser-tree-scroll"><div ref={treeRef} role="tree" aria-label="素材文件夹"
+  let countDigits = 3;
+  for (const node of nodes.values()) countDigits = Math.max(countDigits, String(node.directories.length).length, String(node.fileCount).length + (node.incomplete ? 1 : 0));
+  return <aside id="browser-folder-rail" className="folder-rail" style={{ '--browser-tree-count-width': `${Math.max(36, countDigits * 7)}px` } as CSSProperties}>
+    <div ref={scrollRef} className="browser-tree-scroll">
+      <div className="folder-rail__heading"><strong>名称</strong><span title="本层子文件夹数，不含更深层目录">文件夹</span><span title="本层文件数，含附属文件；不完整显示 +">文件</span></div>
+      <div ref={treeRef} role="tree" aria-label="素材文件夹"
       onFocusCapture={() => { focusInside.current = true; }}
       onBlurCapture={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusInside.current = false; }}
     >{root ? renderNode(root, root.split('/').filter(Boolean).at(-1) || '/', 0) : null}</div></div>
-    <div className="browser-tree-hint"><Info size={14} /><span>单击查看素材 · 双击展开/收起<br />数量不含子文件夹<br />↑↓ 移动 · ←→ 折叠/展开 · Enter 进入</span></div>
+    <div className="browser-tree-hint"><Info size={14} /><span>单击查看素材 · 双击展开/收起<br />仅统计本层 · 文件含附属文件<br />↑↓ 移动 · ←→ 折叠/展开 · Enter 进入</span></div>
   </aside>;
 }

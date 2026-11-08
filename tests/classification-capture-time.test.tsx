@@ -36,7 +36,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
   window.photography = {
-    listDirectory: vi.fn().mockResolvedValue({ files, warnings: [], directories: [] }),
+    listDirectory: vi.fn().mockResolvedValue({ files, warnings: [], sidecarCount: 0, directories: [] }),
     getMetadata: vi.fn().mockImplementation(async (filePath) => metadata(filePath, '2026:09:17 12:00:01')),
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, source: 'unavailable' }),
   } as unknown as PhotographyApi;
@@ -111,7 +111,7 @@ test('a late retry from the previous directory cannot change the new directory o
   vi.mocked(window.photography.getMetadata).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   await act(async () => retryButton()!.click());
   const other = { ...files[0], path: '/media/other/other.JPG', name: 'other.JPG' };
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/other', files: [other], warnings: [], directories: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/other', files: [other], warnings: [], sidecarCount: 0, directories: [] });
   vi.mocked(window.photography.getMetadata).mockResolvedValue(metadata(other.path, '2026:09:17 12:00:04'));
   await render('/media/other', cache);
   const cached = [...cache];
@@ -138,10 +138,10 @@ test('a repeated retry failure keeps its reason and can be retried again', async
 
 test('capture cache expires when ctime changes even if inode, size and mtime are unchanged', async () => {
   const cache = new Map<string, CaptureTime | null>();
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: [{ ...files[0], ctimeMs: 1 }], warnings: [], directories: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: [{ ...files[0], ctimeMs: 1 }], warnings: [], sidecarCount: 0, directories: [] });
   await render('/media/mixed', cache); await changeSort('capture');
   await act(async () => root.render(null));
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: [{ ...files[0], ctimeMs: 2 }], warnings: [], directories: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: [{ ...files[0], ctimeMs: 2 }], warnings: [], sidecarCount: 0, directories: [] });
   vi.mocked(window.photography.getMetadata).mockResolvedValue(metadata(files[0].path, '2026:09:17 12:00:03'));
   await render('/media/mixed', cache); await changeSort('capture');
   expect(window.photography.getMetadata).toHaveBeenCalledTimes(2);
@@ -151,7 +151,7 @@ test('capture cache expires when ctime changes even if inode, size and mtime are
 test('retry limits concurrent reads and switching sort cancels queued work and late results', async () => {
   const manyFiles = Array.from({ length: 6 }, (_, index) => ({ ...files[0], path: `/media/mixed/${index + 1}.JPG`, name: `${index + 1}.JPG` }));
   const cache = new Map<string, CaptureTime | null>();
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: manyFiles, warnings: [], directories: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: manyFiles, warnings: [], sidecarCount: 0, directories: [] });
   vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => warning(filePath));
   await render('/media/mixed', cache); await changeSort('capture');
   const pending: Array<{ filePath: string; finish: (value: MediaMetadata) => void }> = [];
@@ -170,7 +170,7 @@ test('retry limits concurrent reads and switching sort cancels queued work and l
 
 test('retry keeps the current page and selection when the recovered time changes page membership', async () => {
   const manyFiles = Array.from({ length: 61 }, (_, index) => ({ ...files[0], path: `/media/mixed/${index + 1}.JPG`, name: `${index + 1}.JPG` }));
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: manyFiles, warnings: [], directories: [] });
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: manyFiles, warnings: [], sidecarCount: 0, directories: [] });
   vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => filePath === files[0].path ? warning(filePath) : metadata(filePath, '2026:09:17 12:00:01'));
   await render(); await changeSort('capture');
   const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!;

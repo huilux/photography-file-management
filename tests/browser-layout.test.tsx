@@ -28,7 +28,7 @@ beforeEach(() => {
   window.localStorage.removeItem('photography.preview.showInspector');
   window.localStorage.removeItem('photography.importPreview.showInspector');
   window.photography = {
-    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, directories: [], warnings: [] }),
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/photos', parent: '/', files, sidecarCount: 0, directories: [], warnings: [] }),
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
     getMetadata: vi.fn().mockImplementation(async (filePath) => ({ path: filePath, summary: [], fields: [], source: 'filesystem' })),
     updatePreferences: vi.fn().mockResolvedValue(preferences),
@@ -64,9 +64,9 @@ test('素材浏览收起路径行、调整目录栏，并使用共用紧凑预�
   const layout = document.querySelector<HTMLElement>('.browser-layout')!;
   const separator = document.querySelector<HTMLElement>('.browser-tree-resizer')!;
   expect(getComputedStyle(layout).gridTemplateColumns).toContain('6px');
-  expect(separator.getAttribute('aria-valuenow')).toBe('196');
+  expect(separator.getAttribute('aria-valuenow')).toBe('232');
   await act(async () => separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
-  expect(separator.getAttribute('aria-valuenow')).toBe('216');
+  expect(separator.getAttribute('aria-valuenow')).toBe('252');
   separator.setPointerCapture = vi.fn();
   separator.hasPointerCapture = vi.fn(() => false);
   layout.getBoundingClientRect = vi.fn(() => ({ left: 100 }) as DOMRect);
@@ -76,6 +76,9 @@ test('素材浏览收起路径行、调整目录栏，并使用共用紧凑预�
     separator.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
   });
   expect(layout.style.getPropertyValue('--browser-tree-width')).toBe('240px');
+  await act(async () => separator.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
+  expect(separator.getAttribute('aria-valuemin')).toBe('180');
+  expect(separator.getAttribute('aria-valuenow')).toBe('180');
 
   const card = document.querySelector<HTMLElement>('.media-card')!;
   await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
@@ -93,7 +96,7 @@ test('素材浏览返回模块后恢复上次进入的文件夹', async () => {
     directory,
     parent: directory === '/photos/child' ? '/photos' : '/',
     files: [],
-    directories: directory === '/photos' ? [{ name: 'child', path: '/photos/child' }] : [],
+    sidecarCount: 0, directories: directory === '/photos' ? [{ name: 'child', path: '/photos/child' }] : [],
     warnings: [],
   }));
   vi.mocked(window.photography.updatePreferences).mockImplementation(async (patch) => {
@@ -122,7 +125,7 @@ test('上次浏览的文件夹已移走时退回浏览起点', async () => {
   const saved = { ...preferences, browser: { ...preferences.browser, currentDirectory: '/photos/missing' } };
   vi.mocked(window.photography.listDirectory).mockImplementation(async (directory) => {
     if (directory === '/photos/missing') throw new Error('目录不存在');
-    return { directory, parent: '/', files, directories: [], warnings: [] };
+    return { directory, parent: '/', files, sidecarCount: 0, directories: [], warnings: [] };
   });
   await act(async () => root.render(<BrowserWorkspace preferences={saved} setPreferences={vi.fn()} />));
   expect(window.photography.listDirectory).toHaveBeenNthCalledWith(1, '/photos/missing', [], expect.any(String));

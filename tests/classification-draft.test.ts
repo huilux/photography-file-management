@@ -3,7 +3,7 @@ import { createClassificationDraft, revalidateClassificationDraft } from '../src
 import { DEFAULT_PREFERENCES } from '../src/main/services/preferences';
 import type { BrowserFile, DirectoryListing, SourceFolderNode } from '../src/shared/contracts';
 const folder = (path: string): SourceFolderNode => ({ path, name: path.split('/').at(-1)!, fileCount: 1, extensions: [{ extension: 'JPG', count: 1 }], children: [] });
-const listing = (directory: string, names: string[] = []): DirectoryListing => ({ directory, parent: '/photos', directories: [], warnings: [],
+const listing = (directory: string, names: string[] = []): DirectoryListing => ({ directory, parent: '/photos', sidecarCount: 0, directories: [], warnings: [],
   files: names.map((name, index): BrowserFile => ({ path: `${directory}/${name}`, name, stem: name.split('.')[0], extension: 'JPG', kind: 'image', size: 1, mtimeMs: 1, identity: { size: 1, mtimeMs: 1, ino: index, dev: 1 }, sidecars: [] })) });
 
 test('restoration filters vanished directory/file marks while retaining rules, groups and current path intent', async () => {

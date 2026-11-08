@@ -16,12 +16,29 @@ test('browsing shares RAW preference, exact names and versioned XMP ownership wi
   const direct = await readDirectFiles(root, ['XMP']);
   const expected = matchSidecars(direct.files, ['XMP']);
   expect(result.files.map(file => file.name)).toEqual(['PHOTO.JPG', 'PHOTO.RW2']);
+  expect(result.sidecarCount).toBe(4);
   for (const file of result.files) {
     expect(file.sidecars).toEqual((expected.attached.get(file.path) ?? []).map(item => item.path));
     expect(file.possibleSidecars).toEqual([]); expect(file.sidecarStatus).toBe('complete');
   }
   expect(result.files[0].sidecars.map(file => path.basename(file))).toEqual(['PHOTO.JPG.xmp']);
   expect(result.files[1].sidecars.map(file => path.basename(file))).toEqual(['PHOTO_01.RW2.xmp', 'PHOTO.xmp']);
+});
+
+test('current-level counts include orphan and ambiguous sidecars once and exclude descendants and symlinks', async () => {
+  await fixture(['A.JPG', 'A.PNG', 'A.xmp', 'orphan.xmp', '.hidden.xmp', 'README.TXT']);
+  await fs.mkdir(path.join(root, 'child'));
+  await fs.mkdir(path.join(root, 'empty'));
+  await fs.writeFile(path.join(root, 'child', 'nested.xmp'), 'descendant');
+  await fs.symlink('A.xmp', path.join(root, 'linked.xmp'));
+  await fs.symlink('child', path.join(root, 'linked-folder'));
+  const result = await listDirectory(root, ['XMP']);
+  expect(result.directories.map(folder => folder.name)).toEqual(['child', 'empty']);
+  expect(result.files).toHaveLength(3);
+  expect(result.sidecarCount).toBe(3);
+  const withoutSidecarRules = await listDirectory(root, []);
+  expect(withoutSidecarRules.files).toHaveLength(6);
+  expect(withoutSidecarRules.sidecarCount).toBe(0);
 });
 
 test('same-stem and versioned ambiguities are candidates instead of definite attachments', async () => {
@@ -41,6 +58,7 @@ test.each(['PHOTO.RW2', 'PHOTO.xmp'])('a failed observation of %s never promotes
   }) as typeof fs.lstat);
   const result = await listDirectory(root, ['XMP']);
   expect(result.warnings).toContainEqual(expect.objectContaining({ path: path.join(root, failed) }));
+  expect(result.sidecarCount).toBe(failed === 'PHOTO.xmp' ? 1 : 2);
   expect(result.files.every(file => file.sidecarStatus === 'incomplete' && file.sidecars.length === 0)).toBe(true);
   const candidate = result.files.find(file => file.name === (failed === 'PHOTO.RW2' ? 'PHOTO.JPG' : 'PHOTO.RW2'))!;
   expect(candidate.possibleSidecars).toContain(path.join(root, failed === 'PHOTO.RW2' ? 'PHOTO.xmp' : 'PHOTO_01.RW2.xmp'));
@@ -55,6 +73,7 @@ test('a sidecar changed to a symlink before its stat is excluded and its target 
   }) as typeof fs.lstat);
   const result = await listDirectory(root, ['XMP']);
   expect(result.files.find(file => file.name === 'PHOTO.RW2')?.sidecars).toEqual([]);
+  expect(result.sidecarCount).toBe(0);
   expect(await fs.readFile(path.join(root, 'target.txt'), 'utf8')).toBe('fixture');
 });
 

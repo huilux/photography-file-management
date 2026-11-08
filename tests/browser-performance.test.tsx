@@ -17,7 +17,7 @@ beforeEach(() => {
     IntersectionObserver: class { observe() {} disconnect() {} },
   });
   window.photography = {
-    listDirectory: vi.fn().mockResolvedValue({ directory: '/large', parent: '/', files, directories: [], warnings: [] }),
+    listDirectory: vi.fn().mockResolvedValue({ directory: '/large', parent: '/', files, sidecarCount: 0, directories: [], warnings: [] }),
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
     getMetadata: vi.fn().mockImplementation(async (path) => ({ path, summary: [], fields: [], source: 'filesystem' })),
     updatePreferences: vi.fn().mockResolvedValue(preferences),
@@ -49,7 +49,7 @@ test('拍摄时间排序限制并发，切换排序后停止提交旧目录任�
 });
 
 test('同一目录切回拍摄时间排序复用已读取结果', async () => {
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/large', parent: '/', files: files.slice(0, 3), directories: [], warnings: [] } as never);
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/large', parent: '/', files: files.slice(0, 3), sidecarCount: 0, directories: [], warnings: [] } as never);
   await act(async () => root.render(<BrowserWorkspace preferences={{ ...preferences, browser: { ...preferences.browser, sortField: 'captureTime' } }} setPreferences={vi.fn()} />));
   const count = vi.mocked(window.photography.getMetadata).mock.calls.length;
   const sort = document.querySelector<HTMLSelectElement>('select[aria-label="排序字段"]')!;
@@ -59,7 +59,7 @@ test('同一目录切回拍摄时间排序复用已读取结果', async () => {
 });
 
 test('拍摄时间排序使用独立子秒和时区，无效日期末尾显示', async () => {
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/large', parent: '/', files: files.slice(0, 4), directories: [], warnings: [] } as never);
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/large', parent: '/', files: files.slice(0, 4), sidecarCount: 0, directories: [], warnings: [] } as never);
   vi.mocked(window.photography.getMetadata).mockImplementation(async path => {
     const index = Number(path.match(/(\d+)\.jpg$/u)![1]);
     return { path, source: 'exiv2', summary: [], fields: Object.entries({
