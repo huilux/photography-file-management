@@ -59,6 +59,7 @@ def inspect(name):
 
 try:
  native('reload-renderer'); press('Alt+2'); waitfor('!!document.querySelector("[role=tree]")')
+ press('Alt+6'); cli('find','role','button','click','--name','键位方式'); cli('click','input[name="keyboard-mode"][value="vim"]'); click('保存键位设置'); waitfor('document.body.textContent.includes("键位设置已保存并生效")'); press('Alt+2')
  native('choose', fixture='browser-trash'); click('更换浏览起点')
  waitfor('document.querySelector(".browser-current-path").textContent.includes("browser-trash")')
  click('多选素材'); search('shot-'); cli('click','.media-card[data-grid-index="0"]'); press('Shift+End')
@@ -80,10 +81,10 @@ try:
  search('shot-002.JPG'); click('全选当前结果'); search('shot-003.JPG'); cli('click','.media-card')
  check('筛选隐藏选择明确计数', js('document.querySelector(".browser-batch-tools strong").textContent.includes("已选 2")&&document.querySelector(".browser-batch-tools strong").textContent.includes("1 项不在当前筛选")'))
  inspect('hidden-selection')
- click('将所选素材移入回收站'); waitfor('!!document.querySelector(".browser-trash-dialog .button--danger:not(:disabled)")')
+ cli('focus','.media-card[tabindex="0"]'); press('d'); press('d'); waitfor('!!document.querySelector(".browser-trash-dialog .button--danger:not(:disabled)")')
  check('确认同时包括隐藏和可见项', js('document.querySelector(".browser-trash-dialog").textContent.includes("shot-002.JPG")&&document.querySelector(".browser-trash-dialog").textContent.includes("shot-003.JPG")'))
  check('批量确认默认焦点取消', js('document.activeElement.textContent==="取消"'))
- cli('click','.browser-trash-dialog .button--danger'); waitfor('!document.querySelector(".browser-trash-dialog")')
+ press('y'); waitfor('!document.querySelector(".browser-trash-dialog")')
  check('真实回收全部所选主体', all(not (folder/name).exists() for name in ['shot-002.JPG','shot-003.JPG']))
  check('批量成功清空对应勾选并保留筛选', js('document.querySelector(".browser-batch-tools strong").textContent.includes("已选 0")&&document.querySelector("input[aria-label=搜索当前目录]").value==="shot-003.JPG"'))
  click('查看任务报告'); waitfor('!!document.querySelector(".task-report-dialog")')
@@ -108,6 +109,7 @@ try:
  check('私有系统回收站保留实际文件内容', all(any(p.is_file() and p.read_bytes()==before[name] for p in private_trash) for name in deleted))
  native('choose',fixture='photos'); click('更换浏览起点'); waitfor('document.querySelector(".browser-current-path summary strong").textContent==="photos"')
  check('更换目录清空多选范围', not js('!!document.querySelector(".browser-batch-tools")'))
+ press('Alt+6'); cli('find','role','button','click','--name','键位方式'); cli('click','input[name="keyboard-mode"][value="standard"]'); click('保存键位设置'); waitfor('document.body.textContent.includes("键位设置已保存并生效")'); press('Alt+2')
  print(f'{len(checks)} checks passed; evidence: {output}',flush=True)
 finally:
  try: native('release-reads')

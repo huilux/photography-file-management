@@ -10,12 +10,16 @@ import { PaginatedList } from './PaginatedList';
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { useCleanupTask } from '../lib/useCleanupTask';
 import { errorMessage, formatBytes } from '../lib/format';
+import { useKeyboardMode } from '../lib/keyboard-mode';
+import { ownsPreviewKeys } from '../lib/preview-shortcuts';
+import { isTopViewer } from './ViewerDialog';
 
 export function BrowserTrashDialog({ root, files, onClose, onExecuting, onResult }: {
   root: string; files: FileDescriptor[]; onClose(): void; onExecuting(busy: boolean): void; onResult(result: BrowserTrashResult): void;
 }) {
   const preparation = usePreparationTask();
   const cleanup = useCleanupTask();
+  const vim = useKeyboardMode() === 'vim';
   const [plan, setPlan] = useState<BrowserTrashPlan | null>(null);
   const [error, setError] = useState('');
   const [preparing, setPreparing] = useState(true);
@@ -49,8 +53,18 @@ export function BrowserTrashDialog({ root, files, onClose, onExecuting, onResult
   const total = plannedFiles.reduce((sum, item) => sum + item.file.size, 0);
   const sidecarCount = plan ? plannedFiles.length - plan.groups.length : 0;
   return createPortal(<ConfirmationModal labelledBy="browser-trash-title" busy={executing} onCancel={onClose}>
-    <section className="confirmation-dialog browser-trash-dialog">
-      <header><h2 id="browser-trash-title">移入回收站</h2><p>只处理本次确认的素材及唯一归属附属文件。可通过系统回收站恢复。</p></header>
+    <section className="confirmation-dialog browser-trash-dialog" onKeyDown={event => {
+      if (!vim || executing || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
+        || event.nativeEvent.isComposing || ownsPreviewKeys(event.target) || !isTopViewer(event.currentTarget.closest<HTMLElement>('[role="dialog"]'))) return;
+      if (event.key !== 'y' && event.key !== 'n') return;
+      event.preventDefault(); event.stopPropagation();
+      if (event.repeat) return;
+      if (event.key === 'n') onClose();
+      else if (!preparing && plan) void execute();
+    }}>
+      <header><h2 id="browser-trash-title">移入回收站</h2><p>只处理本次确认的素材及唯一归属附属文件。可通过系统回收站恢复。</p>
+        <p>{vim ? <><kbd>y</kbd> 核对完成后确认 · <kbd>n</kbd> / <kbd>Esc</kbd> 取消 · </> : null}<kbd>Tab</kbd> 切换按钮，<kbd>Enter</kbd> 激活所选按钮</p>
+      </header>
       <div className="browser-trash-dialog__body">
         <p>将移入回收站：{files.length} 个素材{sidecarCount ? `和 ${sidecarCount} 个附属文件` : ''}，共 {formatBytes(total)}。</p>
         <PaginatedList items={plannedFiles} label="回收文件">{visible => <ul className="browser-trash-files">{visible.map(({ file, owner }) => <li key={file.path} className="browser-trash-file">
@@ -65,7 +79,7 @@ export function BrowserTrashDialog({ root, files, onClose, onExecuting, onResult
         {error ? <Notice tone="danger">{error}</Notice> : null}
         {executing ? <CleanupStatus progress={cleanup.progress} stopping={cleanup.stopping} onStop={() => void cleanup.stop().catch(caught => setError(errorMessage(caught)))} /> : null}
       </div>
-      <footer className="modal-actions"><Button data-confirmation-cancel disabled={executing} onClick={onClose}>取消</Button><Button tone="danger" disabled={preparing || executing || !plan} onClick={() => void execute()}>{executing ? '正在移入回收站…' : '移入回收站'}</Button></footer>
+      <footer className="modal-actions"><Button data-confirmation-cancel aria-keyshortcuts={vim ? 'N Escape' : 'Escape'} disabled={executing} onClick={onClose}>取消</Button><Button tone="danger" aria-keyshortcuts={vim ? 'Y' : undefined} disabled={preparing || executing || !plan} onClick={() => void execute()}>{executing ? '正在移入回收站…' : '移入回收站'}</Button></footer>
     </section>
   </ConfirmationModal>, document.body);
 }

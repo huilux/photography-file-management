@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { AppPreferences, BrowserFile, BrowserTrashPlan, DirectoryListing, PhotographyApi } from '../src/shared/contracts';
+import type { AppPreferences, BrowserFile, BrowserTrashPlan, BrowserTrashResult, DirectoryListing, PhotographyApi } from '../src/shared/contracts';
 import { BrowserWorkspace } from '../src/renderer/screens/BrowserWorkspace';
 import { MediaPreview } from '../src/renderer/components/MediaPreview';
 import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
@@ -262,4 +262,75 @@ test('a removed range anchor falls back to the current visible photo after refre
   vi.mocked(window.photography.listDirectory).mockResolvedValue({ ...listing, files: files.slice(0, 2) });
   await click(ariaButton('刷新当前目录')); expect(selectedName()).toBe('A.JPG');
   await mouseSelect(1, { shiftKey: true }); expect(checked()).toEqual(['A.JPG', 'B.JPG']);
+});
+
+test.each([false, true])('Vim dd then y confirms single/batch trash without changing the default cancel focus (batch=%s)', async batch => {
+  await render(true); if (batch) await mouseSelect(2, { ctrlKey: true });
+  await key(cards()[batch ? 2 : 0], 'd'); await key(cards()[batch ? 2 : 0], 'd');
+  expect(document.activeElement).toBe(button('取消'));
+  expect(document.querySelector('.browser-trash-dialog')?.textContent).toContain('核对完成后确认');
+  expect(button('移入回收站').getAttribute('aria-keyshortcuts')).toBe('Y');
+  await key(button('取消'), 'y');
+  expect(window.photography.executeBrowserTrash).toHaveBeenCalledOnce();
+  expect(vi.mocked(window.photography.prepareBrowserTrash).mock.calls[0][0].files).toHaveLength(batch ? 2 : 1);
+});
+
+test.each(['n', 'Escape'])('Vim %s cancels confirmation without moving any file', async cancelKey => {
+  await render(true); await key(cards()[0], 'd'); await key(cards()[0], 'd');
+  await key(button('取消'), cancelKey);
+  expect(document.querySelector('.browser-trash-dialog')).toBeNull();
+  expect(window.photography.executeBrowserTrash).not.toHaveBeenCalled();
+});
+
+test('an early or repeated y never schedules trash when preparation becomes ready', async () => {
+  let finish!: (value: BrowserTrashPlan) => void;
+  vi.mocked(window.photography.prepareBrowserTrash).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await render(true); await key(cards()[0], 'd'); await key(cards()[0], 'd');
+  await key(button('取消'), 'y');
+  await act(async () => finish(plan()));
+  expect(window.photography.executeBrowserTrash).not.toHaveBeenCalled();
+  await key(button('取消'), 'y', { repeat: true });
+  expect(window.photography.executeBrowserTrash).not.toHaveBeenCalled();
+  await key(button('取消'), 'y'); expect(window.photography.executeBrowserTrash).toHaveBeenCalledOnce();
+});
+
+test('confirmation shortcuts ignore editing, composing, modified and background key events', async () => {
+  await render(true); await click(ariaButton('移入回收站'));
+  const cancel = button('取消');
+  for (const extra of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { isComposing: true }]) {
+    await key(cancel, 'y', extra); await key(cancel, 'n', extra);
+  }
+  const input = document.querySelector('.browser-trash-dialog')!.appendChild(document.createElement('input'));
+  await key(input, 'y'); await key(input, 'n'); input.remove();
+  const overlay = document.body.appendChild(document.createElement('div'));
+  overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true');
+  await key(cancel, 'y'); await key(cancel, 'n'); overlay.remove();
+  expect(document.querySelector('.browser-trash-dialog')).not.toBeNull();
+  expect(window.photography.executeBrowserTrash).not.toHaveBeenCalled();
+});
+
+test('pending trash ignores repeated confirmation and cancel keys and cannot submit twice', async () => {
+  let finish!: (value: BrowserTrashResult) => void;
+  vi.mocked(window.photography.executeBrowserTrash).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await render(true); await click(ariaButton('移入回收站')); await key(button('取消'), 'y');
+  const dialog = document.querySelector<HTMLElement>('[aria-labelledby="browser-trash-title"]')!;
+  await key(dialog, 'y'); await key(dialog, 'n'); await key(dialog, 'Escape');
+  expect(window.photography.executeBrowserTrash).toHaveBeenCalledOnce(); expect(document.querySelector('.browser-trash-dialog')).not.toBeNull();
+  await act(async () => finish({ removedPaths: [], failures: [], stopped: true }));
+});
+
+test('standard mode keeps y and n as ordinary keys and advertises Tab/Enter', async () => {
+  await render(); await click(ariaButton('移入回收站'));
+  await key(button('取消'), 'y'); await key(button('取消'), 'n');
+  expect(document.querySelector('.browser-trash-dialog')?.textContent).toContain('切换按钮');
+  expect(button('移入回收站').getAttribute('aria-keyshortcuts')).toBeNull();
+  expect(document.activeElement).toBe(button('取消')); expect(window.photography.executeBrowserTrash).not.toHaveBeenCalled();
+});
+
+test('Vim preview dd then y continues with the next photo without a mouse', async () => {
+  await render(true); await key(cards()[0], 'Enter');
+  const preview = document.querySelector<HTMLElement>('.file-preview-dialog')!;
+  await key(preview, 'd'); await key(preview, 'd'); await key(button('取消'), 'y');
+  expect(window.photography.executeBrowserTrash).toHaveBeenCalledOnce();
+  expect(document.querySelector('.file-preview__identity strong')?.textContent).toBe('B.JPG');
 });
