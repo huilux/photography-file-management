@@ -104,7 +104,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
     if (!listing || !within(listing.directory, root)) return;
     observe(listing);
     const parents = ancestors(listing.directory, root);
-    setExpanded(current => new Set([...current, ...parents.slice(0, -1), root]));
+    setExpanded(current => new Set([...current, ...parents.slice(0, -1)]));
     // Restore only the route to the current directory, not siblings or their descendants.
     let active = true;
     void (async () => {
@@ -160,7 +160,6 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   }
 
   function enter(path: string) {
-    setExpanded(current => new Set(current).add(path));
     setFocusedPath(path);
     onNavigate(path);
   }
@@ -210,11 +209,13 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
       aria-selected={selected} aria-expanded={mayExpand ? open : undefined}
       tabIndex={focusedPath === path ? 0 : -1} onFocus={event => { if (event.target === event.currentTarget) setFocusedPath(path); }}
       onKeyDown={event => onTreeKey(event, path)}>
-      <div className={`folder-row ${selected ? 'is-active' : ''}`} style={{ '--tree-depth': depth } as CSSProperties} onClick={() => { enter(path); focusPath(path); }}>
-        {mayExpand ? <button type="button" tabIndex={-1} className="browser-tree-toggle" aria-label={`${open ? '收起' : '展开'}文件夹 ${name}`} aria-expanded={open} onClick={event => { event.stopPropagation(); focusPath(path); toggle(path); }}>
+      <div className={`folder-row ${selected ? 'is-active' : ''}`} style={{ '--tree-depth': depth } as CSSProperties}
+        onClick={event => { if (event.detail < 2) enter(path); focusPath(path); }}
+        onDoubleClick={() => { if (mayExpand) toggle(path); focusPath(path); }}>
+        {mayExpand ? <button type="button" tabIndex={-1} className="browser-tree-toggle" aria-label={`${open ? '收起' : '展开'}文件夹 ${name}`} aria-expanded={open} onClick={event => { event.stopPropagation(); focusPath(path); toggle(path); }} onDoubleClick={event => event.stopPropagation()}>
           {pending.has(path) ? <RefreshCw size={13} className="browser-tree-loading" /> : open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </button> : <div className="browser-tree-toggle" aria-hidden="true">{pending.has(path) ? <RefreshCw size={13} className="browser-tree-loading" /> : null}</div>}
-        <button type="button" tabIndex={-1} className="browser-tree-open" title={`${path}\n单击进入；左侧箭头展开或收起`} aria-label={`打开文件夹 ${name}`} aria-current={selected ? 'location' : undefined}>
+        <button type="button" tabIndex={-1} className="browser-tree-open" title={`${path}\n单击查看素材；双击展开或收起`} aria-label={`打开文件夹 ${name}`} aria-current={selected ? 'location' : undefined}>
           {selected ? <FolderOpen size={15} /> : <Folder size={15} />}<span>{name}</span>
           <small title={node ? `${node.incomplete ? '读取不完整；' : ''}上次读取的直接素材数，刷新该目录可更新` : errors.get(path) ?? (pending.has(path) ? '正在读取直接素材数' : '可见时后台读取直接素材数')}>{node ? `${node.count}${node.incomplete ? '+' : ''}` : errors.has(path) ? '!' : pending.has(path) ? '…' : '—'}</small>
         </button>
@@ -230,6 +231,6 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
       onFocusCapture={() => { focusInside.current = true; }}
       onBlurCapture={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusInside.current = false; }}
     >{root ? renderNode(root, root.split('/').filter(Boolean).at(-1) || '/', 0) : null}</div></div>
-    <div className="browser-tree-hint"><Info size={14} /><span>单击文件夹行进入 · 左侧箭头展开/收起<br />↑↓ 移动 · ←→ 折叠/展开 · Enter 进入</span></div>
+    <div className="browser-tree-hint"><Info size={14} /><span>单击查看素材 · 双击展开/收起<br />↑↓ 移动 · ←→ 折叠/展开 · Enter 进入</span></div>
   </aside>;
 }

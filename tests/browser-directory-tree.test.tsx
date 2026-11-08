@@ -111,13 +111,15 @@ test('文件夹读取中仍能收起，完成后不强制重新展开', async ()
   expect(window.photography.listDirectory).toHaveBeenCalledOnce();
 });
 
-test('点击文件夹名称直接进入并展开，无需命中箭头；树方向键只移动焦点', async () => {
+test('单击名称只切换素材目录，方向键展开并移动焦点', async () => {
   vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child',['nested'],2));
   await act(async()=>render());
   await click('打开文件夹 child');
   expect(navigate).toHaveBeenCalledWith('/photos/child');
   await act(async()=>render('/photos',listing('/photos/child',['nested'],2)));
-  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).toBeNull();
+  const child = document.querySelector<HTMLElement>('[data-tree-path="/photos/child"]')!;
+  await act(async () => child.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })));
   const rows=[...document.querySelectorAll<HTMLElement>('[role="treeitem"]')];
   expect(rows).toHaveLength(3);
   await act(async()=>{rows[0].focus();rows[0].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}));});
@@ -195,19 +197,31 @@ test('changing the tree root cancels old UUIDs and old responses cannot populate
   expect(document.querySelector('[aria-label="打开文件夹 new-child"]')).not.toBeNull();
 });
 
-test.each([2, 3])('连续点击名称 %i 次始终进入并展开，不反向收起', async clicks => {
+test.each([false, true])('双击切换展开状态，导航完成前后均不覆盖结果（延迟导航：%s）', async delayed => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', ['nested'], 2));
   await act(async () => render());
   const name = document.querySelector<HTMLButtonElement>('[aria-label="打开文件夹 child"]')!;
   await act(async () => name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
-  await act(async () => render('/photos', listing('/photos/child', ['nested'], 2)));
+  if (!delayed) await act(async () => render('/photos', listing('/photos/child', ['nested'], 2)));
   await act(async () => {
     name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
     name.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
-    if (clicks === 3) name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 3 }));
   });
+  if (delayed) await act(async () => render('/photos', listing('/photos/child', ['nested'], 2)));
   expect(document.querySelector('[aria-label="打开文件夹 nested"]')).not.toBeNull();
   expect(document.querySelector('[data-tree-path="/photos/child"]')?.getAttribute('aria-expanded')).toBe('true');
   expect(document.querySelector('[aria-label="打开文件夹 child"]')?.getAttribute('aria-current')).toBe('location');
+  expect(navigate).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    name.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+    name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 3 }));
+  });
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).toBeNull();
+  expect(document.querySelector('[data-tree-path="/photos/child"]')?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => render('/photos', listing('/photos/child', ['nested'], 2)));
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).toBeNull();
 });
 
 test('单击文件夹整行的空白也进入目录，箭头仍只控制展开', async () => {
@@ -218,13 +232,28 @@ test('单击文件夹整行的空白也进入目录，箭头仍只控制展开',
   expect(navigate).toHaveBeenCalledTimes(1);
   expect(navigate).toHaveBeenCalledWith('/photos/child');
   await act(async () => render('/photos', listing('/photos/child', ['nested'], 2)));
-  navigate.mockClear();
-  await click('收起文件夹 child');
   expect(document.querySelector('[aria-label="打开文件夹 nested"]')).toBeNull();
-  expect(navigate).not.toHaveBeenCalled();
+  navigate.mockClear();
   await click('展开文件夹 child');
   expect(document.querySelector('[aria-label="打开文件夹 nested"]')).not.toBeNull();
   expect(navigate).not.toHaveBeenCalled();
+  await click('收起文件夹 child');
+  expect(document.querySelector('[aria-label="打开文件夹 nested"]')).toBeNull();
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+test('双击根目录收起后，较晚的目录导航结果不能重新展开它', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos', ['child'], 3));
+  await act(async () => render('/photos', listing('/photos/child')));
+  const name = document.querySelector<HTMLButtonElement>('[aria-label="打开文件夹 photos"]')!;
+  await act(async () => {
+    name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    name.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+  });
+  await act(async () => render());
+  expect(document.querySelector('[aria-label="打开文件夹 child"]')).toBeNull();
+  expect(document.querySelector('[role="treeitem"]')?.getAttribute('aria-expanded')).toBe('false');
 });
 
 test('没有子目录时，空箭头占位也属于可单击进入的整行', async () => {
@@ -235,4 +264,31 @@ test('没有子目录时，空箭头占位也属于可单击进入的整行', as
   await act(async () => slot.click());
   expect(navigate).toHaveBeenCalledTimes(1);
   expect(navigate).toHaveBeenCalledWith('/photos/child');
+});
+
+test('双击箭头只执行两次箭头切换，不冒泡导航或触发行双击', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', ['nested'], 2));
+  await act(async () => render());
+  const arrow = document.querySelector('[aria-label="展开文件夹 child"]')!;
+  await act(async () => arrow.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })));
+  await act(async () => {
+    arrow.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    arrow.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+  });
+  expect(document.querySelector('[data-tree-path="/photos/child"]')?.getAttribute('aria-expanded')).toBe('false');
+  expect(navigate).not.toHaveBeenCalled();
+});
+
+test('无子目录的文件夹双击只导航一次，不显示展开状态', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', [], 2));
+  await act(async () => render());
+  await click('展开文件夹 child');
+  const name = document.querySelector('[aria-label="打开文件夹 child"]')!;
+  await act(async () => {
+    name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    name.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    name.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+  });
+  expect(navigate).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[data-tree-path="/photos/child"]')?.hasAttribute('aria-expanded')).toBe(false);
 });
