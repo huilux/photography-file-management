@@ -1,7 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { IconButton } from './Ui';
-import { modifiedShortcut } from '../lib/preview-shortcuts';
+import { modifiedShortcut, previewCloseKey } from '../lib/preview-shortcuts';
+import { useKeyboardMode } from '../lib/keyboard-mode';
 
 export function isTopViewer(element: HTMLElement | null): boolean {
   return Boolean(element && !document.querySelector('.open-with-overlay') && [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1) === element);
@@ -12,6 +13,8 @@ export function ViewerDialog({ title, onClose, children, toolbar, className = ''
   const ref = useRef<HTMLDivElement>(null);
   const opener = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   const close = useRef(onClose); close.current = onClose;
+  const keyboardMode = useKeyboardMode();
+  const mode = useRef(keyboardMode); mode.current = keyboardMode;
   useEffect(() => {
     const dialog = ref.current!;
     const background: Array<{ node: HTMLElement; inert: boolean; hidden: string | null }> = [];
@@ -27,7 +30,7 @@ export function ViewerDialog({ title, onClose, children, toolbar, className = ''
     }
     dialog.querySelector<HTMLButtonElement>('[data-viewer-close]')?.focus();
     const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !modifiedShortcut(event) && !document.fullscreenElement && isTopViewer(dialog)) { event.preventDefault(); close.current(); }
+      if (previewCloseKey(event, mode.current) && !modifiedShortcut(event) && !document.fullscreenElement && isTopViewer(dialog)) { event.preventDefault(); close.current(); }
     };
     window.addEventListener('keydown', key);
     return () => {

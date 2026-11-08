@@ -48,7 +48,10 @@ python3 tests/electron/check-auxiliary.py classification /tmp/photography-recove
 
 ```sh
 python3 tests/electron/check-viewing-tree.py /tmp/photography-viewing-tree
+python3 tests/electron/check-vim-keys.py /tmp/photography-vim-keys
 ```
+
+`check-vim-keys.py` 需连接新启动的隔离环境，验证标准 / Vim 设置保存、即时生效与重载保留，以及真实键盘的 hjkl、gg/G、网格半页、搜索和返回、单图 / 多图预览与 q、目录树导航。键位设置和浏览状态均检查三种窗口尺寸与深浅主题、axe 明确违规；只写入隔离环境的应用偏好，不执行素材复制、移动或清理。
 
 该检查不执行素材导入、归类或清理；在隔离夹具中补充本层零文件、素材与匹配/孤立附属文件、四十个子文件夹，验证双计数范围、素材网格口径、表头滚动固定和两列对齐。另验证未打开目录的数量、整行空白及无子目录占位的真实鼠标点击、单击进入保留展开状态且双击切换展开/收起、独立箭头折叠、树方向键、单图双击/旋转/焦点，以及浏览、四图、导入和对账的共享参数条。三种尺寸与深浅主题检查布局并保存原生截图和 axe 结果；主题样式直接切换根属性，偏好保存另由现有测试覆盖。
 

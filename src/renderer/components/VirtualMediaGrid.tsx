@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
 
 /** Fixed-height rows keep rendering proportional to the viewport, not the directory. */
 export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize, gridRef, selectedPath, onSelect, renderFile }: {
@@ -9,6 +10,8 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
   onSelect: (path: string) => void;
   renderFile: (file: T, index: number) => ReactNode;
 }) {
+  const keyboardMode = useKeyboardMode();
+  const navigationKey = useNavigationKey();
   const [viewport, setViewport] = useState({ width: 760, height: 640 });
   const [scrollTop, setScrollTop] = useState(0);
   const scrollAnchor = useRef({ index: 0, rowOffset: 0 });
@@ -88,16 +91,17 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     role="group" aria-label="素材缩略图" tabIndex={selectedMounted ? -1 : 0}
     onFocus={event => { if (event.target === event.currentTarget) navigate(selectedIndex < 0 ? Math.floor(top / rowHeight) * columns : selectedIndex); }}
     onKeyDown={event => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      const page = Math.max(1, Math.floor(viewport.height / rowHeight)) * columns;
+      const key = navigationKey(event);
+      if (!key || (event.shiftKey && !(keyboardMode === 'vim' && event.key === 'G'))) return;
+      const page = Math.max(1, Math.floor(viewport.height / rowHeight / (event.ctrlKey ? 2 : 1))) * columns;
       const index = Math.max(0, selectedIndex);
       const destinations: Record<string, number> = {
         ArrowLeft: index - 1, ArrowRight: index + 1, ArrowUp: index - columns, ArrowDown: index + columns,
         Home: 0, End: files.length - 1, PageUp: index - page, PageDown: index + page,
       };
-      if (!(event.key in destinations)) return;
+      if (!(key in destinations)) return;
       event.preventDefault();
-      navigate(destinations[event.key]);
+      navigate(destinations[key]);
     }}
     onScroll={(event) => {
       const nextTop = event.currentTarget.scrollTop;

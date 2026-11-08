@@ -54,6 +54,8 @@ import type {
 import { Thumbnail } from '../components/Thumbnail';
 import { BrowserDirectoryTree } from '../components/BrowserDirectoryTree';
 import { VirtualMediaGrid } from '../components/VirtualMediaGrid';
+import { useKeyboardMode } from '../lib/keyboard-mode';
+import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
 import { TimelapseAuditDialog } from '../components/TimelapseAuditDialog';
 import { PhotoComparison } from '../components/PhotoComparison';
 import { MediaPreview } from '../components/MediaPreview';
@@ -203,11 +205,26 @@ export function BrowserWorkspace({
   const [actionError, setActionError] = useState('');
   const [copiedPath, setCopiedPath] = useState('');
   const [history, setHistory] = useState<{ entries: string[]; index: number }>({ entries: [], index: 0 });
+  const keyboardMode = useKeyboardMode();
   const gridRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const metadataInputRef = useRef<HTMLInputElement>(null);
   const layoutRef = useRef<HTMLDivElement>(null);
   const pathDetailsRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (keyboardMode !== 'vim') return;
+    const key = (event: KeyboardEvent) => {
+      if (modifiedShortcut(event) || event.shiftKey || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (event.key === '/' && !ownsPreviewKeys(event.target)) {
+        event.preventDefault(); searchInputRef.current?.focus();
+      } else if (event.key === 'Escape' && event.target === searchInputRef.current) {
+        event.preventDefault();
+        (gridRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ?? gridRef.current ?? layoutRef.current?.querySelector<HTMLElement>('.media-grid-wrap'))?.focus();
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [keyboardMode]);
   useEffect(() => {
     const dismissPath = (event: PointerEvent) => {
       const details = pathDetailsRef.current;
@@ -952,7 +969,7 @@ export function BrowserWorkspace({
           }}
         />
 
-        <section className="media-grid-wrap">
+        <section className="media-grid-wrap" tabIndex={-1} aria-label="素材浏览结果">
           <div className="media-grid-heading">
             <div className="browser-kind-filters" role="group" aria-label="文件类型">
               {kindFilters.map(({ value, label }) => <button key={value} type="button" data-kind={value} aria-pressed={kindFilter === value} onClick={() => setKindFilter(value)}><span>{label}</span><small>{metadataFilterPending ? '…' : kindCounts[value]}</small></button>)}
@@ -1061,7 +1078,7 @@ export function BrowserWorkspace({
       <footer className="browser-statusbar" aria-label="浏览状态">
         <span><ShieldCheck size={13} />只读浏览</span><span>{visibleFiles.length} / {listing?.files.length ?? 0} 个素材</span><span>{compareMode ? `对比已选 ${compareFiles.length} 张` : selected ? `当前第 ${visibleFiles.findIndex(file => file.path === selectedPath) + 1} / ${visibleFiles.length} 项` : '未选择素材'}</span>
         <span className="browser-statusbar__task" role="status">{loading ? '正在读取目录' : metadataFilterPending ? `元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : captureLoading ? '正在读取拍摄时间' : listing?.warnings.length ? '目录读取不完整' : error ? '目录状态需检查' : '目录已读取'}</span>
-        <span className="browser-statusbar__keys"><kbd>↑↓←→</kbd> 选片 <kbd>空格</kbd> 大图</span>
+        <span className="browser-statusbar__keys"><kbd>{keyboardMode === 'vim' ? 'hjkl' : '↑↓←→'}</kbd> 选片 {keyboardMode === 'vim' ? <><kbd>/</kbd> 搜索 </> : null}<kbd>空格</kbd> 大图</span>
       </footer>
       {copiedPath ? <span className="browser-copy-feedback" role="status">已复制完整路径</span> : null}
 

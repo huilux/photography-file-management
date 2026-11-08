@@ -1,5 +1,5 @@
 import { useWorkspaceDraft, useDraftField, type DraftSession } from '../lib/workspace-draft';
-import { Check, Paperclip, Plus, RotateCcw, Save, X } from 'lucide-react';
+import { Check, Keyboard, Paperclip, Plus, RotateCcw, Save, X } from 'lucide-react';
 import {
   useCallback,
   useMemo,
@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type SetStateAction,
 } from 'react';
-import type { AppPreferences } from '../../shared/contracts';
+import type { AppPreferences, KeyboardMode } from '../../shared/contracts';
 import { DEFAULT_SIDECAR_EXTENSIONS } from '../../shared/media-formats';
 import { Button, Notice } from '../components/Ui';
 import { errorMessage, parseExtensionInput } from '../lib/format';
@@ -16,16 +16,18 @@ import { CacheSettings } from '../components/CacheSettings';
 import { EnvironmentDiagnosticsSettings } from '../components/EnvironmentDiagnosticsSettings';
 import { TaskReportSettings } from '../components/TaskReportSettings';
 
-type SettingsModule = 'classification' | 'sidecars' | 'cache' | 'environment' | 'reports';
+type SettingsModule = 'classification' | 'sidecars' | 'keyboard' | 'cache' | 'environment' | 'reports';
 
 export interface SettingsDraft {
   extensions: string[]; draft: string; activeModule: SettingsModule;
   message: string; error: string; saving: boolean; classificationDirty: boolean;
   classification: ClassificationSettingsDraft;
+  keyboardMode: KeyboardMode; keyboardSaving: boolean; keyboardMessage: string; keyboardError: string;
 }
 function createSettingsDraft(preferences: AppPreferences): SettingsDraft {
   return { extensions: preferences.sidecarExtensions, draft: '', activeModule: 'classification', message: '', error: '',
-    saving: false, classificationDirty: false, classification: createClassificationSettingsDraft(preferences) };
+    saving: false, classificationDirty: false, classification: createClassificationSettingsDraft(preferences),
+    keyboardMode: preferences.keyboardMode, keyboardSaving: false, keyboardMessage: '', keyboardError: '' };
 }
 
 export function SettingsWorkspace({
@@ -98,6 +100,19 @@ export function SettingsWorkspace({
     }
   }
 
+  async function saveKeyboardMode() {
+    setForm(current => ({ ...current, keyboardSaving: true, keyboardError: '', keyboardMessage: '' }));
+    try {
+      const saved = await window.photography.updatePreferences({ keyboardMode: form.keyboardMode });
+      setPreferences(current => current ? { ...current, keyboardMode: saved.keyboardMode } : saved);
+      setForm(current => ({ ...current, keyboardMode: saved.keyboardMode, keyboardMessage: '键位设置已保存并生效。' }));
+    } catch (caught) {
+      setForm(current => ({ ...current, keyboardError: errorMessage(caught) }));
+    } finally {
+      setForm(current => ({ ...current, keyboardSaving: false }));
+    }
+  }
+
   return (
     <div className="settings-layout">
       <aside className="settings-sidebar" aria-label="设置模块">
@@ -112,6 +127,9 @@ export function SettingsWorkspace({
           <button type="button" aria-pressed={activeModule === 'cache'} onClick={() => showModule('cache')}>
             <strong>预览缓存</strong><span>磁盘用量与缓存清理</span>
           </button>
+          <button type="button" aria-pressed={activeModule === 'keyboard'} onClick={() => showModule('keyboard')}>
+            <strong>键位方式 {form.keyboardMode !== preferences.keyboardMode ? <small className="settings-unsaved">未保存</small> : null}</strong><span>标准与 Vim 导航</span>
+          </button>
           <button type="button" aria-pressed={activeModule === 'environment'} onClick={() => showModule('environment')}>
             <strong>环境诊断</strong><span>媒体工具状态与处理提示</span>
           </button>
@@ -122,6 +140,35 @@ export function SettingsWorkspace({
         <p>目录对账和重复检查的后缀范围，可在各自工作区调整。</p>
       </aside>
       <section className="settings-main" aria-label="设置内容">
+        <div className="settings-module" hidden={activeModule !== 'keyboard'}>
+          <header className="settings-module__heading"><span className="eyebrow">操作习惯</span><h2>键位方式</h2><p>保存后立即生效，重启后保留。Vim 模式仍可使用方向键和原有快捷键。</p></header>
+          <section className="settings-card settings-card--keyboard">
+            <header><div className="settings-card__icon"><Keyboard size={20} /></div><div><h2>导航键位</h2><p>用于素材浏览、目录树和素材预览；输入框、原生媒体控件保持正常输入。</p></div></header>
+            <fieldset className="keyboard-mode-options" disabled={form.keyboardSaving}>
+              <legend>选择键位方式</legend>
+              {(['standard', 'vim'] as const).map(mode => <label key={mode}>
+                <input type="radio" name="keyboard-mode" value={mode} checked={form.keyboardMode === mode}
+                  onChange={() => setForm(current => ({ ...current, keyboardMode: mode, keyboardMessage: '', keyboardError: '' }))} />
+                <span><strong>{mode === 'vim' ? 'Vim' : '标准'}</strong><small>{mode === 'vim' ? '使用 h / j / k / l 导航' : '使用方向键与现有快捷键'}</small></span>
+              </label>)}
+            </fieldset>
+            {form.keyboardError ? <Notice tone="danger">{form.keyboardError}</Notice> : null}
+            {form.keyboardMessage ? <Notice tone="success">{form.keyboardMessage}</Notice> : null}
+            <Button tone="primary" disabled={form.keyboardSaving || form.keyboardMode === preferences.keyboardMode} onClick={() => void saveKeyboardMode()}><Save size={16} />{form.keyboardSaving ? '正在保存键位…' : '保存键位设置'}</Button>
+            <table className="keyboard-shortcuts-table">
+              <caption>Vim 模式快捷键</caption>
+              <tbody>
+                <tr><th scope="row">网格与目录树</th><td><kbd>h j k l</kbd> 左、下、上、右；树中 h/l 收起、展开</td></tr>
+                <tr><th scope="row">首项 / 末项</th><td><kbd>gg</kbd> / <kbd>G</kbd>，用于网格、目录树与单图 / 多图预览</td></tr>
+                <tr><th scope="row">网格翻半页</th><td><kbd>Ctrl+u</kbd> / <kbd>Ctrl+d</kbd> 向上 / 向下</td></tr>
+                <tr><th scope="row">素材搜索</th><td><kbd>/</kbd> 聚焦文件名搜索，<kbd>Esc</kbd> 返回网格并保留筛选</td></tr>
+                <tr><th scope="row">切换预览照片</th><td><kbd>h / k</kbd> 上一项，<kbd>j / l</kbd> 下一项</td></tr>
+                <tr><th scope="row">关闭预览</th><td><kbd>q</kbd> 或 <kbd>Esc</kbd>；全屏时先用 Esc 退出全屏</td></tr>
+              </tbody>
+            </table>
+            <p>Tab 切换焦点，Enter / 空格保留原有操作，Alt+1～6 切换工作区。</p>
+          </section>
+        </div>
         {activeModule === 'reports' ? <TaskReportSettings /> : null}
         {activeModule === 'cache' ? <CacheSettings /> : null}
         {activeModule === 'environment' ? <EnvironmentDiagnosticsSettings /> : null}

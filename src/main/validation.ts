@@ -69,6 +69,7 @@ export const preferencesPatchSchema = z
     classification: classificationPreferencesSchema.partial().optional(),
     lastWorkspace: workspaceSchema.optional(),
     theme: z.enum(['dark', 'light']).optional(),
+    keyboardMode: z.enum(['standard', 'vim']).optional(),
     reconcile: z
       .object({
         extensionsA: extensionListSchema.optional(),

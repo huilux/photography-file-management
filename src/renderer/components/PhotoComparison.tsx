@@ -3,12 +3,13 @@ import { ChevronLeft, ChevronRight, PanelRightOpen, RotateCw, ZoomIn, ZoomOut } 
 import type { FileDescriptor } from '../../shared/contracts';
 import { useFileMetadata } from '../lib/use-file-metadata';
 import { fileReadKey } from '../lib/metadata-file-info';
-import { modifiedShortcut, ownsPreviewKeys, zoomPreview } from '../lib/preview-shortcuts';
+import { modifiedShortcut, zoomPreview } from '../lib/preview-shortcuts';
 import { zoomAtPoint } from '../lib/preview-zoom';
 import { PreviewPanel, initialCompareView, type CompareView } from './PreviewPanel';
 import { ViewerDialog, isTopViewer } from './ViewerDialog';
 import { Button, IconButton } from './Ui';
 import { MetadataInspector } from './MetadataInspector';
+import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
 
 type PaneMetadata = ReturnType<typeof useFileMetadata>;
 
@@ -20,6 +21,8 @@ function ComparisonPane({ file, view, change, number, active, report }: { file: 
 }
 
 export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; onClose: () => void }) {
+  const keyboardMode = useKeyboardMode();
+  const navigationKey = useNavigationKey();
   const [views, setViews] = useState(() => files.map(() => initialCompareView()));
   const [active, setActive] = useState(0);
   const activeRef = useRef(0);
@@ -44,9 +47,14 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
   const rotate = () => change(activeRef.current, current => ({ ...current, rotation: ((current.rotation + 90) % 360) as CompareView['rotation'] }), false);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (modifiedShortcut(event) || ownsPreviewKeys(event.target) || !isTopViewer(ref.current?.closest('[role="dialog"]') as HTMLElement)) return;
-      if (event.key === 'ArrowLeft') activate(activeRef.current - 1, true);
-      else if (event.key === 'ArrowRight') activate(activeRef.current + 1, true);
+      if (!isTopViewer(ref.current?.closest('[role="dialog"]') as HTMLElement)) return;
+      const blocked = modifiedShortcut(event);
+      const resolved = navigationKey(event);
+      if (blocked || !resolved) return;
+      if (resolved === 'ArrowLeft' || (keyboardMode === 'vim' && resolved === 'ArrowUp')) activate(activeRef.current - 1, true);
+      else if (resolved === 'ArrowRight' || (keyboardMode === 'vim' && resolved === 'ArrowDown')) activate(activeRef.current + 1, true);
+      else if (keyboardMode === 'vim' && resolved === 'Home') activate(0, true);
+      else if (keyboardMode === 'vim' && resolved === 'End') activate(files.length - 1, true);
       else if (event.key === '0') reset('fit');
       else if (event.key === '1') reset('actual');
       else if (event.key === '+' || event.key === '=') change(activeRef.current, current => zoomAtPoint(current, zoomPreview(current.scale, 1)));
@@ -75,7 +83,7 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
     <IconButton label="旋转当前对比照片" onClick={rotate}><RotateCw size={17} /></IconButton>
     <IconButton className="photo-comparison__metadata-toggle" label={showInspector ? '收起当前照片元数据' : '显示当前照片元数据'} aria-pressed={showInspector} onClick={() => setShowInspector(value => !value)}><PanelRightOpen size={17} /></IconButton>
   </>}>
-    <div className="photo-comparison__hint">{files.length} 张照片 · 点击画面或用 ← → 选择当前照片 · 滚轮缩放、拖动平移 · 旋转仅作用于当前照片 · RAW 使用内嵌图</div>
+    <div className="photo-comparison__hint">{files.length} 张照片 · {keyboardMode === 'vim' ? 'h/k 上一张 · j/l 下一张 · gg/G 首尾 · q 关闭' : '点击画面或用 ← → 选择当前照片'} · 滚轮缩放、拖动平移 · 旋转仅作用于当前照片 · RAW 使用内嵌图</div>
     <div className={`photo-comparison__workspace ${showInspector ? 'has-inspector' : ''}`}>
     <div ref={ref} className={`photo-comparison__grid ${files.length > 2 ? 'has-four-cells' : ''}`}>
       {files.map((file, index) => <section key={fileReadKey(file)} className={`photo-comparison__cell ${index === active ? 'is-active' : ''}`} aria-label={`对比照片 ${index + 1}：${file.path}`} onPointerDownCapture={() => activate(index)} onFocusCapture={() => activate(index)}>

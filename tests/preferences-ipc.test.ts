@@ -78,10 +78,10 @@ test('a successful settings reset also rejects a pending old classification pref
   expect(services.classification.createPlan).not.toHaveBeenCalled();
 });
 
-test('view-only classification preference saves do not block a media plan', async () => {
+test.each([{ classification: { fileSortDirection: 'desc' } }, { keyboardMode: 'vim' }])('view-only preference saves do not block a media plan: %j', async patch => {
   const services = setup(); let finish!: (value: typeof DEFAULT_PREFERENCES) => void;
   services.preferences.update.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  const saving = handlers.get(IPC.preferencesUpdate)!(null, { classification: { fileSortDirection: 'desc' } });
+  const saving = handlers.get(IPC.preferencesUpdate)!(null, patch);
   await expect(handlers.get(IPC.classificationPlan)!(null, planRequest)).resolves.toEqual({ id: 'new-plan' });
   finish(structuredClone(DEFAULT_PREFERENCES)); await saving;
   expect(services.classification.clearPreparedPlans).not.toHaveBeenCalled();

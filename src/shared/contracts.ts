@@ -7,6 +7,7 @@ export type WorkspaceId =
   | 'settings';
 
 export type AppTheme = 'dark' | 'light';
+export type KeyboardMode = 'standard' | 'vim';
 
 export interface PreferencesRecoverySummary {
   required: boolean;
@@ -662,6 +663,7 @@ export interface AppPreferences {
   };
   lastWorkspace: WorkspaceId;
   theme: AppTheme;
+  keyboardMode: KeyboardMode;
   reconcile: {
     extensionsA: string[];
     extensionsB: string[];
@@ -692,6 +694,7 @@ export interface PreferencesPatch {
   classification?: Partial<NonNullable<AppPreferences['classification']>>;
   lastWorkspace?: WorkspaceId;
   theme?: AppTheme;
+  keyboardMode?: KeyboardMode;
   reconcile?: Partial<AppPreferences['reconcile']>;
   browser?: Partial<AppPreferences['browser']>;
   duplicates?: Partial<AppPreferences['duplicates']>;

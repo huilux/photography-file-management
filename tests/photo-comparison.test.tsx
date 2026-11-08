@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { PhotoComparison } from '../src/renderer/components/PhotoComparison';
 import { BrowserWorkspace } from '../src/renderer/screens/BrowserWorkspace';
+import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 import type { AppPreferences, BrowserFile, PhotographyApi } from '../src/shared/contracts';
 let root: Root;
 const files: BrowserFile[] = Array.from({ length: 6 }, (_, i) => ({ path: `/photos/${i}.jpg`, name: `${i}.jpg`, stem: String(i), extension: 'JPG', kind: i === 5 ? 'video' : 'image', size: 10, mtimeMs: 1, ctimeMs: 2, sidecars: [], identity: { size: 10, mtimeMs: 1, ino: i, dev: 1 } }));
@@ -23,6 +24,15 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
 async function compare() { await act(async () => root.render(<PhotoComparison files={files.slice(0, 4)} onClose={onClose} />)); }
+
+test('Vim 多图预览切换当前照片、跳到首尾并用 q 关闭', async () => {
+  await act(async () => root.render(<KeyboardModeContext.Provider value="vim"><PhotoComparison files={files.slice(0, 4)} onClose={onClose} /></KeyboardModeContext.Provider>));
+  const press = async (key: string) => act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  await press('j'); expect(document.querySelector('.photo-comparison__cell.is-active')?.getAttribute('aria-label')).toContain('对比照片 2');
+  await press('G'); expect(document.querySelector('.photo-comparison__cell.is-active')?.getAttribute('aria-label')).toContain('对比照片 4');
+  await press('g'); await press('g'); expect(document.querySelector('.photo-comparison__cell.is-active')?.getAttribute('aria-label')).toContain('对比照片 1');
+  await press('q'); expect(onClose).toHaveBeenCalledOnce();
+});
 test('four arbitrary photos zoom and drag together, with independent rotation', async () => {
   await compare(); expect(document.querySelectorAll('.compare-preview__panel')).toHaveLength(4);
   const canvas = document.querySelector<HTMLElement>('.compare-preview__canvas')!;

@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Folder, FolderOpen, Info, RefreshCw } from '
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { DirectoryListing } from '../../shared/contracts';
 import { errorMessage } from '../lib/format';
+import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
 
 type Node = { directories: DirectoryListing['directories']; fileCount: number; sidecarCount: number; incomplete: boolean };
 const within = (path: string, root: string) => path === root || path.startsWith(root === '/' ? '/' : `${root}/`);
@@ -24,6 +25,8 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   sidecarExtensions: string[];
   onNavigate: (path: string) => void;
 }) {
+  const keyboardMode = useKeyboardMode();
+  const navigationKey = useNavigationKey();
   const [nodes, setNodes] = useState<Map<string, Node>>(new Map());
   const [expanded, setExpanded] = useState(new Set([root]));
   const [pending, setPending] = useState(new Set<string>());
@@ -170,24 +173,26 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   };
   const typeahead = useRef({ query: '', time: 0 });
   function onTreeKey(event: KeyboardEvent<HTMLDivElement>, path: string) {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented || event.nativeEvent.isComposing) return;
+    const key = navigationKey(event);
+    if (!key) return;
+    if (keyboardMode === 'vim' && key === '/') return;
     const rows = [...(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])];
     const index = rows.findIndex(row => row.dataset.treePath === path);
     const node = observations.current.get(path);
     const open = expanded.has(path);
     let next: HTMLElement | undefined;
-    if (event.key === 'ArrowDown') next = rows[index + 1];
-    else if (event.key === 'ArrowUp') next = rows[index - 1];
-    else if (event.key === 'Home') next = rows[0];
-    else if (event.key === 'End') next = rows.at(-1);
-    else if (event.key === 'ArrowRight') {
+    if (key === 'ArrowDown') next = rows[index + 1];
+    else if (key === 'ArrowUp') next = rows[index - 1];
+    else if (key === 'Home') next = rows[0];
+    else if (key === 'End') next = rows.at(-1);
+    else if (key === 'ArrowRight') {
       if (!open && (!node || node.directories.length)) toggle(path);
       else if (node?.directories.length) focusPath(node.directories[0].path);
-    } else if (event.key === 'ArrowLeft') {
+    } else if (key === 'ArrowLeft') {
       if (open && node?.directories.length) toggle(path);
       else focusPath(path === root ? root : path.slice(0, path.lastIndexOf('/')) || '/');
-    } else if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget) enter(path);
-    else if (event.key.length === 1 && event.key !== ' ' && !event.nativeEvent.isComposing) {
+    } else if ((key === 'Enter' || key === ' ') && event.target === event.currentTarget) enter(path);
+    else if (key.length === 1 && key !== ' ' && !event.nativeEvent.isComposing) {
       const now = Date.now();
       const previous = now - typeahead.current.time < 700 ? typeahead.current.query : '';
       const query = previous === event.key.toLocaleLowerCase() ? previous : previous + event.key.toLocaleLowerCase();
@@ -240,6 +245,6 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
       onFocusCapture={() => { focusInside.current = true; }}
       onBlurCapture={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusInside.current = false; }}
     >{root ? renderNode(root, root.split('/').filter(Boolean).at(-1) || '/', 0) : null}</div></div>
-    <div className="browser-tree-hint"><Info size={14} /><span>单击查看素材 · 双击展开/收起<br />仅统计本层 · 文件含附属文件<br />↑↓ 移动 · ←→ 折叠/展开 · Enter 进入</span></div>
+    <div className="browser-tree-hint"><Info size={14} /><span>单击查看素材 · 双击展开/收起<br />仅统计本层 · 文件含附属文件<br />{keyboardMode === 'vim' ? 'j/k 移动 · h/l 折叠/展开 · gg/G 首尾' : '↑↓ 移动 · ←→ 折叠/展开'} · Enter 进入</span></div>
   </aside>;
 }

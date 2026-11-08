@@ -1,10 +1,16 @@
+import type { KeyboardMode } from '../../shared/contracts';
+
 /** Leave text editing and native media controls to their own keyboard handlers. */
 export function ownsPreviewKeys(target: EventTarget | null): boolean {
   return target instanceof Element && Boolean(target.closest('input, textarea, select, video, audio, [data-media-controls], [contenteditable]:not([contenteditable="false"]), [role="slider"]'));
 }
 
 export function modifiedShortcut(event: KeyboardEvent): boolean {
-  return event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey;
+  return event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey;
+}
+
+export function previewCloseKey(event: KeyboardEvent, mode: KeyboardMode): boolean {
+  return event.key === 'Escape' || (mode === 'vim' && event.key === 'q' && !event.shiftKey && !ownsPreviewKeys(event.target));
 }
 
 export function zoomPreview(scale: number, direction: 1 | -1): number {

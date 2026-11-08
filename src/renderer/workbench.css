@@ -484,3 +484,14 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 .duplicate-trash-dialog__list[hidden] {display:none;}
 
 .deletion-modes[hidden],.confirmation-dialog dl[hidden] {display:none;}
+
+.keyboard-mode-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:20px 0;padding:0;border:0;}
+.keyboard-mode-options legend {margin-bottom:10px;font-size:13px;}
+.keyboard-mode-options label {display:flex;align-items:flex-start;gap:10px;padding:14px;border:1px solid var(--line-strong);cursor:pointer;}
+.keyboard-mode-options label:has(input:checked) {border-color:var(--accent);background:var(--accent-soft);}
+.keyboard-mode-options label>span {display:grid;gap:6px;}
+.keyboard-mode-options small {font-size:12px;color:var(--text-soft);}
+.keyboard-shortcuts-table {width:100%;margin:20px 0;border-collapse:collapse;font-size:12px;line-height:1.8;}
+.keyboard-shortcuts-table caption {text-align:left;font-weight:600;margin-bottom:8px;}
+.keyboard-shortcuts-table th,.keyboard-shortcuts-table td {padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;}
+.keyboard-shortcuts-table th {width:130px;white-space:nowrap;}

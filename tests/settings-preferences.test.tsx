@@ -6,6 +6,34 @@ import { DEFAULT_PREFERENCES } from '../src/main/services/preferences';
 import { SettingsWorkspace } from '../src/renderer/screens/SettingsWorkspace';
 import type { AppPreferences, PhotographyApi } from '../src/shared/contracts';
 
+test.each(['success', 'failure'])('键位设置保存锁定本模块，%s 后保留独立偏好和草稿', async outcome => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preferences = structuredClone(DEFAULT_PREFERENCES);
+  let finish!: () => void;
+  window.photography = { updatePreferences: vi.fn(patch => new Promise((resolve, reject) => {
+    finish = () => outcome === 'success' ? resolve({ ...preferences, keyboardMode: patch.keyboardMode! }) : reject(new Error('keyboard disk unavailable'));
+  })) } as unknown as PhotographyApi;
+  let current: AppPreferences = { ...preferences, theme: 'light', lastWorkspace: 'browser' };
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+  const click = async (text: string) => act(async () => [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes(text))!.click());
+  try {
+    await act(async () => root.render(<SettingsWorkspace preferences={preferences} setPreferences={next => { current = (typeof next === 'function' ? next(current) : next) ?? current; }} />));
+    await click('键位方式');
+    const vim = host.querySelector<HTMLInputElement>('[name="keyboard-mode"][value="vim"]')!;
+    await act(async () => vim.click());
+    await click('保存键位设置');
+    expect(window.photography.updatePreferences).toHaveBeenCalledWith({ keyboardMode: 'vim' });
+    expect(host.querySelector<HTMLFieldSetElement>('.keyboard-mode-options')!.disabled).toBe(true);
+    await click('附属文件');
+    await act(async () => finish());
+    await click('键位方式');
+    expect(host.querySelector<HTMLFieldSetElement>('.keyboard-mode-options')!.disabled).toBe(false);
+    expect(vim.checked).toBe(true);
+    expect(current).toMatchObject({ theme: 'light', lastWorkspace: 'browser', keyboardMode: outcome === 'success' ? 'vim' : 'standard' });
+    expect(host.textContent).toContain(outcome === 'success' ? '键位设置已保存并生效' : 'keyboard disk unavailable');
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 test('附属文件设置保存回包不覆盖较新的工作区偏好', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const preferences = { ...structuredClone(DEFAULT_PREFERENCES), lastWorkspace: 'settings' as const, sidecarExtensions: ['XMP'] };

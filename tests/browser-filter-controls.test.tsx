@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { BrowserWorkspace } from '../src/renderer/screens/BrowserWorkspace';
+import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 import type { AppPreferences, BrowserFile, PhotographyApi } from '../src/shared/contracts';
 
 const files = [
@@ -12,6 +13,31 @@ const files = [
 })) as BrowserFile[];
 const preferences = { browser: { root: '/photos', sortField: 'name', sortDirection: 'asc' }, sidecarExtensions: [] } as unknown as AppPreferences;
 let root: Root;
+
+test('Vim 搜索可从树或网格进入，Esc 保留条件并返回结果，标准模式不接管斜杠', async () => {
+  const renderMode = (mode: 'vim' | 'standard') => root.render(<KeyboardModeContext.Provider value={mode}><BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} /></KeyboardModeContext.Provider>);
+  await act(async () => renderMode('vim'));
+  const press = async (key: string) => act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  const input = document.querySelector<HTMLInputElement>('[aria-label="搜索当前目录"]')!;
+  await act(async () => document.querySelector<HTMLElement>('[role="treeitem"]')!.focus());
+  await press('/'); expect(document.activeElement).toBe(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'no-match');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await press('j'); await press('g'); await press('g');
+  expect(document.activeElement).toBe(input);
+  await press('Escape'); expect(input.value).toBe('no-match');
+  expect(document.activeElement?.classList.contains('media-grid-wrap')).toBe(true);
+  await press('/'); expect(document.activeElement).toBe(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await press('Escape'); expect(document.activeElement?.classList.contains('media-card')).toBe(true);
+  await act(async () => renderMode('standard'));
+  await press('/'); expect(document.activeElement).not.toBe(input);
+});
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true,
     ResizeObserver: class { observe() {} disconnect() {} }, IntersectionObserver: class { observe() {} disconnect() {} },

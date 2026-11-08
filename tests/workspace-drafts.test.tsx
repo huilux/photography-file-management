@@ -85,6 +85,23 @@ test.each(['success', 'failure'] as const)('an unmounted settings save publishes
   if (outcome === 'failure') expect(button('保存更改').disabled).toBe(false);
 });
 
+test.each(['success', 'failure'] as const)('leaving during a keyboard save retains its draft and publishes %s on return', async outcome => {
+  await act(async () => root.render(<App />)); await click('键位方式');
+  await act(async () => document.querySelector<HTMLInputElement>('[name="keyboard-mode"][value="vim"]')!.click());
+  let finish!: (value: AppPreferences) => void, fail!: (error: Error) => void;
+  const ordinary = vi.mocked(window.photography.updatePreferences).getMockImplementation()!;
+  vi.mocked(window.photography.updatePreferences).mockImplementation(patch => patch.keyboardMode
+    ? new Promise((resolve, reject) => { finish = resolve; fail = reject; }) : ordinary(patch));
+  await click('保存键位设置'); await workspace(2); await workspace(6);
+  expect(document.querySelector<HTMLFieldSetElement>('.keyboard-mode-options')!.disabled).toBe(true);
+  await workspace(2);
+  await act(async () => outcome === 'success' ? finish({ ...saved, keyboardMode: 'vim' }) : fail(new Error('键位暂不可写')));
+  await workspace(6);
+  expect(document.querySelector<HTMLFieldSetElement>('.keyboard-mode-options')!.disabled).toBe(false);
+  expect(document.querySelector<HTMLInputElement>('[name="keyboard-mode"][value="vim"]')!.checked).toBe(true);
+  expect(document.body.textContent).toContain(outcome === 'success' ? '键位设置已保存并生效' : '键位暂不可写');
+});
+
 test('App restores classification editing intent after rescanning and requires a new plan', async () => {
   await act(async () => root.render(<App />)); await workspace(4); await click('选择素材目录');
   await act(async () => field('选择 DCIM 及子文件夹').click());

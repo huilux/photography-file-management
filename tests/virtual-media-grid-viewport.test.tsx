@@ -3,6 +3,7 @@ import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { VirtualMediaGrid } from '../src/renderer/components/VirtualMediaGrid';
+import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 let root: Root;
 let width = 810;
 let height = 704;
@@ -76,6 +77,44 @@ test('连续拖动密度和反复显隐检查器不累积向前漂移', async ()
 async function press(key: string, modifiers: KeyboardEventInit = {}) {
   await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifiers })));
 }
+
+test('Vim 网格使用 hjkl、gg/G 和半页导航，方向键继续可用', async () => {
+  await act(async () => root.render(<KeyboardModeContext.Provider value="vim"><Harness /></KeyboardModeContext.Provider>));
+  document.querySelector<HTMLButtonElement>('[data-grid-index="0"]')!.focus();
+  await press('l'); expect(document.activeElement?.textContent).toBe(files[1].path);
+  await press('j'); expect(document.activeElement?.textContent).toBe(files[5].path);
+  await press('h'); expect(document.activeElement?.textContent).toBe(files[4].path);
+  await press('k'); expect(document.activeElement?.textContent).toBe(files[0].path);
+  await press('d', { ctrlKey: true }); expect(document.activeElement?.textContent).toBe(files[4].path);
+  await press('u', { ctrlKey: true }); expect(document.activeElement?.textContent).toBe(files[0].path);
+  await press('G', { shiftKey: true }); expect(document.activeElement?.textContent).toBe(files.at(-1)!.path);
+  expect(document.querySelectorAll('button').length).toBeLessThan(100);
+  await press('g'); expect(document.activeElement?.textContent).toBe(files.at(-1)!.path);
+  await press('g', { repeat: true }); expect(document.activeElement?.textContent).toBe(files.at(-1)!.path);
+  await press('g'); expect(document.activeElement?.textContent).toBe(files[0].path);
+  await press('ArrowRight'); expect(document.activeElement?.textContent).toBe(files[1].path);
+});
+
+test('Vim 前缀不跨焦点或超时，输入法、修饰键和标准模式不触发字母导航', async () => {
+  const renderMode = (mode: 'vim' | 'standard') => root.render(<KeyboardModeContext.Provider value={mode}><Harness /></KeyboardModeContext.Provider>);
+  await act(async () => renderMode('vim'));
+  document.querySelector<HTMLButtonElement>('[data-grid-index="0"]')!.focus();
+  await press('G', { shiftKey: true });
+  const now = vi.spyOn(Date, 'now'); now.mockReturnValue(1000);
+  await press('g'); now.mockReturnValue(2100); await press('g');
+  expect(document.activeElement?.textContent).toBe(files.at(-1)!.path);
+  const input = document.body.appendChild(document.createElement('input'));
+  const last = document.activeElement as HTMLElement;
+  await act(async () => { input.focus(); last.focus(); });
+  await press('g'); expect(document.activeElement).toBe(last);
+  await press('l', { isComposing: true });
+  await press('h', { altKey: true });
+  await press('h', { ctrlKey: true });
+  expect(document.activeElement).toBe(last);
+  await act(async () => renderMode('standard'));
+  await press('g'); await press('g'); await press('h');
+  expect(document.activeElement).toBe(last);
+});
 
 test('方向键按实际列数移动，首尾不循环，跳到未挂载照片后仍只挂载视口附近', async () => {
   await act(async () => root.render(<Harness />));

@@ -3,6 +3,7 @@ import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { BrowserDirectoryTree } from '../src/renderer/components/BrowserDirectoryTree';
+import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 import type { DirectoryListing, PhotographyApi } from '../src/shared/contracts';
 let root: Root;
 const navigate = vi.fn();
@@ -22,6 +23,22 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
 const render = (directory = '/photos', current = listing('/photos', ['child'], 3)) => root.render(<BrowserDirectoryTree root={directory} listing={current} sidecarExtensions={['XMP']} onNavigate={navigate} />);
+
+test('Vim 目录树使用 hjkl 与 gg/G，Enter 才导航', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', ['nested'], 2));
+  await act(async () => root.render(<KeyboardModeContext.Provider value="vim"><BrowserDirectoryTree root="/photos" listing={listing('/photos', ['child'], 3)} sidecarExtensions={['XMP']} onNavigate={navigate} /></KeyboardModeContext.Provider>));
+  await act(async () => document.querySelector<HTMLElement>('[role="treeitem"]')!.focus());
+  const press = async (key: string) => act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  await press('j'); expect((document.activeElement as HTMLElement).dataset.treeName).toBe('child');
+  await press('l'); expect(document.querySelector('[aria-label="打开文件夹 nested"]')).not.toBeNull();
+  await press('j'); expect((document.activeElement as HTMLElement).dataset.treeName).toBe('nested');
+  await press('h'); expect((document.activeElement as HTMLElement).dataset.treeName).toBe('child');
+  await press('h'); expect(document.querySelector('[aria-label="打开文件夹 nested"]')).toBeNull();
+  await press('g'); await press('g'); expect((document.activeElement as HTMLElement).dataset.treeName).toBe('photos');
+  await press('G'); expect((document.activeElement as HTMLElement).dataset.treeName).toBe('child');
+  expect(navigate).not.toHaveBeenCalled();
+  await press('Enter'); expect(navigate).toHaveBeenCalledWith('/photos/child');
+});
 
 test('只读取明确展开的层级，未知数量不伪装为零，展开不改变浏览位置', async () => {
   vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', ['grandchild'], 2));

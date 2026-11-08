@@ -7,7 +7,9 @@ import { OpenWithDialog } from './OpenWithDialog';
 import { PreviewFileActions } from './PreviewFileActions';
 import { IconButton, Notice } from './Ui';
 import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
-import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
+import { modifiedShortcut, ownsPreviewKeys, previewCloseKey } from '../lib/preview-shortcuts';
+import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
+import { isTopViewer } from './ViewerDialog';
 import type { MetadataViewMode } from './MetadataFields';
 
 /** The single-file preview shell shared by import, browsing, and duplicate results. */
@@ -34,6 +36,8 @@ export function FilePreviewDialog({
   footer?: ReactNode;
   onMetadataRead?: (metadata: MediaMetadata) => void;
 }) {
+  const keyboardMode = useKeyboardMode();
+  const navigationKey = useNavigationKey();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
@@ -63,16 +67,21 @@ export function FilePreviewDialog({
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (document.querySelector('.open-with-overlay') || modifiedShortcut(event)) return;
-      if (event.key === 'Escape' && !document.fullscreenElement) { event.preventDefault(); onClose(); }
+      if (!isTopViewer(dialogRef.current)) return;
+      const blocked = modifiedShortcut(event);
+      const key = navigationKey(event);
+      if (blocked) return;
+      if (previewCloseKey(event, keyboardMode) && !document.fullscreenElement) { event.preventDefault(); onClose(); return; }
       if (!ownsPreviewKeys(event.target)) {
-        if (event.key === 'ArrowLeft') { event.preventDefault(); onMove(-1); }
-        if (event.key === 'ArrowRight') { event.preventDefault(); onMove(1); }
+        if (key === 'ArrowLeft' || (keyboardMode === 'vim' && key === 'ArrowUp')) { event.preventDefault(); onMove(-1); }
+        if (key === 'ArrowRight' || (keyboardMode === 'vim' && key === 'ArrowDown')) { event.preventDefault(); onMove(1); }
+        if (keyboardMode === 'vim' && key === 'Home') { event.preventDefault(); onMove(-index); }
+        if (keyboardMode === 'vim' && key === 'End') { event.preventDefault(); onMove(total - 1 - index); }
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose, onMove]);
+  }, [onClose, onMove, index, total, keyboardMode, navigationKey]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -135,7 +144,7 @@ export function FilePreviewDialog({
     <span tabIndex={0} aria-hidden="true" data-preview-focus-guard="start" onFocus={() => focusBoundary(true)} />
     <header className="file-preview-dialog__header">
       {navigation}{identity}{toolbarAction}
-      <IconButton label="关闭快速预览" title="关闭预览（Esc）" onClick={onClose}><X size={19} /></IconButton>
+      <IconButton label="关闭快速预览" title={keyboardMode === 'vim' ? '关闭预览（q / Esc）' : '关闭预览（Esc）'} onClick={onClose}><X size={19} /></IconButton>
     </header>
     <div className="file-preview-dialog__body">
       {canPreview ? (

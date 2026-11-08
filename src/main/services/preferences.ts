@@ -19,6 +19,7 @@ const preferencesSchema: z.ZodType<AppPreferences> = z.object({
   classification: classificationPreferencesSchema.optional(),
   lastWorkspace: z.enum(['reconcile', 'browser', 'classify', 'import', 'duplicates', 'settings']),
   theme: z.enum(['dark', 'light']).default('dark'),
+  keyboardMode: z.enum(['standard', 'vim']).default('standard'),
   reconcile: z.object({
     extensionsA: z.array(z.string()),
     extensionsB: z.array(z.string()),
@@ -53,6 +54,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   },
   lastWorkspace: 'reconcile',
   theme: 'dark',
+  keyboardMode: 'standard',
   reconcile: {
     extensionsA: ['JPG', 'JPEG'],
     extensionsB: ['RW2'],

@@ -1,4 +1,5 @@
 import type { ClassificationDraft } from './lib/classification-draft';
+import { KeyboardModeContext } from './lib/keyboard-mode';
 import type { CaptureTime } from '../shared/capture-time';
 import {
   ArchiveRestore,
@@ -308,7 +309,7 @@ export function App() {
         <h1>{preferencesRecovery?.required ? '本地设置需要处理' : '无法启动素材工作区'}</h1>
         <p role="alert">{startupError || '本地状态尚未完整读取，请重试。'}</p>
         {preferencesRecovery?.path ? <code className="startup-state__path">{preferencesRecovery.path}</code> : null}
-        {preferencesRecovery?.canReset ? <p className="startup-state__explanation">恢复默认值会重置归类规则、排除后缀、附属文件后缀、应用关联、目录选择及外观偏好。操作会先保存一份原设置备份，成功后显示备份位置。</p> : null}
+        {preferencesRecovery?.canReset ? <p className="startup-state__explanation">恢复默认值会重置归类规则、排除后缀、附属文件后缀、应用关联、目录选择、键位与外观偏好。操作会先保存一份原设置备份，成功后显示备份位置。</p> : null}
         {preferencesBackup ? <Notice tone="success">原设置已备份至：{preferencesBackup}</Notice> : null}
         <div className="startup-state__actions">
           <Button disabled={resettingPreferences} onClick={() => void loadStartup()}>重新读取本地状态</Button>
@@ -321,6 +322,7 @@ export function App() {
   }
 
   return (
+    <KeyboardModeContext.Provider value={preferences.keyboardMode}>
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
@@ -504,5 +506,6 @@ export function App() {
         </section>
       </main>
     </div>
+    </KeyboardModeContext.Provider>
   );
 }
