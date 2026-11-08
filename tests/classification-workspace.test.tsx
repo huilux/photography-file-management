@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, useState } from 'react';
+import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ClassificationWorkspace } from '../src/renderer/screens/ClassificationWorkspace';
@@ -44,8 +45,8 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
 
-async function reachConfirmationPlan() {
-  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
+async function reachConfirmationPlan(vim = false) {
+  await act(async () => root.render(<KeyboardModeContext value={vim ? 'vim' : 'standard'}><ClassificationWorkspace preferences={preferences} initialRoot="/photos" /></KeyboardModeContext>));
   await click(document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!);
   await click(button('配置归类规则')); await click(button('生成可编辑的建议')); await click(button('检查移动计划'));
 }
@@ -335,4 +336,31 @@ test('万项归类计划按页展示，保持原位和来源列表有界，确�
   await click(button('确认并开始归类'));
   expect(button('移动 10000 个文件').disabled).toBe(false);
   expect(window.photography.createClassificationPlan).toHaveBeenCalledOnce();
+});
+
+test('Vim y waits for undo-record verification, never queues early keys, and uses the final move button', async () => {
+  window.photography.executeClassification = vi.fn(() => new Promise(() => undefined));
+  await reachConfirmationPlan(true);
+  let finish!: (value: Awaited<ReturnType<PhotographyApi['getUndoSummary']>>) => void;
+  vi.mocked(window.photography.getUndoSummary).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(button('确认并开始归类'));
+  const press = () => act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true })));
+  expect(document.activeElement).toBe(document.querySelector('[data-confirmation-cancel]'));
+  await press(); expect(window.photography.executeClassification).not.toHaveBeenCalled();
+  await act(async () => finish({ available: true, root: '/previous', moveCount: 1 }));
+  expect(window.photography.executeClassification).not.toHaveBeenCalled();
+  expect(document.querySelector('.classification-undo-replacement')?.textContent).toContain('替换上一条撤销记录');
+  await press(); expect(window.photography.executeClassification).toHaveBeenCalledOnce(); expect(window.photography.executeClassification).toHaveBeenCalledWith('plan');
+});
+
+test('Vim n cancels undo and y submits the same identity-checked undo operation', async () => {
+  vi.mocked(window.photography.getUndoSummary).mockResolvedValue({ available: true, root: '/photos', moveCount: 2 });
+  window.photography.undoLastClassification = vi.fn(() => new Promise(() => undefined));
+  await act(async () => root.render(<KeyboardModeContext value="vim"><ClassificationWorkspace preferences={preferences} /></KeyboardModeContext>));
+  await click(button('查看并撤销'));
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })));
+  expect(window.photography.undoLastClassification).not.toHaveBeenCalled(); expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await click(button('查看并撤销'));
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true })));
+  expect(window.photography.undoLastClassification).toHaveBeenCalledOnce();
 });

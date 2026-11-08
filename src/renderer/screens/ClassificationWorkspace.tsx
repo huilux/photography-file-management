@@ -50,7 +50,7 @@ import type {
 } from '../../shared/contracts';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import { PaginatedList } from '../components/PaginatedList';
-import { ConfirmationModal } from '../components/ConfirmationModal';
+import { ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
 import { errorMessage, formatDate } from '../lib/format';
 import { DEFAULT_CLASSIFICATION_RULES, suggestClassificationRules } from '../../shared/classification-rules';
 import { readClassificationViewOptions, rememberClassificationViewOption } from '../lib/classification-view-options';
@@ -258,6 +258,7 @@ function ConfirmationDialog({
           <p>
             这一步执行的是移动，不是复制或备份。开始前会重新检查每个来源、目标和文件身份。
           </p>
+          <ConfirmationHint />
           <dl>
             <div><dt>素材目录</dt><dd>{plan.root}</dd></div>
             <div><dt>来源</dt><dd>{plan.sourceFolders.length + (plan.includeRootFiles === false ? 0 : 1)} 处（{plan.includeRootFiles === false ? '不含' : '含'}素材目录第一层）</dd></div>
@@ -285,8 +286,8 @@ function ConfirmationDialog({
           </div>
         </div>
         <div className="modal-actions">
-          <Button tone="quiet" onClick={onCancel}>返回检查</Button>
-          <Button tone="primary" disabled={!previousUndo && !undoReadError} onClick={onConfirm}>
+          <Button data-confirmation-cancel tone="quiet" onClick={onCancel}>返回检查</Button>
+          <Button data-confirmation-confirm tone="primary" disabled={!previousUndo && !undoReadError} onClick={onConfirm}>
             <ShieldCheck size={17} />
             移动 {total} 个文件
           </Button>
@@ -1127,9 +1128,10 @@ export function ClassificationWorkspace({
               将重新检查 {undo.moveCount ?? 0} 个文件的当前位置、原位置和身份；遇到占用或变化时不会覆盖。
             </p>
             <dl><div><dt>素材目录</dt><dd>{undo.root}</dd></div><div><dt>归类完成时间</dt><dd>{formatDate(undo.completedAt)}</dd></div></dl>
+            <ConfirmationHint />
             <div className="modal-actions">
-              <Button tone="quiet" onClick={() => setUndoConfirming(false)}>取消</Button>
-              <Button tone="primary" onClick={() => void executeUndo()}><Undo2 size={17} />检查并撤销</Button>
+              <Button data-confirmation-cancel tone="quiet" onClick={() => setUndoConfirming(false)}>取消</Button>
+              <Button data-confirmation-confirm tone="primary" onClick={() => void executeUndo()}><Undo2 size={17} />检查并撤销</Button>
             </div>
           </div>
         </ConfirmationModal>

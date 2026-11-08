@@ -1277,7 +1277,7 @@ describe('mounted-media import workspace', () => {
     expect(dialog?.textContent).toContain('/photos/2026-08-25-shoot');
     expect(dialog?.textContent).toContain('来源文件会保留');
     expect(dialog?.textContent).toContain('绝不覆盖');
-    expect(button('复制 258 个文件')).toBe(document.activeElement);
+    expect(dialog?.querySelector('[data-confirmation-cancel]')).toBe(document.activeElement);
     await click(button('复制 258 个文件'));
 
     expect(api.executeImport).toHaveBeenCalledWith(safePlan.id);

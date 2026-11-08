@@ -35,7 +35,7 @@ import { Thumbnail } from '../components/Thumbnail';
 import { CleanupStatus } from '../components/CleanupStatus';
 import { useCleanupTask } from '../lib/useCleanupTask';
 import { PaginatedList } from '../components/PaginatedList';
-import { ConfirmationModal } from '../components/ConfirmationModal';
+import { ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
 import { MediaPreview } from '../components/MediaPreview';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import { errorMessage, formatBytes, naturalCollator } from '../lib/format';
@@ -736,6 +736,7 @@ export function DuplicatesWorkspace({
             <div className="confirmation-dialog__mark"><Trash2 size={25} /></div>
             <span className="eyebrow">清理确认</span>
             <h2 id="duplicates-trash-title">将 {selectedFiles.length} 个重复文件及 {selectedSidecars.length} 个附属文件移入回收站？</h2>
+            <ConfirmationHint />
             <p hidden={trashing}>预计移动 {formatBytes(selectedBytes)}。每组保留的文件会在操作前重新核对，所选文件也会再次逐块比较。清空系统回收站前，磁盘空间不会立即释放。</p>
             <p hidden={trashing}>能够唯一归属的附属文件会随主体移动。移动前重新核对其归属和文件身份；归属不明确的附属文件留在原处。</p>
             {selectedWithUncertainSidecars.length > 0 ? <p hidden={trashing} className="duplicate-trash-dialog__warning">所选文件中有 {selectedWithUncertainSidecars.length} 个附属状态待确认。归属不明的附属文件留在原处，明确归属的附属文件仍会随主体移动；若目录无法重新核对，主体也不会移动。</p> : null}
@@ -758,7 +759,7 @@ export function DuplicatesWorkspace({
             </> : null}
             <div className="modal-actions">
               <Button data-confirmation-cancel disabled={trashing} onClick={() => setConfirmTrash(false)}>返回检查</Button>
-              <Button tone="danger" disabled={trashing} onClick={() => void trashSelected()}>
+              <Button data-confirmation-confirm tone="danger" disabled={trashing} onClick={() => void trashSelected()}>
                 {trashing ? <Spinner label={cleanup.stopping ? '正在停止' : '清理执行中'} /> : '确认移入回收站'}
               </Button>
             </div>

@@ -53,6 +53,10 @@ npm test
 | 键位方式 | 旧设置默认与持久保存、IPC 枚举校验、键位保存不影响计划、保存锁定和失败草稿；hjkl、gg/G、半页、模式切换、焦点/超时前缀清除、输入法与输入控件保护、搜索返回、最上层关闭与全屏边界。 | [keyboard-preferences](../tests/keyboard-preferences.test.ts)、[settings-preferences](../tests/settings-preferences.test.tsx)、[preferences-ipc](../tests/preferences-ipc.test.ts)、[virtual-media-grid-viewport](../tests/virtual-media-grid-viewport.test.tsx)、[browser-directory-tree](../tests/browser-directory-tree.test.tsx)、[browser-filter-controls](../tests/browser-filter-controls.test.tsx)、[vim-preview](../tests/vim-preview.test.tsx)、[photo-comparison](../tests/photo-comparison.test.tsx) |
 | 窗口保护 | 待完成写请求与主进程锁均阻止正常卸载，未知响应拒绝、失败释放计数、只读不占用；提示不抢焦点、重复尝试更新时间；原生关闭先确认并等待停止。 | [preload-unload-guard](../tests/preload-unload-guard.test.ts)、[window-unload-guard](../tests/window-unload-guard.test.ts)、[window-operation-notice](../tests/window-operation-notice.test.tsx)、[classification-close-guard](../tests/classification-close-guard.test.ts) |
 
+## 确认弹窗键位
+
+[confirmation-shortcuts](../tests/confirmation-shortcuts.test.tsx) 验证默认取消焦点、必要勾选/核对/按钮禁用、单选不变、输入/组合键/合成/重复/执行中保护和最上层归属；各工作区交互测试另验证导入冲突阻断、归类旧撤销核对、撤销、对账删除方式、重复清理选择和应用搜索/记住选项，浏览清理沿用原有单文件与批量回归。
+
 ## 浏览、预览与只读分析
 
 | 范围 | 回归约束 | 测试入口 |

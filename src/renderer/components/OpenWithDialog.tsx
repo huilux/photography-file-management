@@ -1,9 +1,10 @@
 import { AppWindow, Check, Search, Monitor, Film, Image, Wrench, Briefcase, Globe, Code, Grid2X2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { OpenWithChoices } from '../../shared/contracts';
 import { extensionOf } from '../../shared/media-formats';
 import { errorMessage } from '../lib/format';
 import { Button, Notice } from './Ui';
+import { ConfirmationHint, useConfirmationKeys } from './ConfirmationModal';
 
 const categories = [
   ['all', '全部应用'], ['AudioVideo', '影音应用'], ['Graphics', '图形与摄影'],
@@ -21,6 +22,8 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
   const [category, setCategory] = useState('all');
   const [loadAttempt, setLoadAttempt] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);
+  // Closing the picker remains available after a launch request has been submitted.
+  const confirmationKey = useConfirmationKeys(dialogRef, onClose);
   const requestGeneration = useRef(0);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -44,6 +47,13 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
       if (opener?.isConnected) opener.focus();
     };
   }, []);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (busy && dialog && [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1) === dialog
+      && (!dialog.contains(document.activeElement) || document.activeElement?.matches(':disabled'))) {
+      dialog.querySelector<HTMLButtonElement>('[data-confirmation-cancel]')?.focus();
+    }
+  }, [busy]);
   function matchesCategory(tags: string[], id: string) {
     if (id === 'all') return true;
     if (id === 'AudioVideo') return tags.some((tag) => ['AudioVideo', 'Audio', 'Video'].includes(tag));
@@ -80,8 +90,8 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
   }
   return (
     <div ref={dialogRef} className="modal-backdrop open-with-overlay" role="dialog" aria-modal="true" aria-labelledby="open-with-title" onKeyDown={(event) => {
+      if (confirmationKey(event)) return;
       event.stopPropagation();
-      if (event.key === 'Escape') onClose();
       if (event.key === 'Tab') {
         const controls = [...event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled)')];
         const index = controls.indexOf(document.activeElement as HTMLElement);
@@ -94,6 +104,7 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
       <div className="confirmation-dialog application-picker">
         <h2 id="open-with-title">选择打开应用</h2>
         <p className="open-with-path" title={path}>{path}</p>
+        <ConfirmationHint />
         {error ? <div role="alert"><Notice tone="danger">{error}</Notice>
           {!choices ? <Button tone="quiet" onClick={() => setLoadAttempt(value => value + 1)}>重新读取应用</Button> : null}
         </div> : null}
@@ -130,8 +141,8 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
         {!choices && !error ? <p role="status">正在读取已安装的应用…</p> : null}
         <div className="modal-actions">
           <span className="application-picker__selection">已选：{selectedName ?? '应用不可用'}</span>
-          <Button tone="quiet" onClick={onClose}>取消</Button>
-          <Button disabled={!choices || busy || !selectedAvailable} onClick={() => void open()}>{busy ? '正在打开…' : '打开'}</Button>
+          <Button data-confirmation-cancel tone="quiet" onClick={onClose}>取消</Button>
+          <Button data-confirmation-confirm disabled={!choices || busy || !selectedAvailable} onClick={() => void open()}>{busy ? '正在打开…' : '打开'}</Button>
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { act } from 'react';
+import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ImportPlanStep } from '../src/renderer/components/import/ImportPlanStep';
@@ -53,4 +54,18 @@ test('changing a paginated list resets to the first page and empty lists stay us
   await act(async () => render([5, 6]));
   expect(document.querySelectorAll('.row')).toHaveLength(2); expect(document.querySelector('.row')?.textContent).toBe('5');
   await act(async () => render([])); expect(document.querySelectorAll('.row')).toHaveLength(0);
+});
+
+test('Vim import confirmation defaults to cancel, supports n/y, and obeys a newly blocking plan', async () => {
+  const execute = vi.fn(), value = plan(2);
+  const render = (next: ImportPlan) => root.render(<KeyboardModeContext value="vim"><ImportPlanStep plan={next} onBack={vi.fn()} onExecute={execute} /></KeyboardModeContext>);
+  const open = () => act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '最终确认')!.click());
+  const key = (command: string) => act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: command, bubbles: true })));
+  await act(async () => render(value)); await open();
+  expect(document.activeElement).toBe(document.querySelector('[data-confirmation-cancel]'));
+  await key('n'); expect(execute).not.toHaveBeenCalled(); await open();
+  await act(async () => render({ ...value, summary: { ...value.summary, blocking: 1 } }));
+  await key('y'); expect(execute).not.toHaveBeenCalled();
+  await act(async () => render(value)); expect(execute).not.toHaveBeenCalled();
+  await key('y'); expect(execute).toHaveBeenCalledOnce();
 });

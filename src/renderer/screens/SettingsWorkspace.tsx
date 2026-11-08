@@ -164,7 +164,8 @@ export function SettingsWorkspace({
                 <tr><th scope="row">素材搜索</th><td><kbd>/</kbd> 聚焦文件名搜索，<kbd>Esc</kbd> 返回网格并保留筛选</td></tr>
                 <tr><th scope="row">切换预览照片</th><td><kbd>h / k</kbd> 上一项，<kbd>j / l</kbd> 下一项</td></tr>
                 <tr><th scope="row">关闭预览</th><td><kbd>q</kbd> 或 <kbd>Esc</kbd>；全屏时先用 Esc 退出全屏</td></tr>
-                <tr><th scope="row">浏览清理</th><td><kbd>dd</kbd> 或 <kbd>Delete</kbd> 打开回收站确认，<kbd>y</kbd> 确认，<kbd>n</kbd> / <kbd>Esc</kbd> 取消；仅限素材浏览</td></tr>
+                <tr><th scope="row">浏览清理</th><td><kbd>dd</kbd> 或 <kbd>Delete</kbd> 打开回收站确认；仅限素材浏览</td></tr>
+                <tr><th scope="row">确认弹窗</th><td><kbd>y</kbd> 确认，<kbd>n</kbd> / <kbd>Esc</kbd> 取消；保留按钮禁用和必要的确认条件</td></tr>
               </tbody>
             </table>
             <p>Tab 切换焦点，Enter / 空格保留原有操作，Alt+1～6 切换工作区。</p>

@@ -13,6 +13,8 @@ output=Path(sys.argv[1] if len(sys.argv)>1 else '/tmp/photography-workflow-resul
 session=f'workflow-qa-{os.getpid()}'
 port=os.environ.get('PHOTO_QA_CDP_PORT','9229');http_port=os.environ.get('PHOTO_QA_HTTP_PORT','9230')
 checks=[]
+vim_confirm=os.environ.get('PHOTO_QA_VIM_CONFIRM')=='1'
+print(f'Owned browser session: {session}',flush=True)
 def native(route,**args):return urllib.request.urlopen(f'http://127.0.0.1:{http_port}/{route}?'+urllib.parse.urlencode(args),timeout=15).read()
 fixture=json.loads(native('fixture'));root=Path(fixture['root'])
 assert root.name.startswith('photography-workbench-qa-') and root.parent==Path('/tmp'), 'Only isolated synthetic fixtures are allowed'
@@ -26,10 +28,17 @@ def js(code):return json.loads(cli('eval',code))
 def check(name,value):
  checks.append({'check':name,'passed':bool(value)});(output/'checks.json').write_text(json.dumps(checks,ensure_ascii=False,indent=2)+'\n');assert value,name;print(name,'passed',flush=True)
 def click(text):
+ if vim_confirm:
+  marker=js('(()=>{const d=[...document.querySelectorAll("[role=dialog][aria-modal=true]")].at(-1);const b=[...(d?.querySelectorAll("[data-confirmation-confirm],[data-confirmation-cancel]")??[])].find(b=>b.textContent.trim()==='+json.dumps(text)+');return b?b.hasAttribute("data-confirmation-confirm")?"y":"n":""})()')
+  if marker:
+   waitfor('(()=>{const d=[...document.querySelectorAll("[role=dialog][aria-modal=true]")].at(-1);return [...(d?.querySelectorAll("[data-confirmation-confirm],[data-confirmation-cancel]")??[])].some(b=>b.textContent.trim()==='+json.dumps(text)+'&&!b.matches(":disabled"))})()')
+   js('(()=>{[...document.querySelectorAll("[role=dialog][aria-modal=true]")].at(-1).querySelector("[data-confirmation-cancel]").focus();return true})()')
+   cli('press',marker);check('Vim '+marker+' · '+text,True);return
  js('(()=>{const e=[...document.querySelectorAll("button")].find(e=>e.textContent.trim()==='+json.dumps(text)+');if(!e||e.disabled)throw new Error("Unavailable button");e.click();return true})()')
+
 def waitfor(code):
  for _ in range(60):
-  if js(code):return
+  if js("Boolean("+code+")"):return
   time.sleep(.1)
  raise AssertionError('Timed out: '+code)
 def choose(name,selector):native('choose',fixture=name);cli('click',selector);time.sleep(.2)
@@ -42,6 +51,14 @@ def inspect(name):
  check(f'{name} axe 明确违规为零',audit['counts']['violations']==0)
 def manifest(directory):return {str(p.relative_to(directory)):(hashlib.sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in directory.rglob('*') if p.is_file()}
 
+
+if vim_confirm:
+ waitfor('!!document.querySelector(".app-shell")')
+ cli('press','Alt+6');cli('find','role','button','click','--name','键位方式');cli('click','input[name="keyboard-mode"][value="vim"]');click('保存键位设置');waitfor('document.body.textContent.includes("键位设置已保存并生效")')
+ cli('press','Alt+2');waitfor('!!document.querySelector(".media-card")');cli('dblclick','.media-card[data-grid-index="0"]');waitfor('!!document.querySelector(".file-preview-dialog")')
+ cli('find','role','button','click','--name','选择打开应用','--exact');waitfor('!!document.querySelector(".application-picker__default:not(:disabled)")')
+ cli('fill','[aria-label="搜索应用"]','y n');check('Vim 应用搜索保留 y/n 输入',js('document.querySelector("[aria-label=搜索应用]").value==="y n"&&!!document.querySelector(".application-picker")'))
+ click('取消');waitfor('!document.querySelector(".application-picker")');check('Vim n 取消应用选择保留预览',js('!!document.querySelector(".file-preview-dialog")'));cli('press','Escape')
 
 # Directory reads and source scans belong to their original renderer frame.
 native('hold-reads',fixture='task-source')
@@ -180,7 +197,7 @@ cli('press','Alt+6');js("[...document.querySelectorAll('.settings-sidebar button
 check('清理历史保留对账和重复清理报告',js("document.querySelector('.task-report-history').textContent.includes('对账清理')&&document.querySelector('.task-report-history').textContent.includes('重复清理')"))
 js("[...document.querySelectorAll('.task-report-history>li')].find(e=>e.textContent.includes('重复清理')).querySelector('button').click();true")
 waitfor("!!document.querySelector('.task-report-dialog')")
-check('清理报告显示方式与未处理文件',js("document.querySelector('.task-report-facts').textContent.includes('系统回收站')&&document.querySelector('tbody').textContent.includes('未开始')"));inspect('cleanup-task-report')
+check('清理报告显示方式与未处理文件',js("document.querySelector('.task-report-facts').textContent.includes('系统回收站')&&document.querySelector('.task-report-table tbody').textContent.includes('未开始')"));inspect('cleanup-task-report')
 exported=Path(native('report-export').decode());click('导出报告（JSON）');waitfor("document.body.textContent.includes('报告已导出')")
 check('清理报告完整导出且无虚构回收站目标',all('target' not in f for f in json.loads(exported.read_text())['files']));cli('press','Escape')
 
@@ -237,3 +254,5 @@ check('真实缓存FIFO不阻塞预览重建与用量刷新',js(thumbnail_reques
 check('缓存异常恢复保持原片字节和修改时间',cache_before==(hashlib.sha256(cache_source.read_bytes()).hexdigest(),cache_source.stat().st_mtime_ns))
 
 cli('close')
+
+print(f'{len(checks)} checks passed; evidence: {output}',flush=True)

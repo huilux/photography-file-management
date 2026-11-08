@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { act } from 'react';
+import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, test, vi } from 'vitest';
 import { DuplicatesWorkspace } from '../src/renderer/screens/DuplicatesWorkspace';
@@ -16,7 +17,7 @@ const preferences: AppPreferences = {
 
 let root: Root | undefined;
 
-async function renderPagedResult(groupSizes: number[]) {
+async function renderPagedResult(groupSizes: number[], vim = false) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} unobserve() {} });
   const groups = groupSizes.map((size, groupIndex) => {
@@ -42,7 +43,7 @@ async function renderPagedResult(groupSizes: number[]) {
     onCleanupProgress: vi.fn(listener => { cleanupListeners.add(listener); return () => { cleanupListeners.delete(listener); }; }),
   } as unknown as PhotographyApi;
   root = createRoot(document.body.appendChild(document.createElement('div')));
-  await act(async () => root!.render(<DuplicatesWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => root!.render(<KeyboardModeContext value={vim ? 'vim' : 'standard'}><DuplicatesWorkspace preferences={preferences} setPreferences={vi.fn()} /></KeyboardModeContext>));
   await act(async () => button('开始扫描').click());
   return { result, trashDuplicates, cleanupListeners };
 }
@@ -449,4 +450,17 @@ test('cleanup byte progress and stop retain the completed prefix and unprocessed
   expect(document.querySelector(`[aria-label="选择清理 ${selected[0].path}"]`)).toBeNull();
   await act(async () => cleanupListeners.forEach(listener => listener({ taskId, stage: 'cleaning', completed: 999, total: 999 })));
   expect(document.querySelector('.cleanup-status')).toBeNull();
+});
+
+test('Vim n retains duplicate choices, then y submits the selected files through the guarded trash button', async () => {
+  const { result, trashDuplicates } = await renderPagedResult([2], true);
+  const selected = result.groups[0].files[0].path;
+  await act(async () => document.querySelector<HTMLInputElement>(`[aria-label="选择清理 ${selected}"]`)!.click());
+  await act(async () => button('移入回收站').click());
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })));
+  expect(trashDuplicates).not.toHaveBeenCalled();
+  expect(document.querySelector<HTMLInputElement>(`[aria-label="选择清理 ${selected}"]`)!.checked).toBe(true);
+  await act(async () => button('移入回收站').click());
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true })));
+  expect(trashDuplicates).toHaveBeenCalledOnce(); expect(trashDuplicates.mock.calls[0][0].paths).toEqual([selected]);
 });

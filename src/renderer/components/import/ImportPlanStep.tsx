@@ -10,11 +10,12 @@ import {
   FolderTree,
   ShieldCheck,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { ImportPlan, ImportPlanEntry } from '../../../shared/contracts';
 import { formatBytes } from '../../lib/format';
 import { Button, Notice } from '../Ui';
 import { PaginatedList } from '../PaginatedList';
+import { ConfirmationHint, ConfirmationModal } from '../ConfirmationModal';
 
 type PlanFilter = 'all' | ImportPlanEntry['action'] | 'blocking';
 
@@ -40,47 +41,23 @@ function parentPath(target: string): string {
 
 function FinalCopyDialog({
   plan,
+  blocking,
   onCancel,
   onConfirm,
 }: {
   plan: ImportPlan;
+  blocking: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const confirmRef = useRef<HTMLButtonElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    confirmRef.current?.focus();
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onCancel();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const first = cancelRef.current;
-      const last = confirmRef.current;
-      if (!first || !last) return;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onCancel]);
-
   return (
-    <div className="modal-backdrop import-confirmation" role="dialog" aria-modal="true" aria-labelledby="import-confirm-title">
+    <ConfirmationModal className="import-confirmation" labelledBy="import-confirm-title" onCancel={onCancel}>
       <div className="confirmation-dialog">
         <div className="confirmation-dialog__mark"><Copy size={25} /></div>
         <span className="eyebrow">最终确认</span>
         <h2 id="import-confirm-title">把挑选的素材复制到批次目录</h2>
         <p>来源文件会保留在原处。复制只创建新文件，目标存在时绝不覆盖。</p>
+        <ConfirmationHint />
         <dl>
           <div><dt>只读来源</dt><dd>{plan.sourceRoot}</dd></div>
           <div><dt>批次目录</dt><dd>{plan.destinationRoot}</dd></div>
@@ -89,14 +66,15 @@ function FinalCopyDialog({
           <div><dt>相同文件</dt><dd>{plan.summary.skipped} 个将跳过</dd></div>
           <div><dt>新副本校验</dt><dd>{plan.verification === 'sha256' ? 'SHA-256 完整内容校验' : '写入与大小校验'}</dd></div>
         </dl>
+        {blocking ? <Notice tone="danger">计划存在冲突或阻止项，请返回检查。</Notice> : null}
         <div className="modal-actions">
-          <button ref={cancelRef} className="button button--quiet" onClick={onCancel}>返回检查</button>
-          <button ref={confirmRef} className="button button--primary" onClick={onConfirm}>
+          <button data-confirmation-cancel className="button button--quiet" onClick={onCancel}>返回检查</button>
+          <button data-confirmation-confirm disabled={blocking} className="button button--primary" onClick={onConfirm}>
             <ShieldCheck size={17} />复制 {plan.summary.copy} 个文件
           </button>
         </div>
       </div>
-    </div>
+    </ConfirmationModal>
   );
 }
 
@@ -215,6 +193,7 @@ export function ImportPlanStep({
       {confirming ? (
         <FinalCopyDialog
           plan={plan}
+          blocking={blocking}
           onCancel={() => {
             setConfirming(false);
             requestAnimationFrame(() => finalButtonRef.current?.focus());

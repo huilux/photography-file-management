@@ -91,6 +91,8 @@ App 仅在当前会话内持有设置与归类的编辑草稿，`workspace-draft
 
 ## 界面维护
 
+应用内确认通过 `ConfirmationModal` / `useConfirmationKeys` 复用焦点、最上层归属和 Vim y/n/Escape 处理。确认键只点击明确标记的真实按钮，沿用其禁用状态与校验，不另建文件授权路径；应用选择复用按键并保留自身搜索焦点和隔离背景逻辑。
+
 键位偏好由主进程验证并持久保存；渲染器通过 [keyboard-mode.ts](../src/renderer/lib/keyboard-mode.ts) 的上下文提供标准 / Vim 模式，在拥有焦点的导航区域解析按键并调用已有动作，不合成或转发 DOM 键盘事件。gg 前缀属于当前导航区域，失焦及模式变化后清除；预览沿用原有模态、输入控件和全屏边界，键位切换不参与文件计划授权。
 
 现行视觉令牌与工作台布局集中在 [workbench.css](../src/renderer/workbench.css)，由 [main.tsx](../src/renderer/main.tsx) 在基础样式之后加载。修改控件或面板时优先复用语义变量，深浅主题一起调整；危险、警告、成功与焦点有独立语义，不能只靠颜色表达状态。

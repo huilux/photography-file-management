@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { act } from 'react';
+import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ReconcileWorkspace } from '../src/renderer/screens/ReconcileWorkspace';
@@ -637,4 +638,15 @@ test('任务结束后迟到的停止请求失败不覆盖最终清理结果', as
   await act(async () => rejectStop(new Error('迟到的失败')));
   expect(document.body.textContent).toContain('清理已停止');
   expect(document.body.textContent).not.toContain('迟到的失败');
+});
+
+test('Vim confirmation cancels safely and y preserves the explicitly chosen deletion mode', async () => {
+  await act(async () => root.render(<KeyboardModeContext value="vim"><ReconcileWorkspace preferences={preferences} setPreferences={vi.fn()} /></KeyboardModeContext>));
+  await click(button('开始对账')); await click(button('删除 A 侧'));
+  expect(radio('trash').checked).toBe(true);
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })));
+  expect(deleteFiles).not.toHaveBeenCalled();
+  await click(button('删除 A 侧')); await click(radio('permanent'));
+  await act(async () => radio('permanent').dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true })));
+  expect(deleteFiles).toHaveBeenCalledOnce(); expect(deleteFiles).toHaveBeenCalledWith({ taskId: expect.any(String), planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'permanent' });
 });

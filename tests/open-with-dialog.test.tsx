@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { act, useState } from 'react';
+import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 import { createRoot } from 'react-dom/client';
 import { expect, test, vi } from 'vitest';
 import { OpenWithDialog } from '../src/renderer/components/OpenWithDialog';
@@ -69,5 +70,34 @@ test.each(['resolve', 'reject'])('应用选择范围改变后忽略旧打开请�
     expect(close).not.toHaveBeenCalled();
     expect(host.textContent).not.toContain('old launch failed');
     expect(host.querySelector<HTMLButtonElement>('.modal-actions button:last-child')?.disabled).toBe(false);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+test('Vim app confirmation preserves search editing, readiness, selection and the explicit remember checkbox', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  let load!: (value: unknown) => void, opened!: () => void;
+  const listOpenApplications = vi.fn(() => new Promise(resolve => { load = resolve; }));
+  const openWith = vi.fn(() => new Promise<void>(resolve => { opened = resolve; })), closed = vi.fn();
+  Object.assign(window, { photography: { listOpenApplications, openWith } });
+  function Harness() {
+    const [show, setShow] = useState(true);
+    return <KeyboardModeContext value="vim">{show ? <OpenWithDialog path="/photos/A.JPG" onClose={() => { closed(); setShow(false); }} /> : null}</KeyboardModeContext>;
+  }
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+  const key = (target: Element, command: string) => act(async () => target.dispatchEvent(new KeyboardEvent('keydown', { key: command, bubbles: true })));
+  try {
+    await act(async () => root.render(<Harness />));
+    await key(host.querySelector('[data-confirmation-cancel]')!, 'y'); expect(openWith).not.toHaveBeenCalled();
+    await act(async () => load({ applications: [{ id: 'viewer.desktop', name: '测试查看器' }], defaultApplicationId: null }));
+    await key(host.querySelector('[type="search"]')!, 'y'); await key(host.querySelector('[type="search"]')!, 'n');
+    expect(openWith).not.toHaveBeenCalled(); expect(closed).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="选择应用 测试查看器"]')!.click());
+    const remember = host.querySelector<HTMLInputElement>('[type="checkbox"]')!;
+    await act(async () => remember.click()); await key(remember, 'y');
+    expect(openWith).toHaveBeenCalledOnce(); expect(openWith).toHaveBeenCalledWith({ path: '/photos/A.JPG', applicationId: 'viewer.desktop', remember: true });
+    expect(document.activeElement).toBe(host.querySelector('[data-confirmation-cancel]'));
+    await key(document.activeElement!, 'y'); expect(openWith).toHaveBeenCalledOnce();
+    await key(document.activeElement!, 'n'); expect(closed).toHaveBeenCalledOnce();
+    await act(async () => opened()); expect(closed).toHaveBeenCalledOnce();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
