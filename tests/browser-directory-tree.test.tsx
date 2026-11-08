@@ -31,7 +31,7 @@ test('只读取明确展开的层级，未知数量不伪装为零，展开不�
   await click('展开文件夹 child');
   expect(window.photography.listDirectory).toHaveBeenCalledOnce();
   expect(window.photography.listDirectory).toHaveBeenCalledWith('/photos/child', ['XMP'], expect.any(String));
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('2');
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('本层 2');
   expect(document.querySelector('[aria-label="打开文件夹 grandchild"]')).not.toBeNull();
   expect(navigate).not.toHaveBeenCalled();
   await click('打开文件夹 child');
@@ -57,7 +57,7 @@ test('当前目录刷新比更早的树展开请求优先，根与兄弟目录�
   await click('展开文件夹 child');
   await act(async () => render('/photos', listing('/photos/child', ['new'], 4)));
   await act(async () => finish(listing('/photos/child', ['old'], 1)));
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('4');
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('本层 4');
   expect(document.querySelector('[aria-label="打开文件夹 new"]')).not.toBeNull();
   expect(document.querySelector('[aria-label="打开文件夹 old"]')).toBeNull();
   expect(document.querySelector('[aria-label="打开文件夹 photos"]')).not.toBeNull();
@@ -71,7 +71,7 @@ test('展开读取失败可原位重试，不触发目录导航', async () => {
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('permission denied');
   await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === '重试读取文件夹 child')!.click());
   expect(document.querySelector('[role="alert"]')).toBeNull();
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('5');
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('本层 5');
   expect(navigate).not.toHaveBeenCalled();
 });
 
@@ -92,7 +92,7 @@ test('较早展开请求晚到的失败不能污染已刷新成功的目录', as
   await act(async () => render('/photos', listing('/photos/child', ['fresh'], 4)));
   expect(document.querySelector('[aria-label="收起文件夹 child"] .browser-tree-loading')).toBeNull();
   await act(async () => rejectRead(new Error('obsolete permission failure')));
-  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('4');
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('本层 4');
   expect(document.querySelector('[aria-label="打开文件夹 fresh"]')).not.toBeNull();
   expect(document.querySelector('[role="alert"]')).toBeNull();
 });
@@ -146,7 +146,7 @@ test('可见的折叠目录自动读取直接数量，并发不超过二且不�
     expect(window.photography.listDirectory).toHaveBeenCalledTimes(2);
     await act(async()=>finishes.get('/photos/a')!(listing('/photos/a',['hidden'],7)));
     expect(window.photography.listDirectory).toHaveBeenCalledTimes(3);
-    expect(document.querySelector('[aria-label="打开文件夹 a"] small')?.textContent).toBe('7');
+    expect(document.querySelector('[aria-label="打开文件夹 a"] small')?.textContent).toBe('本层 7');
     expect(document.querySelector('[aria-label="打开文件夹 hidden"]')).toBeNull();
     expect(navigate).not.toHaveBeenCalled();
   } finally {vi.unstubAllGlobals();}
@@ -256,6 +256,17 @@ test('双击根目录收起后，较晚的目录导航结果不能重新展开�
   expect(document.querySelector('[role="treeitem"]')?.getAttribute('aria-expanded')).toBe('false');
 });
 
+test('父目录本层为零时明确范围，不能当成后代总数或整个目录为空', async () => {
+  vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', [], 4));
+  await act(async () => render('/photos', listing('/photos', ['child'], 0)));
+  await click('展开文件夹 child');
+  const count = document.querySelector('[aria-label="打开文件夹 photos"] small')!;
+  expect(count.textContent).toBe('本层 0');
+  expect(count.getAttribute('title')).toContain('不含子文件夹');
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('本层 4');
+  expect(document.querySelector('.browser-tree-hint')?.textContent).toContain('数量不含子文件夹');
+});
+
 test('没有子目录时，空箭头占位也属于可单击进入的整行', async () => {
   vi.mocked(window.photography.listDirectory).mockResolvedValue(listing('/photos/child', [], 2));
   await act(async () => render());
@@ -291,4 +302,14 @@ test('无子目录的文件夹双击只导航一次，不显示展开状态', as
   });
   expect(navigate).toHaveBeenCalledTimes(1);
   expect(document.querySelector('[data-tree-path="/photos/child"]')?.hasAttribute('aria-expanded')).toBe(false);
+});
+
+test('不完整的零数量仍显示加号，未读取的子文件夹不显示零', async () => {
+  const current = listing('/photos', ['child']);
+  current.warnings = [{ path: '/photos/unreadable.jpg', reason: 'permission denied' }];
+  await act(async () => render('/photos', current));
+  const count = document.querySelector('[aria-label="打开文件夹 photos"] small')!;
+  expect(count.textContent).toBe('本层 0+');
+  expect(count.getAttribute('title')).toContain('读取不完整');
+  expect(document.querySelector('[aria-label="打开文件夹 child"] small')?.textContent).toBe('—');
 });

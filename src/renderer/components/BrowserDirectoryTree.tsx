@@ -217,7 +217,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
         </button> : <div className="browser-tree-toggle" aria-hidden="true">{pending.has(path) ? <RefreshCw size={13} className="browser-tree-loading" /> : null}</div>}
         <button type="button" tabIndex={-1} className="browser-tree-open" title={`${path}\n单击查看素材；双击展开或收起`} aria-label={`打开文件夹 ${name}`} aria-current={selected ? 'location' : undefined}>
           {selected ? <FolderOpen size={15} /> : <Folder size={15} />}<span>{name}</span>
-          <small title={node ? `${node.incomplete ? '读取不完整；' : ''}上次读取的直接素材数，刷新该目录可更新` : errors.get(path) ?? (pending.has(path) ? '正在读取直接素材数' : '可见时后台读取直接素材数')}>{node ? `${node.count}${node.incomplete ? '+' : ''}` : errors.has(path) ? '!' : pending.has(path) ? '…' : '—'}</small>
+          <small title={node ? `本层 ${node.count} 个素材${node.incomplete ? '（读取不完整）' : ''}；不含子文件夹及附属文件，0 不代表子文件夹为空；刷新该目录可更新` : errors.get(path) ?? (pending.has(path) ? '正在读取本层素材数' : '可见时后台读取本层素材数')}>{node ? `本层 ${node.count}${node.incomplete ? '+' : ''}` : errors.has(path) ? '!' : pending.has(path) ? '…' : '—'}</small>
         </button>
       </div>
       {errors.has(path) ? <div className="browser-tree-error" role="alert"><span>{errors.get(path)}</span><button type="button" disabled={pending.has(path)} onClick={() => void read(path)}>重试读取文件夹 {name}</button></div> : null}
@@ -226,11 +226,11 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   }
 
   return <aside id="browser-folder-rail" className="folder-rail">
-    <div className="folder-rail__heading"><strong>文件夹</strong><span title="可见目录自动读取本层素材数；不含子目录及附属文件；不完整显示 +">直接素材数</span></div>
+    <div className="folder-rail__heading"><strong>文件夹</strong><span title="可见目录自动读取本层素材数；不含子目录及附属文件；不完整显示 +">本层素材数</span></div>
     <div ref={scrollRef} className="browser-tree-scroll"><div ref={treeRef} role="tree" aria-label="素材文件夹"
       onFocusCapture={() => { focusInside.current = true; }}
       onBlurCapture={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusInside.current = false; }}
     >{root ? renderNode(root, root.split('/').filter(Boolean).at(-1) || '/', 0) : null}</div></div>
-    <div className="browser-tree-hint"><Info size={14} /><span>单击查看素材 · 双击展开/收起<br />↑↓ 移动 · ←→ 折叠/展开 · Enter 进入</span></div>
+    <div className="browser-tree-hint"><Info size={14} /><span>单击查看素材 · 双击展开/收起<br />数量不含子文件夹<br />↑↓ 移动 · ←→ 折叠/展开 · Enter 进入</span></div>
   </aside>;
 }
