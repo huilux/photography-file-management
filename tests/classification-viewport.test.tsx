@@ -268,3 +268,37 @@ test('折叠延时选项或收起浮层不会丢掉已填名称、格式和编�
   expect(document.querySelector('.group-browser')).toBeNull();
   expect(window.photography.createClassificationPlan).not.toHaveBeenCalled();
 });
+
+test('交替查看含附属文件和无附属文件的照片时，附属清单不插入参数上方，原控件保持可用', async () => {
+  const items = [
+    { ...files[0], sidecars: ['/photos/A.JPG.xmp', '/photos/A.JPG.pp3'] },
+    files[1],
+    { ...files[2], possibleSidecars: ['/photos/C.xmp'], sidecarStatus: 'incomplete' as const },
+  ];
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({
+    directory: '/photos', parent: '/', directories: [], warnings: [], files: items, sidecarCount: 3,
+  });
+  await mount();
+  await click(byName('文件信息'));
+  await click(byName('预览 A.JPG'));
+  const tabs = get('.subject-inspector .tab-switch');
+  const facts = get('.subject-facts');
+  expect(tabs.compareDocumentPosition(get('.sidecar-list')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(get('.sidecar-list').textContent).toContain('唯一归属 · 2 个');
+  expect(facts.textContent).not.toContain('A.JPG.xmp');
+  await press('ArrowLeft');
+  expect(get('.subject-inspector .tab-switch')).toBe(tabs);
+  expect(get('.subject-facts')).toBe(facts);
+  expect(document.querySelector('.sidecar-list')).toBeNull();
+  await press('ArrowLeft');
+  expect(get('.subject-inspector .tab-switch')).toBe(tabs);
+  expect(get('.sidecar-list').textContent).toContain('当前目录读取不完整');
+  expect(get('.sidecar-list').textContent).toContain('待核对候选 · 1 个');
+  expect(get('.sidecar-list').textContent).not.toContain('唯一归属');
+  await press('e');
+  const singleTabs = get('.subject-inspector .tab-switch');
+  await press('End');
+  expect(get('.subject-inspector .tab-switch')).toBe(singleTabs);
+  expect(get('.sidecar-list').textContent).toContain('A.JPG.pp3');
+  expect(window.photography.createClassificationPlan).not.toHaveBeenCalled();
+});

@@ -1,5 +1,6 @@
 import { useFileActions } from '../lib/use-file-actions';
 import { usePreviewFrame } from '../lib/use-preview-frame';
+import { InspectorSidecars } from '../components/InspectorSidecars';
 import { MetadataDetails } from '../components/MetadataInspector';
 import { compareCaptureTimes, metadataCaptureTime, type CaptureTime } from '../../shared/capture-time';
 import { requestDirectoryListing } from '../lib/directory-request';
@@ -28,7 +29,6 @@ import {
   Images,
   LayoutGrid,
   Maximize2,
-  Paperclip,
   RefreshCw,
   Search,
   SquareArrowOutUpRight,
@@ -1158,17 +1158,7 @@ export function BrowserWorkspace({
               <MetadataDetails file={selected} embedded mode={metadataMode} onModeChange={setMetadataMode}
                 onRetry={refreshSelectedMetadata} loading={switchingFile || !metadataCurrent || metadataLoading}
                 metadata={selectedMetadataError ? metadataReadFailure(selected.path, selectedMetadata, selectedMetadataError) : selectedMetadata} />
-              {selected.sidecars.length > 0 || selected.possibleSidecars?.length || selected.sidecarStatus === 'incomplete' ? (
-                <div className="sidecar-list" role="group" aria-label="附属文件归属">
-                  <span><Paperclip size={14} />附属文件</span>
-                  {selected.sidecarStatus === 'incomplete' ? <small>当前目录读取不完整，归属尚未确认；请刷新目录后核对。</small> : null}
-                  {selected.sidecars.length ? <><strong>唯一归属 · {selected.sidecars.length} 个</strong>
-                    {selected.sidecars.map(pathValue => <small key={pathValue} title={pathValue}>{pathValue.split('/').at(-1)}</small>)}</> : null}
-                  {selected.possibleSidecars?.length ? <><strong>{selected.sidecarStatus === 'incomplete' ? '待核对候选' : '归属待确认'} · {selected.possibleSidecars.length} 个</strong>
-                    <small>{selected.sidecarStatus === 'incomplete' ? '以下仅为已读路径中的候选，不能据此确认归属。' : '同目录存在多个可能主体，这些附属文件尚未唯一归属。'}</small>
-                    {selected.possibleSidecars.map(pathValue => <small key={pathValue} title={pathValue}>{pathValue.split('/').at(-1)}</small>)}</> : null}
-                </div>
-              ) : null}
+              <InspectorSidecars file={selected} />
             </>
           ) : (
             <div className="inline-empty"><Images size={22} />选择一项查看元数据</div>

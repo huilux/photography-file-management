@@ -167,11 +167,11 @@
 .subject-facts { padding: 8px 12px; border-block: 1px solid var(--line); font-size: var(--caption); }
 .subject-facts > div { display: grid; grid-template-columns: 64px minmax(0,1fr); gap: 8px; padding-block: 5px; align-items: center; }
 .subject-facts dt { color: var(--muted); }
-.subject-facts dd, .subject-companion { min-width: 0; overflow-wrap: anywhere; }
+.subject-facts dd { min-width: 0; }
+.subject-purpose { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .subject-facts .path-picker__path { min-height: 24px; }
 .subject-facts .path-picker__path span { flex: 1; }
-.subject-companion, .subject-outside, .subject-metadata-toggle { display: flex; align-items: center; gap: 6px; }
-.subject-companion svg { flex: none; color: var(--muted); }
+.subject-outside, .subject-metadata-toggle { display: flex; align-items: center; gap: 6px; }
 .subject-outside { color: var(--amber); padding: 10px 12px; font-size: var(--caption); }
 .subject-metadata-toggle { justify-content: space-between; width: 100%; padding: 8px 12px; min-height: var(--bar); color: var(--text-soft); }
 .subject-metadata-toggle:hover { background: var(--row-hover); }

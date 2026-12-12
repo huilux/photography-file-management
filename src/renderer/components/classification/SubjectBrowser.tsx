@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, FileText, FolderOpen, Maximize2, Paperclip, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, FileText, FolderOpen, Maximize2, Square } from 'lucide-react';
 import type { BrowserFile, ClassificationFileSortField, SortDirection } from '../../../shared/contracts';
 import { useKeyboardMode, useNavigationKey } from '../../lib/keyboard-mode';
 import { descriptorMetadata, fileReadKey, fileWithMetadataInfo } from '../../lib/metadata-file-info';
@@ -12,6 +12,7 @@ import { FileLocator, type FileLocation } from '../FileLocator';
 import { FilePreviewDialog } from '../FilePreviewDialog';
 import { MediaKindFilter, type KindFilter } from '../MediaKindFilter';
 import { PathDetails } from '../PathDetails';
+import { InspectorSidecars } from '../InspectorSidecars';
 import { MetadataDetails } from '../MetadataInspector';
 import { SingleFilePreview } from '../SingleFilePreview';
 import { ThumbnailCheck } from '../ThumbnailCheck';
@@ -255,11 +256,9 @@ export function SubjectBrowser({
         <div><dt>所在目录</dt><dd><PathDetails label="正在查看的目录" path={directory} /></dd></div>
         <div>
           <dt>{file ? '当前用途' : '目录用途'}</dt>
-          <dd className={`purpose-badge--${purpose?.tone ?? 'ordinary'}`} title={purpose?.reason}>{purpose?.label ?? folderRole}</dd>
+          <dd className={`subject-purpose purpose-badge--${purpose?.tone ?? 'ordinary'}`}
+            title={purpose ? `${purpose.label} · ${purpose.reason}` : folderRole}>{purpose?.label ?? folderRole}</dd>
         </div>
-        {file?.sidecars?.length ? <div><dt>附属文件</dt><dd>{file.sidecars.map(path =>
-          <span className="subject-companion" key={path} title={path}><Paperclip size={13} />{path.split('/').at(-1)}</span>)}</dd></div> : null}
-        {file?.possibleSidecars?.length ? <div><dt>归属待核对</dt><dd>{file.possibleSidecars.length} 个附属文件</dd></div> : null}
       </dl>
       {!inScope && <p className="subject-outside"><FolderOpen size={16} />此目录尚未勾选</p>}
       {file && showInspector && <>
@@ -269,6 +268,7 @@ export function SubjectBrowser({
         </button>}
         {showMetadata && <MetadataDetails embedded file={file} metadata={displayedMetadata}
           onRetry={media ? read.retry : undefined} loading={waiting || read.loading} />}
+        <InspectorSidecars file={file} />
       </>}
     </aside>
     {shown && <FilePreviewDialog file={visible[previewIndex]} index={previewIndex} total={visible.length}
