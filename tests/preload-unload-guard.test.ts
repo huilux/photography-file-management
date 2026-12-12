@@ -67,3 +67,13 @@ test('browser trash preflight owns the unload guard before its lock and releases
   fail(new Error('changed')); await expect(pending).rejects.toThrow('changed');
   const idle = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(idle); expect(idle.defaultPrevented).toBe(false);
 });
+
+test('目录、缩略图和元数据的正常取消在桥内还原为 AbortError，真实读取错误原样返回', async () => {
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls[0][1] as PhotographyApi;
+  for (const read of [() => api.listDirectory('/test', []), () => api.getThumbnail('/test/a.jpg'), () => api.getMetadata('/test/a.jpg')]) {
+    electron.ipcRenderer.invoke.mockResolvedValueOnce({ readCancelled: true });
+    await expect(read()).rejects.toMatchObject({ name: 'AbortError' });
+    electron.ipcRenderer.invoke.mockRejectedValueOnce(new Error('read failed'));
+    await expect(read()).rejects.toThrow('read failed');
+  }
+});

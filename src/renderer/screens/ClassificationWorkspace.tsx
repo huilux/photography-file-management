@@ -5,30 +5,31 @@ import { useWorkspaceDraft, useDraftField, type DraftSession } from '../lib/work
 import type { CaptureTime } from '../../shared/capture-time';
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { PreparationStatus } from '../components/PreparationStatus';
-import { useClassificationViewport } from '../lib/useClassificationViewport';
-import { TaskReportAction } from '../components/TaskReportDialog';
+import { useBrowserPanels } from '../lib/use-browser-panels';
+import { BrowserPanelDivider } from '../components/BrowserPanelDivider';
+import type { SubjectView } from '../components/classification/SubjectBrowser';
+import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
+import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
+import { ClassificationResult, ClassificationRunning } from '../components/classification/Execution';
 import { ClassificationPlanReview } from '../components/ClassificationPlanReview';
 import { ClassificationPurposeEditor, type PurposeEditorDraft } from '../components/ClassificationPurposeEditor';
-import { WorkflowStepper, type WorkflowStep } from '../components/WorkflowStepper';
+import { ClassificationJourney, ClassificationStart, ScopeFolders } from '../components/classification/Journey';
 import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, createClassificationPurposeResolver } from '../../shared/classification-purpose';
 import type { ClassificationExclusion, ClassificationPurpose, TimeLapseGroup } from '../../shared/contracts';
 import {
   ArrowLeft,
   ArrowRight,
-  Check,
   ChevronDown,
   ChevronRight,
-  FileInput,
   FolderInput,
-  FolderPlus,
-  Minus,
-  PackageCheck,
+  Image as ImageIcon,
+  LayoutGrid,
+  List,
+  Maximize,
+  Minimize,
   PanelLeft,
   PanelRight,
-  Plus,
-  RotateCcw,
   ShieldCheck,
-  Trash2,
   Undo2,
 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
@@ -38,7 +39,6 @@ import type {
   ClassificationExecutionResult,
   ClassificationPlan,
   ClassificationProgress,
-  ClassificationRule,
   ExtensionCount,
   ScanWarning,
   SourceFolderNode,
@@ -46,16 +46,12 @@ import type {
   UndoSummary,
   RecoverySummary,
 } from '../../shared/contracts';
-import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
-import { ContinuousList } from '../components/ContinuousList';
-import { ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
+import { Button, IconButton, Notice, Spinner } from '../components/Ui';
+import { ConfirmationHeading, ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
 import { errorMessage, formatBytes, formatDate } from '../lib/format';
-import { DEFAULT_CLASSIFICATION_RULES, suggestClassificationRules } from '../../shared/classification-rules';
+import { RulesStage } from '../components/classification/RulesStage';
+import { DEFAULT_CLASSIFICATION_RULES } from '../../shared/classification-rules';
 import { readClassificationViewOptions, rememberClassificationViewOption } from '../lib/classification-view-options';
-
-function makeId(): string {
-  return crypto.randomUUID();
-}
 
 const extensionCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -75,7 +71,6 @@ function SourceCheckbox({ checked, partial = false, onToggle, name, ariaLabel }:
   return <label className={`source-folder-row__check${partial ? ' is-partial' : ''}`} title={`勾选 ${name} 参与归类`}>
     <input ref={ref} type="checkbox" aria-label={ariaLabel}
       aria-checked={partial ? 'mixed' : checked} checked={checked} onChange={onToggle} />
-    <span className="source-folder-row__check-mark" aria-hidden="true">{partial ? <Minus size={10} strokeWidth={2.6} /> : <Check size={10} strokeWidth={2.6} />}</span>
   </label>;
 }
 
@@ -156,76 +151,6 @@ function SourceFolderTree({
   );
 }
 
-const classificationSteps: readonly WorkflowStep[] = [
-  { label: '选择目录', description: '确定素材范围' },
-  { label: '归类规则', description: '设置目标路径' },
-  { label: '检查计划', description: '核对移动明细' },
-  { label: '执行结果', description: '查看结果与撤销' },
-];
-
-function RuleEditor({
-  rule,
-  available,
-  claimedByOthers,
-  onChange,
-  onRemove,
-}: {
-  rule: ClassificationRule;
-  available: ExtensionCount[];
-  claimedByOthers: Set<string>;
-  onChange: (rule: ClassificationRule) => void;
-  onRemove: () => void;
-}) {
-  return (
-    <article className="rule-card">
-      <div className="rule-card__folder">
-        <FolderInput size={18} />
-        <label className="field">
-          <span>目标目录路径</span>
-          <input
-            value={rule.folderName}
-            onChange={(event) => onChange({ ...rule, folderName: event.target.value })}
-            placeholder="例如：JPG 或 Photo/JPG"
-          />
-        </label>
-      </div>
-      <div className="rule-card__extensions">
-        <div className="rule-card__extensions-heading"><span className="field-label">文件后缀</span><small>已选 {rule.extensions.length} 种 · {available.filter((item) => rule.extensions.includes(item.extension)).reduce((total, item) => total + item.count, 0).toLocaleString()} 个文件</small></div>
-        <div className="extension-checks">
-          {available.map((item) => {
-            const selected = rule.extensions.includes(item.extension);
-            const disabled = !selected && claimedByOthers.has(item.extension);
-            return (
-              <label
-                key={item.extension}
-                className={`${selected ? 'is-selected' : ''} ${disabled ? 'is-disabled' : ''}`}
-                title={disabled ? '该后缀已经由其他规则使用' : undefined}
-              >
-                <input
-                  type="checkbox"
-                  checked={selected}
-                  disabled={disabled}
-                  onChange={() =>
-                    onChange({
-                      ...rule,
-                      extensions: selected
-                        ? rule.extensions.filter((extension) => extension !== item.extension)
-                        : [...rule.extensions, item.extension],
-                    })
-                  }
-                />
-                <strong>{item.extension}</strong>
-                <span>{item.count}</span>
-              </label>
-            );
-          })}
-        </div>
-      </div>
-      <div className="rule-card__actions"><IconButton label="删除这条规则" onClick={onRemove}><Trash2 size={17} /></IconButton></div>
-    </article>
-  );
-}
-
 function ConfirmationDialog({
   plan,
   onCancel,
@@ -250,19 +175,22 @@ function ConfirmationDialog({
     <ConfirmationModal labelledBy="classification-confirm-title" onCancel={onCancel}>
       <div className="confirmation-dialog classification-confirmation-dialog">
         <div className="classification-confirmation-body" role="region" aria-label="归类确认详情" tabIndex={0}>
-          <div className="confirmation-dialog__mark"><FolderInput size={25} /></div>
-          <span className="eyebrow">最终确认</span>
-          <h2 id="classification-confirm-title">把素材移动到归类文件夹</h2>
+          <ConfirmationHeading id="classification-confirm-title" icon={<FolderInput size={25} />} label="最终确认">
+            把素材移动到归类文件夹
+          </ConfirmationHeading>
           <p>
             归类会改变原位置，不生成备份。开始前会重新检查每个来源、目标和文件身份。
           </p>
           <ConfirmationHint />
+          <div className="move-facts" role="group" aria-label="本次实际移动">
+            <div><small>共移动</small><strong>{total} 个文件</strong></div>
+            <div><small>移动体积（含附属文件）</small><strong>{formatBytes(plan.moves.reduce((sum, move) => sum + move.identity.size, 0))}</strong></div>
+            <div><small>创建文件夹</small><strong>{plan.summary.foldersToCreate} 个</strong></div>
+          </div>
           <dl>
             <div><dt>素材目录</dt><dd>{plan.root}</dd></div>
             <div><dt>来源</dt><dd>{plan.sourceFolders.length + (plan.includeRootFiles === false ? 0 : 1)} 处（{plan.includeRootFiles === false ? '不含' : '含'}素材目录第一层）</dd></div>
-            <div><dt>创建文件夹</dt><dd>{plan.summary.foldersToCreate}</dd></div>
             <div><dt>素材文件</dt><dd>{plan.summary.mediaMoves}</dd></div>
-            <div><dt>移动体积</dt><dd>{formatBytes(plan.moves.reduce((sum, move) => sum + move.identity.size, 0))}（含附属文件）</dd></div>
             <div><dt>跟随附属文件</dt><dd>{plan.summary.sidecarMoves}</dd></div>
             <div><dt>保持原位</dt><dd>{plan.summary.staying}</dd></div>
             <div><dt>空来源文件夹</dt><dd>{plan.keepEmptySourceFolders === false ? '清理本次勾选且为空的目录' : '保留'}</dd></div>
@@ -356,7 +284,6 @@ export function ClassificationWorkspace({
   const groupById = useMemo(() => new Map(timeLapseGroups.map(group => [group.id, group])), [timeLapseGroups]);
   const [rules, setRules] = useDraftField(draft, setDraft, 'rules');
   const [keepEmptySourceFolders, setKeepEmptySourceFolders] = useDraftField(draft, setDraft, 'keepEmptySourceFolders');
-  const [suggestionMessage, setSuggestionMessage] = useState('');
   const [plan, setPlan] = useState<ClassificationPlan | null>(null);
   const [resolutions, setResolutions] = useState<Record<string, string | null>>({});
   const [undo, setUndo] = useState<UndoSummary>({ available: false });
@@ -367,6 +294,7 @@ export function ClassificationWorkspace({
   const [detecting, setDetecting] = useState(false);
   const [planning, setPlanning] = useState(false);
   const [executing, setExecuting] = useState(false);
+  const [executionRoot, setExecutionRoot] = useState('');
   const [executionOperation, setExecutionOperation] = useState<'classify' | 'undo'>('classify');
   useEffect(() => { onExecutionStateChange?.(executing); }, [executing, onExecutionStateChange]);
   useEffect(() => () => onExecutionStateChange?.(false), [onExecutionStateChange]);
@@ -375,7 +303,38 @@ export function ClassificationWorkspace({
   const [undoConfirming, setUndoConfirming] = useState(false);
   const [discardingUndo, setDiscardingUndo] = useState(false);
   const [error, setError] = useState('');
-  const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const keyboard = useKeyboardMode();
+  const treeKey = useNavigationKey();
+  function navigateFolders(event: React.KeyboardEvent<HTMLDivElement>) {
+    const target = event.target;
+    if (!(target instanceof HTMLButtonElement) || !target.matches('.source-folder-row__open')) return;
+    const key = treeKey(event);
+    if (!key || !['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) return;
+    event.preventDefault();
+    const current = target.closest('li')!;
+    const folders = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.source-folder-row__open'));
+    const index = folders.indexOf(target);
+    const toggle = current.querySelector<HTMLButtonElement>(':scope > .source-folder-row__line > .source-folder-toggle');
+    const expanded = toggle?.getAttribute('aria-expanded') === 'true';
+    if (key === 'ArrowRight') {
+      if (toggle && !expanded) toggle.click();
+      else if (expanded) folders[index + 1]?.focus();
+    } else if (key === 'ArrowLeft') {
+      if (expanded) toggle?.click();
+      else current.parentElement?.closest('li')?.querySelector<HTMLButtonElement>('.source-folder-row__open')?.focus();
+    } else {
+      folders[key === 'Home' ? 0 : key === 'End' ? folders.length - 1 : index + (key === 'ArrowUp' ? -1 : 1)]?.focus();
+    }
+  }
+  const canBrowse = step === 1 && sourceReady && !detecting && !executing;
+  const {
+    layoutRef: workbenchRef, tree, inspector,
+    showFolders, setShowFolders, showInspector: showPurpose, setShowInspector: setShowPurpose, togglePanels,
+  } = useBrowserPanels(root, canBrowse);
+  const [mode, setMode] = useState<SubjectView>('grid');
+  const [density, setDensity] = useState(172);
+  const groupDraft = draft.purposeEditor?.form;
+  const editingGroup = groupDraft?.choice === 'new' || Boolean(groupDraft?.editingGroup);
   const overviewRef = useRef<HTMLElement | null>(null);
   const [overview, setOverview] = useState(false);
   const focusOverviewChange = useRef(false);
@@ -391,10 +350,33 @@ export function ClassificationWorkspace({
     panel?.scrollIntoView?.({ block: 'nearest' });
   }, [overview]);
   useEffect(() => { setOverview(false); }, [root, step]);
-  const [showFolders, setShowFolders] = useState(true);
-  const [showPurpose, setShowPurpose] = useState(true);
+  useEffect(() => {
+    if (!canBrowse || overview) return;
+    function switchView(event: KeyboardEvent) {
+      if (modifiedShortcut(event) || event.repeat || event.shiftKey || document.querySelector('[aria-modal=true]')) return;
+      const marker = event.target instanceof HTMLInputElement && event.target.matches('.subject-check input');
+      if (!marker && ownsPreviewKeys(event.target)) return;
+      if (event.key === 'F9') {
+        event.preventDefault();
+        togglePanels();
+        if (event.target instanceof Element && event.target.closest('.folder-rail, .media-inspector, [role="separator"]')) {
+          const layout = workbenchRef.current;
+          const focus = layout?.querySelector<HTMLElement>('.browser-single-view, .media-card.is-selected')
+            ?? layout?.querySelector<HTMLElement>('.media-grid') ?? layout;
+          focus?.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (keyboard !== 'standard') return;
+      const key = event.key.toLowerCase();
+      if (key !== 'e' && key !== 'g') return;
+      event.preventDefault();
+      setMode(key === 'e' ? 'single' : 'grid');
+    }
+    window.addEventListener('keydown', switchView);
+    return () => window.removeEventListener('keydown', switchView);
+  }, [keyboard, canBrowse, overview, togglePanels]);
   const supportsViewPreferencesRef = useRef(true);
-  useClassificationViewport(workbenchRef, step === 1 && !!root && !detecting && !executing);
   const loadedInitialRootRef = useRef<string | undefined>(undefined);
   const rootScanGeneration = useRef(0);
   const planGeneration = useRef(0);
@@ -458,7 +440,6 @@ export function ClassificationWorkspace({
       setRootExtensions(scan.rootExtensions);
       setScanWarnings(scan.warnings);
       setResolutions({});
-      setSuggestionMessage('');
       setPlan(null);
       setStep(1);
     } catch (caught) {
@@ -518,23 +499,6 @@ export function ClassificationWorkspace({
     }
   }
 
-  function addRule() {
-    setRules((current) => [
-      ...current,
-      { id: makeId(), folderName: '', extensions: [] },
-    ]);
-  }
-
-  function addSuggestedRules() {
-    if (!suggestions.length) {
-      setSuggestionMessage('当前素材没有匹配的默认规则，请添加规则或在设置中配置对应后缀。');
-      return;
-    }
-    const additions = suggestions.map((rule) => ({ ...rule, id: makeId() }));
-    setRules((existing) => [...existing, ...additions]);
-    setSuggestionMessage('已按设置中的默认规则补充未分配的后缀，可继续修改本次规则。');
-  }
-
   async function buildPlan(nextResolutions = resolutions) {
     if (!sourceReady || detecting || executing) return;
     const generation = ++planGeneration.current;
@@ -571,8 +535,20 @@ export function ClassificationWorkspace({
     await buildPlan(next);
   }
 
+  async function refreshUndo() {
+    const generation = ++undoSummaryGeneration.current;
+    setUndo({ available: false });
+    try {
+      const summary = await window.photography.getUndoSummary();
+      if (generation === undoSummaryGeneration.current) setUndo(summary);
+    } catch (caught) {
+      if (generation === undoSummaryGeneration.current) setError(`读取撤销记录失败：${errorMessage(caught)}`);
+    }
+  }
+
   async function execute() {
-    if (!plan) return;
+    if (!plan || executing || plan.summary.blocking || plan.issues.some(issue => issue.severity === 'blocking')) return;
+    setExecutionRoot(plan.root);
     setConfirming(false);
     setExecutionOperation('classify');
     setExecuting(true);
@@ -583,19 +559,13 @@ export function ClassificationWorkspace({
     try {
       const result = await window.photography.executeClassification(plan.id);
       setExecution(result);
-      if (result.status === 'completed' || result.status === 'rolled-back') {
-        setStep(4);
-      } else {
-        setError([result.message, ...result.issues.map((item) => item.message)].join('；'));
-        if (onRecoveryChange) {
-          const recovery = await window.photography.getRecoverySummary();
-          onRecoveryChange(recovery);
-          if (recovery.required) return;
-        }
+      setStep(4);
+      if ((result.status === 'failed' || result.status === 'blocked') && onRecoveryChange) {
+        const recovery = await window.photography.getRecoverySummary();
+        onRecoveryChange(recovery);
+        if (recovery.required) return;
       }
-      const generation = ++undoSummaryGeneration.current;
-      const summary = await window.photography.getUndoSummary();
-      if (generation === undoSummaryGeneration.current) setUndo(summary);
+      await refreshUndo();
     } catch (caught) {
       setError(errorMessage(caught));
       if (onRecoveryChange) {
@@ -621,6 +591,8 @@ export function ClassificationWorkspace({
   }
 
   async function executeUndo() {
+    if (!undo.available || executing) return;
+    setExecutionRoot(undo.root ?? '');
     setUndoConfirming(false);
     setExecutionOperation('undo');
     setStoppingClassification(false);
@@ -636,10 +608,8 @@ export function ClassificationWorkspace({
         onRecoveryChange(recovery);
         if (recovery.required) return;
       }
-      const generation = ++undoSummaryGeneration.current;
-      const summary = await window.photography.getUndoSummary();
-      if (generation === undoSummaryGeneration.current) setUndo(summary);
       setStep(4);
+      await refreshUndo();
     } catch (caught) {
       setError(errorMessage(caught));
       if (onRecoveryChange) {
@@ -698,11 +668,6 @@ export function ClassificationWorkspace({
     }) };
   }, [rootExtensions, selectedFolders, nodeByPath, preferences.sidecarExtensions, root, purposeResolver, includeRootFiles, exclusions]);
   const incompleteScanWarnings = scanWarnings.filter(isIncompleteScanWarning);
-  const available = sourceSummary.categories[0].extensions.filter((item) => item.extension !== '（无后缀）');
-  const assignedExtensions = new Set(rules.flatMap((rule) => rule.extensions));
-  const unassigned = available.filter((item) => !assignedExtensions.has(item.extension));
-  const suggestions = step === 2 ? suggestClassificationRules(unassigned, preferences.classification?.defaultRules ?? DEFAULT_CLASSIFICATION_RULES) : [];
-
   function toggleFolder(folderPath: string): void {
     const node = nodeByPath.get(folderPath);
     if (!node) return;
@@ -735,10 +700,16 @@ export function ClassificationWorkspace({
     setSelectedFolders(new Set());
   }
 
-  const claimedByRule = useMemo(
-    () => new Map(rules.map((rule) => [rule.id, new Set(rules.filter((item) => item.id !== rule.id).flatMap((item) => item.extensions))])),
-    [rules],
-  );
+  function editPurpose(folderPath: string) {
+    setActiveFolder(folderPath);
+    setShowPurpose(true);
+    requestAnimationFrame(() => {
+      const tab = workbenchRef.current?.querySelector<HTMLButtonElement>('.purpose-editor-controls [data-purpose-tab]');
+      if (!tab || tab.closest('[inert], [hidden]')) return;
+      tab.click();
+      tab.focus({ preventScroll: true });
+    });
+  }
 
   function renderPurpose(folderPath: string) {
     const role = purposeResolver.resolve(folderPath);
@@ -752,7 +723,7 @@ export function ClassificationWorkspace({
         ? `延时 · ${groupById.get(item.timeLapseGroupId!)?.name ?? '未指定'}` : PURPOSE_LABELS[item.purpose] });
     }
     const description = [`目录默认：${label}`, ...[...overrides.values()].map((item) => `单独设置：${item.label} · ${item.count} 个文件`)];
-    return <button type="button" className="purpose-badge" aria-label={`编辑 ${folderPath === root ? '素材目录' : folderPath.split('/').at(-1)} 的用途`} aria-pressed={activeFolder === folderPath} title={`${description.join('；')}；${role.reason}；点击编辑用途与文件`} onClick={() => setActiveFolder(folderPath)}>
+    return <button type="button" className="purpose-badge" tabIndex={role.purpose === 'ordinary' && !overrides.size ? -1 : 0} aria-label={`编辑 ${folderPath === root ? '素材目录' : folderPath.split('/').at(-1)} 的用途`} aria-pressed={activeFolder === folderPath} title={`${description.join('；')}；${role.reason}；点击编辑用途与文件`} onClick={() => editPurpose(folderPath)}>
       <span className={`purpose-badge__tag purpose-badge--${role.purpose}`}>{label}</span>
       {[...overrides.entries()].map(([key, item]) => <span key={key} className={`purpose-badge__tag purpose-badge--${item.purpose}`}>单独 {item.label} · {item.count}</span>)}
     </button>;
@@ -760,33 +731,28 @@ export function ClassificationWorkspace({
 
   if (executing) {
     const total = progress?.total ?? (executionOperation === 'undo' ? undo.moveCount : plan?.moves.length) ?? 0;
-    const phase = progress?.phase;
-    const finished = Boolean(execution) || phase === 'complete';
-    const label = finished ? '正在整理执行结果' : phase === 'rolling-back' ? '正在回滚' : phase === 'finalizing' ? '正在保存安全记录'
-      : phase === 'validating' ? '正在重新校验文件' : executionOperation === 'undo' ? '正在撤销归类' : '正在移动文件';
     return <>
-      <WorkflowStepper steps={classificationSteps} currentStep={4} label="导入归类步骤" />
-      <section className="classification-stage classification-progress" aria-label="归类执行状态">
-        <h2>{executionOperation === 'undo' ? '撤销归类' : '执行归类'}</h2>
-        <code>{executionOperation === 'undo' ? undo.root : plan?.root}</code>
-        <p>{finished ? '文件操作已结束，正在核对本地记录。' : phase === 'finalizing' ? '已进入安全收尾，请等待记录保存完成。' : phase === 'rolling-back' ? '正在按相反顺序归还素材，请等待回滚完成。' : '停止后将回滚本次已完成的移动。'}</p>
-        {error ? <Notice tone="danger">{error}</Notice> : null}
-        <div className="execution-progress">
-          <div><Spinner label={label} /><strong>{progress?.completed ?? 0} / {total}</strong></div>
-          <progress aria-label={executionOperation === 'undo' ? '撤销归类进度' : '素材归类进度'} value={progress && total > 0 ? progress.completed : undefined} max={total || undefined} />
-          {progress?.source ? <code>来源：{progress.source}</code> : null}
-          {progress?.target ? <code>目标：{progress.target}</code> : null}
-          <Button tone="danger" disabled={finished || stoppingClassification || phase === 'finalizing' || phase === 'rolling-back'} onClick={() => void stopAndRollback()}>
-            {finished ? '正在整理结果' : phase === 'finalizing' ? '正在完成安全收尾' : phase === 'rolling-back' ? '正在回滚' : stoppingClassification ? '正在停止并回滚' : '停止并回滚'}
-          </Button>
-        </div>
-      </section>
+      <ClassificationJourney root={executionRoot} step={4} busy />
+      <ClassificationRunning operation={executionOperation} total={total} progress={progress}
+        finished={Boolean(execution) || progress?.phase === 'complete'} stopping={stoppingClassification}
+        error={error} onStop={() => void stopAndRollback()} />
     </>;
   }
 
   return (
     <>
-      <WorkflowStepper steps={classificationSteps} currentStep={step} label="导入归类步骤" />
+      <ClassificationJourney root={step === 4 ? executionRoot : root} step={step} busy={planning || detecting || confirming || undoConfirming}
+        onChoose={step === 1 && (detecting || root) ? () => void chooseRoot() : undefined}
+        goBack={next => { setStep(next); setPlan(null); setError(''); }}>
+        {canBrowse && !overview && <div className="browser-panel-tools" role="group" aria-label="归类面板">
+          <IconButton label={showFolders ? '收起目录' : '展开目录'} aria-expanded={showFolders} aria-controls="classification-source-folders"
+            onClick={() => setShowFolders(value => !value)}><PanelLeft size={17} /><span className="visually-hidden">{showFolders ? '收起目录' : '展开目录'}</span></IconButton>
+          <IconButton label={showPurpose ? '收起用途' : '展开用途'} aria-expanded={showPurpose} aria-controls="classification-purpose-controls"
+            onClick={() => setShowPurpose(value => !value)}><PanelRight size={17} /><span className="visually-hidden">{showPurpose ? '收起用途' : '展开用途'}</span></IconButton>
+          <IconButton label={showFolders || showPurpose ? '隐藏两侧面板' : '还原面板'} aria-keyshortcuts="F9" title="显示或隐藏两侧面板（F9）"
+            onClick={togglePanels}>{showFolders || showPurpose ? <Maximize size={16} /> : <Minimize size={16} />}</IconButton>
+        </div>}
+      </ClassificationJourney>
 
       {undo.available && step !== 4 && !executing ? (
         <div className="undo-banner">
@@ -811,13 +777,10 @@ export function ClassificationWorkspace({
       ) : null}
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
-      {draftNotice ? <Notice>{draftNotice}</Notice> : null}
+      {draftNotice && step === 1 && <div className="class-draft"><Notice>{draftNotice}</Notice><Button tone="quiet" onClick={() => setDraftNotice('')}>知道了</Button></div>}
 
       {step === 1 ? (
         <div className="classification-stage classification-source">
-          {root || detecting ? (
-            <PathPicker label="素材目录" path={root} onChoose={() => void chooseRoot()} />
-          ) : null}
           {detecting ? (
             <div className="classification-detecting"><PreparationStatus label={restoringDraft ? '核对归类草稿目录与文件' : '来源结构预扫描'} progress={sourcePreparation.progress} onCancel={() => {
               rootScanGeneration.current += 1; setDetecting(false); cancelDraftReads();
@@ -825,22 +788,23 @@ export function ClassificationWorkspace({
             }} /></div>
           ) : root && sourceReady ? (
             <>
-              <div ref={workbenchRef} className="classification-purpose-layout" hidden={overview}
+              <div ref={workbenchRef} hidden={overview}
+                className={`browser-layout classification-purpose-layout ${showFolders ? '' : 'browser-layout--no-folders'} ${showPurpose ? '' : 'browser-layout--no-inspector'}`}
+                style={{ '--browser-tree-width': `${tree.width}px`, '--browser-inspector-width': `${inspector.width}px` } as React.CSSProperties}
                 data-folders={showFolders} data-purpose={showPurpose} tabIndex={-1}>
-              <div className="source-selection" id="classification-source-folders">
-                <div className="source-selection__root">
-                  <FolderInput size={18} />
-                  <div><strong>参与归类的目录</strong><small>勾选纳入 · 点击名称查看</small></div>
+              <div className="folder-rail source-selection" id="classification-source-folders">
+                <div className="folder-rail__toolbar">
+                  <strong>参与目录</strong>
+                  {folderTree.length > 0 && <>
+                    <Button tone="quiet" onClick={selectAllFolders} aria-label="全选子文件夹" title="全选子文件夹">全选<span className="visually-hidden">子文件夹</span></Button>
+                    <Button tone="quiet" onClick={clearFolders} title="清空子目录勾选">清空</Button>
+                  </>}
                 </div>
-                <div className="source-selection__tree">
-                  <div className="source-selection__tree-head">
-                    <span className="source-selection__scope-count">{includeRootFiles ? '已选目录第一层 · ' : ''}已选 {selectedFolders.size} 个子目录</span>
-                    {folderTree.length > 0 ? <div>
-                      <Button tone="quiet" onClick={selectAllFolders}>全选子文件夹</Button>
-                      <Button tone="quiet" onClick={clearFolders}>清空</Button>
-                    </div> : null}
+                <div className="source-selection__tree" onKeyDown={navigateFolders}>
+                  <div className="source-selection__columns">
+                    <span>已选 {(includeRootFiles ? 1 : 0) + selectedFolders.size} 处</span>
+                    <span title="目录计数包含附属文件，不含子目录">本层文件</span>
                   </div>
-                  <div className="source-selection__columns" aria-hidden="true"><span>目录</span><span>本层文件（含附属）</span></div>
                   <SourceFolderTree
                     nodes={folderTree}
                     selected={selectedFolders}
@@ -868,7 +832,15 @@ export function ClassificationWorkspace({
                   />
                 </div>
               </div>
-              <ClassificationPurposeEditor purposeResolver={purposeResolver} session={{ value: draft.purposeEditor?.directory === activeFolder ? draft.purposeEditor.form : null, set: setPurposeEditor }} key={activeFolder} root={root} directory={activeFolder || root} selectedFolders={selectedFolders}
+              <BrowserPanelDivider side="left" controls="classification-source-folders" label="调整归类目录宽度" {...tree} />
+              <ClassificationPurposeEditor purposeResolver={purposeResolver}
+                mode={mode} density={density} showInspector={showPurpose}
+                divider={showPurpose && <BrowserPanelDivider side="right" controls="classification-purpose-controls" label="调整用途栏宽度" {...inspector} />}
+                emptyFolders={(activeFolder === root ? folderTree : nodeByPath.get(activeFolder)?.children)?.length
+                  ? <ScopeFolders folders={activeFolder === root ? folderTree : nodeByPath.get(activeFolder)?.children ?? []}
+                      onInspect={setActiveFolder} />
+                  : undefined}
+                session={{ value: draft.purposeEditor?.directory === activeFolder ? draft.purposeEditor.form : null, set: setPurposeEditor }} key={activeFolder} root={root} directory={activeFolder || root} selectedFolders={selectedFolders}
                 includeRootFiles={includeRootFiles} exclusions={exclusions}
                 initialSortField={fileSortField} initialSortDirection={fileSortDirection} initialTimeLapseLayout={timeLapseLayout}
                 captureTimeCache={captureTimeCache ?? localCaptureTimeCache.current}
@@ -899,33 +871,34 @@ export function ClassificationWorkspace({
                   {incompleteScanWarnings.length ? `有 ${incompleteScanWarnings.length} 项未完整读取；另 ${scanWarnings.length - incompleteScanWarnings.length} 项按规则跳过` : `已按规则跳过 ${scanWarnings.length} 项符号链接或特殊文件`}：{scanWarnings.slice(0, 3).map((item) => item.path).join('、')}{scanWarnings.length > 3 ? ` 等 ${scanWarnings.length} 项` : ''}
                 </Notice>
               ) : null}
-              <div className="source-policy">
-                勾选父文件夹会包含子目录，可逐项取消。排除后缀保持原位，跳过隐藏文件和符号链接。
-              </div>
-              <div className="stage-actions classification-source-actions">
-                <Button tone="quiet" hidden={overview} aria-expanded={showFolders} aria-controls="classification-source-folders"
-                  onClick={() => setShowFolders(!showFolders)}>
-                  <PanelLeft size={16} />{showFolders ? '收起目录' : '展开目录'}
-                </Button>
-                <Button tone="quiet" hidden={overview} aria-expanded={showPurpose} aria-controls="classification-purpose-controls"
-                  onClick={() => setShowPurpose(!showPurpose)}>
-                  <PanelRight size={16} />{showPurpose ? '收起用途' : '展开用途'}
-                </Button>
+              <div className="stage-actions classification-source-actions browser-statusbar">
+                <div hidden={overview} className="browser-view-mode" role="group" aria-label="归类浏览视图">
+                  {([['grid', '网格', LayoutGrid], ['single', '单图', ImageIcon], ['list', '列表', List]] as const).map(([value, title, Icon]) =>
+                    <button key={value} type="button" aria-pressed={mode === value} aria-label={title + '视图'}
+                      title={title + '视图' + (keyboard !== 'standard' ? '' : value === 'grid' ? ' (G)' : value === 'single' ? ' (E)' : '')}
+                      onClick={() => setMode(value)}>
+                      <Icon size={15} /><span>{title}</span>
+                    </button>)}
+                </div>
+                {editingGroup && !overview
+                  ? <button type="button" className="source-policy group-pending" onClick={() => editPurpose(activeFolder)}
+                    title="当前延时设置尚未应用，下步将使用已保存的用途">延时设置未保存</button>
+                  : <span className="source-policy" title="勾选父级会选中子目录，可逐项取消。排除后缀保持原位，隐藏项与链接跳过。">
+                    {(includeRootFiles ? 1 : 0) + selectedFolders.size} 处目录参与
+                  </span>}
+                {mode === 'grid' && !overview && <label className="thumbnail-size">
+                  <span>缩略图</span><input type="range" aria-label="缩略图大小" min="132" max="260" value={density}
+                    onChange={event => setDensity(Number(event.target.value))} />
+                </label>}
                 <Button tone="quiet" hidden={overview} onClick={() => toggleOverview(true)}>查看概览 · {sourceSummary.categories.reduce((sum, item) => sum + item.count, 0)} 个文件</Button>
-                <Button tone="primary" disabled={(!includeRootFiles || rootExtensions.length === 0) && selectedFolders.size === 0} onClick={() => setStep(2)}>
+                <Button tone={editingGroup && !overview ? 'secondary' : 'primary'} disabled={(!includeRootFiles || rootExtensions.length === 0) && selectedFolders.size === 0} onClick={() => setStep(2)}>
                   配置归类规则<ArrowRight size={17} />
                 </Button>
               </div>
             </>
           ) : (
-            <EmptyState
-              icon={<FileInput />}
-              title={root ? '归类草稿尚未完成目录核对' : '选择需要归类的素材目录'}
-              action={root ? <Button tone="primary" onClick={() => void loadRoot(root, draft)}>重新核对草稿目录</Button>
-                : <Button tone="primary" onClick={() => void chooseRoot()}><FolderInput size={17} />选择素材目录</Button>}
-            >
-              先检查本地素材和用途。确认后在同一文件系统内移动文件，不会生成备份。
-            </EmptyState>
+            <ClassificationStart choose={() => void chooseRoot()} retry={root ? () => void loadRoot(root, draft) : undefined}
+              timeLapseTarget={purposeConfig.timeLapseTarget} proxyTarget={purposeConfig.proxyTarget} />
           )}
         </div>
       ) : null}
@@ -936,64 +909,10 @@ export function ClassificationWorkspace({
           void planPreparation.cancel().catch(cause => setError(errorMessage(cause)));
         }} /></div>
       ) : step === 2 ? (
-        <div className="classification-stage classification-rules-stage">
-          <div className="classification-rules-scroll">
-          <div className="stage-heading">
-            <div>
-              <span className="eyebrow">归类规则</span>
-              <h2>设置素材归入的目录</h2>
-              <p>目标路径相对于素材目录，用 / 分隔层级，例如 Photo/JPG。每个后缀只归入一个目录，默认规则可在设置中配置。</p>
-            </div>
-            <div>
-              {rules.length === 0 || suggestions.length > 0 ? (
-                <Button onClick={addSuggestedRules}>{rules.length ? '补充未分配的默认规则' : '生成可编辑的建议'}</Button>
-              ) : null}
-              <Button tone="secondary" onClick={addRule}><Plus size={16} />添加规则</Button>
-            </div>
-          </div>
-          <div className="classification-rule-scope">
-            <p>规则只处理普通素材。延时组归入 <code>{purposeConfig.timeLapseTarget}</code>，代理归入 <code>{purposeConfig.proxyTarget}</code>。</p>
-            <p aria-live="polite">{unassigned.length ? <>未分配的后缀将保持原位：<strong>{unassigned.map(item => `${item.extension} × ${item.count}`).join('、')}</strong></>
-              : available.length ? '本次可选的普通素材后缀已全部分配。' : '没有可分配的普通素材后缀，可直接检查移动计划。'}</p>
-          </div>
-          {suggestionMessage ? <Notice>{suggestionMessage}</Notice> : null}
-          {rules.length === 0 ? (
-            <EmptyState icon={<FolderPlus />} title="还没有归类规则">
-              添加规则后，输入文件夹名称并勾选要归入其中的后缀。未选中的文件会保持原位。
-            </EmptyState>
-          ) : (
-            <div className="rule-list" role="group" aria-label="普通素材归类规则">
-              {rules.map((rule) => (
-                <RuleEditor
-                  key={rule.id}
-                  rule={rule}
-                  available={available}
-                  claimedByOthers={claimedByRule.get(rule.id) ?? new Set()}
-                  onChange={(next) => setRules((current) => current.map((item) => item.id === rule.id ? next : item))}
-                  onRemove={() => setRules((current) => current.filter((item) => item.id !== rule.id))}
-                />
-              ))}
-            </div>
-          )}
-          <label className="classification-cleanup-option">
-            <input type="checkbox" checked={keepEmptySourceFolders} onChange={(event) => setKeepEmptySourceFolders(event.target.checked)} />
-            <span><strong>归类后保留空的来源文件夹</strong><small>取消后，仅清理本次勾选且已为空的来源目录；撤销会恢复目录结构。</small></span>
-          </label>
-          </div>
-          <div className="stage-actions stage-actions--split">
-            <Button tone="quiet" onClick={() => setStep(1)}><ArrowLeft size={17} />返回选择目录</Button>
-            <div className="stage-actions__scope"><span>{keepEmptySourceFolders ? '保留空来源目录' : '仅清理已勾选的空来源目录'}</span>
-              <strong>{rules.length} 条规则 · {unassigned.length} 种未分配后缀</strong>
-            </div>
-            <Button
-              tone="primary"
-              disabled={planning}
-              onClick={() => void buildPlan()}
-            >
-              {planning ? <Spinner label="生成移动计划" /> : <>检查移动计划<ArrowRight size={17} /></>}
-            </Button>
-          </div>
-        </div>
+        <RulesStage root={root} summary={sourceSummary} config={purposeConfig} groups={timeLapseGroups}
+          rules={rules} setRules={setRules} defaults={preferences.classification?.defaultRules ?? DEFAULT_CLASSIFICATION_RULES}
+          keepEmpty={keepEmptySourceFolders} onKeepEmpty={setKeepEmptySourceFolders}
+          onBack={() => setStep(1)} onCheck={() => void buildPlan()} />
       ) : null}
 
       {step === 3 && plan ? (
@@ -1001,43 +920,16 @@ export function ClassificationWorkspace({
           onResolve={resolveSidecar} onBack={() => setStep(2)} onConfirm={() => setConfirming(true)} />
       ) : null}
 
-      {step === 4 ? (
-        <div className="classification-stage execution-result">
-          <div className={`execution-result__mark ${execution?.status === 'completed' ? 'is-success' : ''}`}>
-            {execution?.status === 'completed' ? <PackageCheck size={34} /> : <RotateCcw size={34} />}
-          </div>
-          <span className="eyebrow">执行结果</span>
-          <h2>{execution?.message ?? '操作完成'}</h2>
-          <TaskReportAction reportId={execution?.reportId} reportError={execution?.reportError} />
-          {execution?.issues.length ? <ContinuousList items={execution.issues} label="归类结果问题" estimate={52} className="result-issues">{item => (
-            <Notice key={item.id} tone="warning">{item.message}{item.path && <code>{item.path}</code>}</Notice>
-          )}</ContinuousList> : null}
-          <p>
-            {execution?.status === 'completed'
-              ? `已移动 ${execution.moved} 个文件，恢复日志已安全关闭。`
-              : '所有已经开始的移动均按相反顺序处理；请根据上方结果确认磁盘状态。'}
-          </p>
-          <div className="execution-result__actions">
-          {undo.available ? (
-            <Button tone="secondary" onClick={() => setUndoConfirming(true)}>
-              <Undo2 size={17} />撤销本次归类
-            </Button>
-          ) : null}
-          <Button
-            tone="primary"
-            onClick={() => {
-              setStep(1);
-              setPlan(null);
-              setExecution(null);
-              setProgress(null);
-              if (root) void loadRoot(root);
-            }}
-          >
-            归类另一批素材
-          </Button>
-          </div>
-        </div>
-      ) : null}
+      {step === 4 && <ClassificationResult result={execution} operation={executionOperation}
+        plan={plan} root={executionRoot} undo={undo} onUndo={() => setUndoConfirming(true)}
+        onChoose={() => void chooseRoot()}
+        onRestart={() => {
+          setStep(1);
+          setPlan(null);
+          setExecution(null);
+          setProgress(null);
+          if (root) void loadRoot(root, executionOperation === 'classify' && execution?.status !== 'completed' ? draft : undefined);
+        }} />}
 
       {confirming && plan ? (
         <ConfirmationDialog plan={plan} onCancel={() => setConfirming(false)} onConfirm={() => void execute()} />
@@ -1047,9 +939,9 @@ export function ClassificationWorkspace({
         <ConfirmationModal labelledBy="classification-undo-title" onCancel={() => setUndoConfirming(false)}>
           <div className="confirmation-dialog">
             <div className="confirmation-body" role="region" aria-label="撤销归类详情" tabIndex={0}>
-              <div className="confirmation-dialog__mark"><Undo2 size={25} /></div>
-              <span className="eyebrow">撤销计划</span>
-              <h2 id="classification-undo-title">把最近一次归类的文件移回原位</h2>
+              <ConfirmationHeading id="classification-undo-title" icon={<Undo2 size={25} />} label="撤销计划">
+                把最近一次归类的文件移回原位
+              </ConfirmationHeading>
               <p>
                 将重新检查 {undo.moveCount ?? 0} 个文件的当前位置、原位置和身份；遇到占用或变化时不会覆盖。
               </p>

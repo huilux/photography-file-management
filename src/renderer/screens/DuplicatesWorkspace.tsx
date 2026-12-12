@@ -43,7 +43,7 @@ import { Thumbnail } from '../components/Thumbnail';
 import { CleanupStatus } from '../components/CleanupStatus';
 import { useCleanupTask } from '../lib/useCleanupTask';
 import { PaginatedList } from '../components/PaginatedList';
-import { ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
+import { ConfirmationHeading, ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
 import { MediaPreview } from '../components/MediaPreview';
 import { PathDetails } from '../components/PathDetails';
 import { Button, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
@@ -830,9 +830,9 @@ export function DuplicatesWorkspace({
         <ConfirmationModal labelledBy="duplicates-trash-title" busy={trashing} onCancel={() => setConfirmTrash(false)}>
           <div className="confirmation-dialog duplicate-trash-dialog">
             <div className="confirmation-body" role="region" aria-label="重复清理范围" tabIndex={0}>
-              <div className="confirmation-dialog__mark"><Trash2 size={25} /></div>
-              <span className="eyebrow">清理确认</span>
-              <h2 id="duplicates-trash-title">将 {selection.files} 个重复文件及 {selection.sidecars} 个附属文件移入回收站？</h2>
+              <ConfirmationHeading id="duplicates-trash-title" icon={<Trash2 size={25} />} label="清理确认">
+                将 {selection.files} 个重复文件及 {selection.sidecars} 个附属文件移入回收站？
+              </ConfirmationHeading>
               <ConfirmationHint />
               {!trashing && selectedElsewhere > 0 ? <Notice tone="warning">包含其他页勾选的 {selectedElsewhere} 个重复文件，请核对完整路径。</Notice> : null}
               <p hidden={trashing}>预计移动 {formatBytes(selection.bytes)}。每组保留的文件会在操作前重新核对，所选文件也会再次逐块比较。清空系统回收站前，磁盘空间不会立即释放。</p>

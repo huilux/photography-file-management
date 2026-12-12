@@ -31,7 +31,7 @@ export function PlanEntries<T extends FileMapping>({
   className: string;
   heading: ReactNode;
   folderFor: (entry: T) => PlanFolder;
-  children: (entry: T, expanded: Set<string>) => ReactNode;
+  children: (entry: T, expanded: Set<string>, reviewEntries: () => T[]) => ReactNode;
   empty: string;
   estimate: number;
 }) {
@@ -63,6 +63,9 @@ export function PlanEntries<T extends FileMapping>({
     }
     return { rows, matches };
   }, [collapsed, folders]);
+  // Only build a gallery when requested, in the exact on-screen order.
+  // Search and collapsed folders affect this view, never the frozen plan.
+  const reviewEntries = () => rows.flatMap(row => row.type === 'file' ? [row.entry] : []);
   const folded = !!folders.size && collapsed.size === folders.size;
   function toggle(key: string) {
     setCollapsed(current => {
@@ -102,7 +105,7 @@ export function PlanEntries<T extends FileMapping>({
     {rows.length ? <ContinuousList items={rows} label={label} className={className} estimate={estimate}
       resetKey={needle} itemKey={row => row.type === 'file' ? 'file:' + row.entry.id : 'folder:' + row.folder.key}>
       {row => {
-        if (row.type === 'file') return children(row.entry, expanded.current);
+        if (row.type === 'file') return children(row.entry, expanded.current, reviewEntries);
         const { folder, count } = row;
         return <button type="button" className={`plan-group ${folder.tone ?? ''}`} title={folder.path}
           aria-expanded={!collapsed.has(folder.key)} onClick={() => toggle(folder.key)}>

@@ -182,7 +182,6 @@ button.browser-tree-toggle:hover { color: var(--accent); background: var(--surfa
 .browser-kind-filters button[aria-pressed=true] small { color: var(--accent); }
 .browser-sort select { background: transparent; border-color: transparent; }
 .browser-sort select:hover { background: var(--row-hover); }
-.browser-sort select option { background: var(--surface); color: var(--text); }
 .browser-kind-filters small { font-size: var(--caption); }
 
 .browser-kind-filters button:focus-visible { outline-offset: -2px; }
@@ -199,7 +198,7 @@ button.browser-tree-toggle:hover { color: var(--accent); background: var(--surfa
 .browser-kind-select { display: none; }
 @container (max-width: 484px) {
   .browser-kind-filters { display: none; }
-  .browser-kind-select { display: block; flex: 1; max-width: 144px; padding-inline: 5px; font-size: var(--caption); }
+  .browser-kind-select { display: inline-flex; flex: 1; max-width: 144px; padding-inline: 5px; font-size: var(--caption); }
   .browser-toolbar-spacer { flex: 0; }
   .browser-sort { margin-left: auto; }
 }
@@ -316,7 +315,7 @@ button.browser-tree-toggle:hover { color: var(--accent); background: var(--surfa
 .browser-result-summary [role=status] { color: var(--text); }
 .browser-statusbar__task { margin-left: auto; }
 .browser-loupe-order { display: flex; gap: 4px; align-items: center; }
-.browser-loupe-order .browser-kind-select { display: block; padding: 2px 6px; background: var(--surface); font-size: var(--caption); }
+.browser-loupe-order .browser-kind-select { display: inline-flex; padding: 2px 6px; background: var(--surface); font-size: var(--caption); }
 .browser-loupe-order .browser-sort > span { display: none; }
 .browser-statusbar:has(.browser-loupe-order) .scope-detail { display: none; }
 .browser-statusbar__keys { gap: 5px; }

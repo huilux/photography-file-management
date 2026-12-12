@@ -113,8 +113,9 @@ export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => v
             <input type="search" aria-label="搜索报告中的文件" placeholder="查找文件名或路径" value={query}
               onChange={event => { setQuery(event.target.value); changePage(0); }} />
           </label>}
-          <label>结果筛选 <select value={filter} onChange={event => { setFilter(event.target.value as typeof filter); changePage(0); }}>
-            <option value="all">全部结果</option>{Object.entries(taskFileLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <label>结果筛选 <select aria-label="结果筛选" value={filter} onChange={event => { setFilter(event.target.value as typeof filter); changePage(0); }}>
+            <option value="all">全部结果</option>
+            {[...counts].map(([status, count]) => <option key={status} value={status}>{taskFileLabels[status]} · {count}</option>)}
           </select></label>
           <span aria-live="polite">{files.length} 个文件{cleanup ? ` · 第 ${currentPage + 1} / ${pages} 页` : ` · 共 ${report.files.length} 个`}</span>
           {cleanup && <>

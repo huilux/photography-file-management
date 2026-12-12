@@ -5,7 +5,7 @@ const minInspector = 252;
 const divider = 6;
 
 /** Remember each requested size separately from the space available in the current window. */
-export function useBrowserPanels(root: string) {
+export function useBrowserPanels(root: string, mounted = true) {
   const layoutRef = useRef<HTMLDivElement>(null);
   const [layoutWidth, setLayoutWidth] = useState(0);
   const [treeSize, setTreeSize] = useState<number>();
@@ -26,14 +26,14 @@ export function useBrowserPanels(root: string) {
 
   useEffect(() => {
     const layout = layoutRef.current;
-    if (!layout || typeof ResizeObserver === 'undefined') return;
+    if (!mounted || !layout || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) => {
       const width = entry?.contentRect.width ?? layout.clientWidth;
       if (width > 0) setLayoutWidth(Math.floor(width));
     });
     observer.observe(layout);
     return () => observer.disconnect();
-  }, [root]);
+  }, [root, mounted]);
 
   const width = layoutWidth || window.innerWidth;
   const defaultTree = layoutWidth && width <= 1100 ? 216 : width <= 1320 ? 232 : 252;

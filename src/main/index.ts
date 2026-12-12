@@ -13,6 +13,7 @@ import { createThumbnailQueue } from './services/thumbnail-queue';
 import { createThumbnailService } from './services/thumbnail';
 import { TaskReportStore } from './services/task-reports';
 import { BrowserTrashService } from './services/browser-trash';
+import { installWindowRecovery } from './window-recovery';
 import { registerWindowUnloadGuard } from './window-unload-guard';
 import { VIDEO_SCHEME, VideoPlaybackService } from './services/video-playback';
 import { registerVideoPlayback, registerOriginalImage } from './video-playback-ipc';
@@ -101,6 +102,9 @@ function createWindow(importService: ImportService, classification: Classificati
     },
   });
 
+  // Keep the native menu accelerators without reserving a visible menu row.
+  if (process.platform !== 'darwin') mainWindow.setMenuBarVisibility(false);
+  installWindowRecovery(mainWindow);
   mainWindow.once('ready-to-show', () => mainWindow?.show());
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());

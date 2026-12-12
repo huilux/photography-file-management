@@ -1,6 +1,8 @@
 import { useRef } from 'react';
 
 type Props = {
+  controls?: string;
+  label?: string;
   side: 'left' | 'right';
   width: number;
   min: number;
@@ -9,16 +11,16 @@ type Props = {
 };
 
 /** Both dividers move in the direction of the pressed arrow, irrespective of which panel grows. */
-export function BrowserPanelDivider({ side, width, min, max, onResize }: Props) {
+export function BrowserPanelDivider({ side, width, min, max, onResize, label: title, controls }: Props) {
   const dragging = useRef<number | null>(null);
   const left = side === 'left';
-  const label = left ? '调整文件树宽度' : '调整检查器宽度';
+  const label = title ?? (left ? '调整文件树宽度' : '调整检查器宽度');
   const resize = (next: number) => onResize(Math.max(min, Math.min(max, Math.round(next))));
   return (
     <div
       className={left ? 'browser-tree-resizer' : 'browser-inspector-resizer'}
       role="separator" aria-orientation="vertical" tabIndex={0}
-      aria-label={label} aria-controls={left ? 'browser-folder-rail' : 'browser-inspector'}
+      aria-label={label} aria-controls={controls ?? (left ? 'browser-folder-rail' : 'browser-inspector')}
       aria-valuemin={min} aria-valuemax={max} aria-valuenow={width}
       title={`${label} · 拖动或使用左右键，双击恢复默认`}
       onPointerDown={event => {

@@ -1,5 +1,5 @@
-import { Check, CircleAlert, Paperclip } from 'lucide-react';
-import type { RefObject } from 'react';
+import { Check, CircleAlert, FileText, Paperclip } from 'lucide-react';
+import type { ReactNode, RefObject } from 'react';
 import type { BrowserFile } from '../../shared/contracts';
 import { formatBytes } from '../lib/format';
 import { Thumbnail } from './Thumbnail';
@@ -10,21 +10,23 @@ type Props = {
   checked?: boolean;
   comparison: number;
   captureStatus: string;
+  detail?: ReactNode;
 };
 
 /** Keep the photograph clear. Only the two independent selection modes use its corners. */
-export function BrowserThumbnail({ file, root, checked, comparison, captureStatus }: Props) {
+export function BrowserThumbnail({ file, root, checked, comparison, captureStatus, detail }: Props) {
   const uncertain = file.sidecarStatus === 'incomplete';
   const candidates = file.possibleSidecars?.length ?? 0;
-  const count = file.sidecars.length;
+  const count = file.sidecars?.length ?? 0;
   const ownership = uncertain ? '归属未确认' : `${count}${candidates ? ` · 待确认 ${candidates}` : ''}`;
   const description = uncertain ? '附属文件归属未完整核对，请刷新目录'
     : `${count} 个唯一归属附属文件${candidates ? `，${candidates} 个归属待确认` : ''}`;
   return <>
     <div className="media-card__visual">
       {/* Every 132–260 px grid setting maps to the same 512 px cache bucket. */}
-      <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs}
-        size={512} alt={file.name} lazy root={root} />
+      {file.kind === 'other' && detail ? <FileText className="document-icon" size={28} aria-hidden="true" /> :
+        <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs}
+        size={512} alt={file.name} lazy root={root} />}
       {checked !== undefined && <span className={`browser-batch-check ${checked ? 'is-checked' : ''}`} aria-hidden="true">
         {checked && <Check size={16} />}
       </span>}
@@ -43,6 +45,7 @@ export function BrowserThumbnail({ file, root, checked, comparison, captureStatu
         {captureStatus && <span className="capture-status" title={captureStatus}>
           <CircleAlert size={14} aria-hidden="true" /><span>{captureStatus}</span>
         </span>}
+        {detail}
         <span className="media-card__size">{formatBytes(file.size)}</span>
       </span>
     </div>

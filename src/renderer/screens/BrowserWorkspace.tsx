@@ -82,11 +82,7 @@ import {
   naturalCollator,
 } from '../lib/format';
 
-type KindFilter = 'all' | 'image' | 'raw' | 'video' | 'other';
-const kindFilters: Array<{ value: KindFilter; label: string }> = [
-  { value: 'all', label: '全部' }, { value: 'image', label: '图片' },
-  { value: 'raw', label: 'RAW' }, { value: 'video', label: '视频' }, { value: 'other', label: '其他' },
-];
+import { kindFilters, MediaKindFilter, type KindFilter } from '../components/MediaKindFilter';
 
 function isWithinBrowserRoot(directory: string, root: string): boolean {
   if (!root) return true;
@@ -716,11 +712,6 @@ export function BrowserWorkspace({
         (!matchingPaths || matchingPaths.has(file.path)),
     );
   }, [listing, metadataFilter, metadataQuery, search]);
-  const kindCounts = useMemo(() => {
-    const counts = { all: matchingFiles.length, image: 0, raw: 0, video: 0, other: 0 };
-    for (const file of matchingFiles) if (file.kind !== 'sidecar') counts[file.kind] += 1;
-    return counts;
-  }, [matchingFiles]);
   const visibleFiles = useMemo(() => {
     const filtered = kindFilter === 'all' ? matchingFiles : matchingFiles.filter(file => file.kind === kindFilter);
     const direction = sortDirection === 'asc' ? 1 : -1;
@@ -898,15 +889,8 @@ export function BrowserWorkspace({
   const clearFilters = () => { setSearch(''); setKindFilter('all'); setMetadataQuery(''); searchInputRef.current?.focus(); };
   const hasFilters = Boolean(search.trim() || kindFilter !== 'all' || metadataQuery.trim());
   const resultOptions = <>
-    {!singleViewActive && <div className="browser-kind-filters" role="group" aria-label="文件类型">
-      {kindFilters.map(({ value, label }) => <button key={value} type="button" data-kind={value} aria-pressed={kindFilter === value} onClick={() => setKindFilter(value)}><span>{label}</span><small>{metadataFilterPending ? '…' : kindCounts[value]}</small></button>)}
-    </div>}
-    <select className="browser-kind-select" aria-label="文件类型" value={kindFilter}
-      onChange={event => setKindFilter(event.target.value as KindFilter)}>
-      {kindFilters.map(({ value, label }) => <option key={value} value={value}>
-        {label} {metadataFilterPending ? '…' : kindCounts[value]}
-      </option>)}
-    </select>
+    <MediaKindFilter files={matchingFiles} value={kindFilter} onChange={setKindFilter}
+      pending={metadataFilterPending} compact={singleViewActive} />
     {!singleViewActive && <span className="browser-toolbar-spacer" />}
     <label className="browser-sort"><span>排序</span><select
       value={sortField}

@@ -239,11 +239,11 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC.browserList, async (event, raw: unknown) => {
     const request = parseOrThrow(browserListSchema, raw);
-    return preparations.run(event, request.requestId, task => listDirectory(request.directory, request.sidecarExtensions, task!.signal));
+    return preparations.read(event, request.requestId, task => listDirectory(request.directory, request.sidecarExtensions, task!.signal));
   });
   ipcMain.handle(IPC.mediaThumbnail, async (event, raw: unknown) => {
     const request = parseOrThrow(thumbnailRequestSchema, raw);
-    return preparations.run(event, request.requestId, task => task
+    return preparations.read(event, request.requestId, task => task
       ? services.thumbnail.getThumbnail(request.path, request.size, request.regenerate, task.signal)
       : services.thumbnail.getThumbnail(request.path, request.size, request.regenerate));
   });
@@ -251,7 +251,7 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC.mediaMetadata, (event, raw: unknown) => {
     assertMaintenanceRequest(event, undefined);
     const request = parseOrThrow(metadataRequestSchema, raw);
-    return preparations.run(event, request.requestId, task => metadata.get(request.path, task?.signal, request.refresh));
+    return preparations.read(event, request.requestId, task => metadata.get(request.path, task?.signal, request.refresh));
   });
   ipcMain.handle(IPC.mediaMetadataCancel, (event, raw: unknown) => preparations.cancel(event, parseOrThrow(z.string().uuid(), raw)));
   ipcMain.handle(IPC.extensionsDetect, (event, raw: unknown) => {

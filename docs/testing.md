@@ -22,6 +22,7 @@ npm test
 | 附属文件索引 | 万项匹配只读取一次主体名/主体名干、完整名/版本名冲突、RAW 优先和特殊字符、同目录隔离；归类手动指定与保持原位。 | [sidecars](../tests/sidecars.test.ts)、[services](../tests/services.test.ts)、[classification-purpose](../tests/classification-purpose.test.ts) |
 | 清理任务报告 | 永久删除/回收站、主体与附属、真实失败及停止后的未处理项、重启历史与排他导出、报告保存失败保留文件结果、问题分页及筛选。 | [cleanup-reports](../tests/cleanup-reports.test.ts)、[task-reports-ui](../tests/task-reports-ui.test.tsx) |
 | 恢复进度与长列表 | 导入检查/清理及归类回滚阶段和完成数量、原片保留；一万条异常路径只渲染视口附近的条目、跳转末行、更新后重置、恢复期间操作门禁。 | [recovery-progress-ui](../tests/recovery-progress-ui.test.tsx)、[import-recovery](../tests/import-recovery.test.ts)、[classification-recovery](../tests/classification-recovery.test.ts) |
+| 界面异常与窗口重试 | 渲染异常后焦点、重建、从对账进入、恢复优先级、主窗口菜单隐藏、进程退出及连续失败、关闭和新导航取消重试。 | [renderer-recovery](../tests/renderer-recovery.test.tsx)、[window-recovery](../tests/window-recovery.test.ts)、[single-instance](../tests/single-instance.test.ts) |
 | 界面重建接回任务 | 运行中快照、待启动停止、单份轻量终态、旧 UUID/子框架拒绝、进度投递失败不影响任务、查询失败门禁和结束后重读恢复。 | [file-task](../tests/file-task.test.ts)、[file-task-ipc](../tests/file-task-ipc.test.ts)、[app-startup-recovery](../tests/app-startup-recovery.test.tsx) |
 | 单实例启动 | 后续进程退出且不初始化存储/IPC/窗口；重复启动恢复、显示、聚焦已有窗口，已销毁窗口安全忽略。 | [single-instance](../tests/single-instance.test.ts) |
 | 全局互斥与门禁 | 取锁后检查恢复；归类恢复先于导入；拒绝并发写和越过恢复页的 IPC。 | [file-operation-lock](../tests/file-operation-lock.test.ts)、[recovery-write-gate](../tests/recovery-write-gate.test.ts)、[import-ipc-gate](../tests/import-ipc-gate.test.ts) |
@@ -32,6 +33,7 @@ npm test
 | 复制执行 | 字节与 mtime、来源不变、排他发布；执行前停止（含全跳过计划）、外部目标抢占、分块停止、写入及同步失败；完整校验空文件/多块读取、同大小损坏、来源保留 mtime 的修改、校验中停止。 | [import-executor](../tests/import-executor.test.ts) |
 | 导入恢复 | 半成品、已发布硬链接、丢失/替换目标、根或父目录变化、日志损坏；只清理有依据对象，成功副本保留，来源可离线。 | [import-recovery](../tests/import-recovery.test.ts) |
 | 导入交互 | 过期计划失效、确认/停止错误恢复、结果分类、窗口内焦点、偏好保存晚到、只预填目录的归类交接；完整校验选项锁定、确认展示及可停止的独立校验进度。 | [import-workspace](../tests/import-workspace.test.tsx) |
+| 归类浏览与计划 | 目录查看、勾选与用途分离，类型过滤、搜索、方向键与 Vim 键位、网格/单图/列表切换、检查器及大图返回、面板恢复、规则跳转、可见原片序列和全计划确认。 | [classification-viewport](../tests/classification-viewport.test.tsx)、[classification-workspace](../tests/classification-workspace.test.tsx)、[virtual-media-grid-viewport](../tests/virtual-media-grid-viewport.test.tsx) |
 | 归类用途与编号 | 手动文件/目录/代理优先级、全局排除、延时跨目录、独立后缀序列、显式来源顺序、附属改名、跨重启撤销及原字节/mtime/权限不变。 | [classification-purpose](../tests/classification-purpose.test.ts)、[classification-purpose-ui](../tests/classification-purpose-ui.test.tsx) |
 | 归类路径和外部改动 | 多层目标、空目录清理及重建、旧记录兼容、重复目标；全量检查后目标抢占、未移动文件被编辑、路径替换均不继承旧授权。 | [classification-nested](../tests/classification-nested.test.ts)、[classification-live-changes](../tests/classification-live-changes.test.ts) |
 | 归类恢复与完成边界 | rename 后未记完成、回滚后未记返回、移动意图、损坏/矛盾记录；committed 前失败回滚，之后只补齐撤销与安全收尾。 | [classification-recovery](../tests/classification-recovery.test.ts)、[classification-finalization](../tests/classification-finalization.test.ts) |

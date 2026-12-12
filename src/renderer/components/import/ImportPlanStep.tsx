@@ -13,7 +13,7 @@ import { CopyRoute } from './CopyRoute';
 import { Button, Notice } from '../Ui';
 import { ContinuousList } from '../ContinuousList';
 import { MappingDetails, PlanEntries } from '../PlanEntries';
-import { ConfirmationHint, ConfirmationModal } from '../ConfirmationModal';
+import { ConfirmationHeading, ConfirmationHint, ConfirmationModal } from '../ConfirmationModal';
 
 type PlanFilter = 'all' | Exclude<ImportPlanEntry['action'], 'blocked'> | 'blocking';
 
@@ -52,9 +52,9 @@ function FinalCopyDialog({
     <ConfirmationModal className="import-confirmation" labelledBy="import-confirm-title" onCancel={onCancel}>
       <div className="confirmation-dialog">
         <div className="confirmation-body" role="region" aria-label="复制确认详情" tabIndex={0}>
-          <div className="confirmation-dialog__mark"><Copy size={25} /></div>
-          <span className="eyebrow">最终确认</span>
-          <h2 id="import-confirm-title">把挑选的素材复制到批次目录</h2>
+          <ConfirmationHeading id="import-confirm-title" icon={<Copy size={25} />} label="最终确认">
+            把挑选的素材复制到批次目录
+          </ConfirmationHeading>
           <p>来源文件会保留在原处。复制只创建新文件，目标存在时绝不覆盖。</p>
           <ConfirmationHint />
           <dl>

@@ -193,3 +193,15 @@ test('默认工作台保留 3:2 照片框、两行说明和最小可读宽度', 
     expect(rowHeight).toBe(Math.ceil(imageWidth * 2 / 3) + 38 + 4 + 8);
   }
 });
+
+test('高缩放窄窗口至少能看完一张大缩略图和说明，隐藏网格再恢复不重置滚动位置', async () => {
+  width = 276;
+  height = 160;
+  await act(async () => root.render(<Harness size={260} />));
+  const row = document.querySelector<HTMLElement>('.media-grid__row')!;
+  expect(Number.parseFloat(row.style.height) + 8).toBeLessThanOrEqual(height);
+  const anchor = await scrollDeep();
+  await act(async () => { width = 0; height = 0; resize(); });
+  await act(async () => { width = 276; height = 160; resize(); });
+  expect(visibleTopRow()[0]).toBe(anchor);
+});

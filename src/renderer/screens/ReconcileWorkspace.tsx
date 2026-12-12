@@ -37,7 +37,7 @@ import type {
   ReconcileStatus,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
-import { ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
+import { ConfirmationHeading, ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
 import { MetadataInspector } from '../components/MetadataInspector';
 import { ViewerDialog } from '../components/ViewerDialog';
 import { useFileMetadata } from '../lib/use-file-metadata';
@@ -1111,11 +1111,9 @@ export function ReconcileWorkspace({
         <ConfirmationModal labelledBy="reconcile-delete-title" busy={deleting} onCancel={() => setPendingDeletion(null)}>
           <div className="confirmation-dialog">
             <div className="confirmation-body reconcile-confirmation">
-              <div className="confirmation-dialog__mark">
-                <Trash2 size={25} />
-              </div>
-              <span className="eyebrow">删除确认</span>
-              <h2 id="reconcile-delete-title">{pendingDeletion.headline}</h2>
+              <ConfirmationHeading id="reconcile-delete-title" icon={<Trash2 size={25} />} label="删除确认">
+                {pendingDeletion.headline}
+              </ConfirmationHeading>
               <ConfirmationHint />
               <fieldset hidden={deleting} className="deletion-modes" disabled={deleting}>
                 <legend>删除方式</legend>

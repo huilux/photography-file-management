@@ -151,7 +151,16 @@
 .confirmation-dialog h2 { font-size: 17px; line-height: 1.5; }
 .confirmation-dialog p { margin-top: 6px; color: var(--text-soft); }
 .confirmation-dialog .confirmation-shortcuts { font-size: var(--caption); color: var(--muted); }
-.confirmation-dialog__mark { float: left; color: var(--accent); margin: 0 12px 0 0; }
+.confirmation-heading {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.confirmation-dialog__mark { display: grid; place-items: center; color: var(--accent); }
+.confirmation-heading > div { min-width: 0; }
+.confirmation-heading .eyebrow { display: block; line-height: 1.5; }
+.confirmation-heading h2 { margin: 0; text-wrap: pretty; }
 .confirmation-dialog dl, .recovery-facts {
   display: grid;
   margin-block: 12px;
@@ -229,6 +238,10 @@ progress:indeterminate { opacity: .65; }
 .recovery-heading svg { color: var(--amber); }
 .recovery-body { min-height: 0; overflow: auto; padding: 20px; overflow-wrap: anywhere; scroll-padding-block: 8px; }
 .recovery-body h1:focus { outline: none; }
+.ui-fault-details { margin-top: 16px; font-size: var(--caption); }
+.ui-fault-details summary { color: var(--accent); padding-block: 6px; }
+.ui-fault-details code, .ui-fault-details small { display: block; user-select: text; overflow-wrap: anywhere; }
+.ui-fault-details small { margin-top: 6px; color: var(--muted); }
 .recovery-body > p, .recovery-body > .notice, .recovery-body > .button, .recovery-body > code { margin-top: 10px; }
 .recovery-body p { color: var(--text-soft); line-height: 1.65; }
 .recovery-body .notice { white-space: pre-line; }

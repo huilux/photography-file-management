@@ -25,3 +25,4 @@ ADR 记录决策原因与代价，当前行为以[功能规格](../functional-sp
 | [0019](0019-owned-directory-reads.md) | 目录读取与素材来源扫描的窗口归属 | 已接受 |
 | [0020](0020-confirmed-browser-trash.md) | 浏览页的一次性回收站授权 | 已接受 |
 | [0021](0021-continuous-review-and-preview.md) | 连续核对长列表与切换预览 | 已接受 |
+| [0022](0022-window-recovery.md) | 工作区渲染异常与窗口恢复 | 已接受 |

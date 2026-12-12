@@ -11,6 +11,12 @@ import type {
 } from '../shared/contracts';
 import { IPC } from '../shared/ipc-channels';
 
+async function invokeRead(channel: typeof IPC.browserList | typeof IPC.mediaMetadata | typeof IPC.mediaThumbnail, payload: unknown) {
+  const result = await ipcRenderer.invoke(channel, payload);
+  if (result?.readCancelled === true) throw new DOMException('This operation was aborted', 'AbortError');
+  return result;
+}
+
 let pendingFileOperations = 0;
 
 function invokeFileOperation(channel: string, ...args: unknown[]): ReturnType<typeof ipcRenderer.invoke> {
@@ -47,12 +53,12 @@ const api: PhotographyApi = {
   },
   reconcileDelete: (request) => invokeFileOperation(IPC.reconcileDelete, request),
   listDirectory: (directory, sidecarExtensions, requestId = crypto.randomUUID()) =>
-    ipcRenderer.invoke(IPC.browserList, { directory, sidecarExtensions, requestId }),
+    invokeRead(IPC.browserList, { directory, sidecarExtensions, requestId }),
   prepareBrowserTrash: (request) => ipcRenderer.invoke(IPC.browserTrashPlan, request),
   executeBrowserTrash: (request) => invokeFileOperation(IPC.browserTrashExecute, request),
   invalidateBrowserTrash: () => ipcRenderer.invoke(IPC.browserTrashInvalidate),
   getThumbnail: (path, size = 480, regenerate = false, requestId) =>
-    ipcRenderer.invoke(IPC.mediaThumbnail, { path, size, regenerate, requestId }),
+    invokeRead(IPC.mediaThumbnail, { path, size, regenerate, requestId }),
   cancelThumbnail: (requestId) => ipcRenderer.invoke(IPC.mediaThumbnailCancel, requestId),
   getThumbnailCacheSummary: () => ipcRenderer.invoke(IPC.thumbnailCacheSummary),
   clearThumbnailCache: () => ipcRenderer.invoke(IPC.thumbnailCacheClear),
@@ -60,7 +66,7 @@ const api: PhotographyApi = {
   listTaskReports: () => ipcRenderer.invoke(IPC.taskReportsList),
   getTaskReport: (id) => ipcRenderer.invoke(IPC.taskReportGet, id),
   exportTaskReport: (id) => invokeFileOperation(IPC.taskReportExport, id),
-  getMetadata: (path, requestId, refresh) => ipcRenderer.invoke(IPC.mediaMetadata, { path, requestId, refresh }),
+  getMetadata: (path, requestId, refresh) => invokeRead(IPC.mediaMetadata, { path, requestId, refresh }),
   cancelMetadata: (requestId) => ipcRenderer.invoke(IPC.mediaMetadataCancel, requestId),
   auditTimelapse: (request) => ipcRenderer.invoke(IPC.timelapseAudit, request),
   cancelTimelapseAudit: (id) => ipcRenderer.invoke(IPC.timelapseCancel, id),

@@ -69,3 +69,7 @@ export const IPC = {
   systemShowInFolder: 'system:show-in-folder',
   systemCopyPath: 'system:copy-path',
 } as const;
+
+/** A deliberately cancelled read is an expected IPC outcome. The preload
+ * restores the rejected AbortError contract for existing consumers. */
+export const CANCELLED_READ = { readCancelled: true } as const;

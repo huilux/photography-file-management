@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { WorkspaceBoundary, observeWindowErrors } from './components/WorkspaceBoundary';
 import { App } from './App';
 import { WindowOperationNotice } from './components/WindowOperationNotice';
 import './styles.css';
@@ -16,9 +17,13 @@ if (!root) {
   throw new Error('找不到应用挂载节点');
 }
 
+const stopObserving = observeWindowErrors();
+window.addEventListener('pagehide', stopObserving, { once: true });
+
 createRoot(root).render(
   <StrictMode>
-    <WindowOperationNotice />
-    <App />
+    <WorkspaceBoundary>
+      {safe => <><WindowOperationNotice /><App startAtReconcile={safe} /></>}
+    </WorkspaceBoundary>
   </StrictMode>,
 );

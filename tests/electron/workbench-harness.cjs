@@ -128,6 +128,16 @@ app.on('browser-window-created', (_event, window) => window.webContents.setBackg
       if (url.pathname === '/hold-bytes') { heldBytes = true; response.end('held'); return; }
       if (url.pathname === '/release-bytes') { heldBytes = false; for (const stream of heldStreams) stream.resume(); heldStreams.clear(); response.end('released'); return; }
       if (url.pathname === '/read-state') { response.end(JSON.stringify({ count: heldReadCount })); return; }
+      if (url.pathname === '/renderer-state') {
+        const contents = window.webContents;
+        response.end(JSON.stringify({
+          menuVisible: window.isMenuBarVisible(),
+          crashed: contents.isCrashed(),
+          loading: contents.isLoadingMainFrame(),
+          process: contents.getOSProcessId(),
+        }));
+        return;
+      }
       if (url.pathname === '/crash-renderer') {
         const gone = new Promise(resolve => window.webContents.once('render-process-gone', resolve));
         process.kill(window.webContents.getOSProcessId(), 'SIGKILL'); await gone; response.end('crashed'); return;

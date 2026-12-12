@@ -31,12 +31,12 @@ test.each(['cancel', 'destroyed', 'render-process-gone', 'navigation'])('%s abor
     return realLstat(...args);
   });
   const reading = handlers.get(IPC.browserList)!(event, { directory: root, sidecarExtensions: [], requestId });
-  const rejected = expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+  const cancelled = expect(reading).resolves.toEqual({ readCancelled: true });
   await entered;
   if (kind === 'cancel') handlers.get(IPC.preparationCancel)!(event, requestId);
   else if (kind === 'navigation') sender.emit('did-start-navigation', {}, 'file://reload', false, true);
   else sender.emit(kind);
-  release(); await rejected;
+  release(); await cancelled;
   expect(stats).toBe(FILE_STAT_BATCH_SIZE);
   expect(sender.eventNames()).toEqual([]);
   expect(sender.send).not.toHaveBeenCalled();

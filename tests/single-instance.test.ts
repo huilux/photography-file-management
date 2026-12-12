@@ -3,7 +3,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 const mocks = vi.hoisted(() => {
   const events = new Map<string, (...args: unknown[]) => void>();
   const window = {
-    once: vi.fn(), on: vi.fn(), loadFile: vi.fn(), isDestroyed: vi.fn(() => false),
+    once: vi.fn(), on: vi.fn(), loadFile: vi.fn(), setMenuBarVisibility: vi.fn(), isDestroyed: vi.fn(() => false),
     isMinimized: vi.fn(() => true), restore: vi.fn(), show: vi.fn(), focus: vi.fn(),
     webContents: { setWindowOpenHandler: vi.fn(), on: vi.fn() },
   };
@@ -39,6 +39,9 @@ test('a secondary process quits before initializing storage, IPC handlers or a w
 test('a second launch restores and focuses the primary window without recreating services or a window', async () => {
   await import('../src/main/index');
   expect(mocks.BrowserWindow).toHaveBeenCalledOnce();
+  if (process.platform !== 'darwin') expect(mocks.window.setMenuBarVisibility).toHaveBeenCalledWith(false);
+  expect(mocks.window.webContents.on).toHaveBeenCalledWith('render-process-gone', expect.any(Function));
+  expect(mocks.window.loadFile).toHaveBeenCalledOnce();
   const handlerCount = mocks.handle.mock.calls.length;
   mocks.events.get('second-instance')!();
   expect(mocks.window.restore).toHaveBeenCalledOnce();

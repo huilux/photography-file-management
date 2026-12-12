@@ -52,8 +52,10 @@ def inspect(name):
 def manifest(directory):return {str(p.relative_to(directory)):(hashlib.sha256(p.read_bytes()).hexdigest(),p.stat().st_mtime_ns) for p in directory.rglob('*') if p.is_file()}
 
 
+waitfor('!!document.querySelector(".app-shell")')
+check('主窗口不显示系统菜单行',not json.loads(native('renderer-state'))['menuVisible'])
+
 if vim_confirm:
- waitfor('!!document.querySelector(".app-shell")')
  cli('press','Alt+6');cli('find','role','button','click','--name','键位方式');cli('click','input[name="keyboard-mode"][value="vim"]');click('保存键位设置');waitfor('document.body.textContent.includes("键位设置已保存并生效")')
  cli('press','Alt+2');waitfor('!!document.querySelector(".media-card")');cli('dblclick','.media-card[data-grid-index="0"]');waitfor('!!document.querySelector(".file-preview-dialog")')
  cli('find','role','button','click','--name','更多操作','--exact')
@@ -104,26 +106,41 @@ click('全部');js("document.querySelector('.diff-row--matched .diff-file').disp
 waitfor("!!document.querySelector('.preview-overlay')");check('对账双图隔离背景',js("document.querySelector('.sidebar').inert"));inspect('reconcile-viewer');cli('press','Escape')
 cli('press','Alt+3');choose('import-source','[aria-label="选择素材来源 · 只读"]');choose('import-empty-target','[aria-label="选择拍摄批次目录 · 电脑"]');click('开始扫描');waitfor("!!document.querySelector('[aria-label=\"选择文件夹 来源根目录\"]')")
 cli('click','[aria-label="选择文件夹 来源根目录"]');cli('check','[aria-label="完整内容校验（SHA-256）"]');inspect('import-selection');click('检查复制计划');waitfor("!!document.querySelector('.import-plan')");inspect('import-plan')
-before=manifest(paths['import-source']);click('最终确认');click('复制 4 个文件');waitfor("!!document.querySelector('.import-result')")
+before=manifest(paths['import-source']);click('最终确认')
+check('确认图标与两行标题的中点对齐', js('''(()=>{
+ const rect=selector=>document.querySelector('.confirmation-heading '+selector).getBoundingClientRect();
+ const icon=rect('svg'), lines=rect('div');
+ return Math.abs(icon.top+icon.height/2-lines.top-lines.height/2)<1;
+})()'''))
+click('复制 4 个文件');waitfor("!!document.querySelector('.import-result')")
 check('复制后来源内容及修改时间不变',manifest(paths['import-source'])==before)
 check('四个副本字节一致',all((paths['import-empty-target']/name).read_bytes()==(paths['import-source']/name).read_bytes() for name in before));inspect('import-result')
 click('查看任务报告');waitfor("document.querySelectorAll('.task-report-table tbody tr').length===4")
+cli('click','.task-report-pagination select')
+waitfor('!!document.querySelector(".task-report-pagination select:open")')
+check('结果选项跟随应用主题和实际结果',js('''(()=>{
+ const select=document.querySelector('.task-report-pagination select');
+ return getComputedStyle(select).appearance==='base-select' && select.options.length===2
+    && select.options[1].textContent.includes('已复制') && select.options[1].textContent.includes('4');
+})()'''))
+cli('press','Escape')
+waitfor('!document.querySelector("select:open")')
+check('Esc 收起选项后报告仍然打开',js('!!document.querySelector(".task-report-dialog")'))
 check('导入报告记录四个完整校验副本',js("document.querySelectorAll('.task-report-table tbody tr').length===4&&document.querySelector('.task-report-body').textContent.includes('SHA-256 完整内容校验')"));inspect('import-report')
 exported=Path(native('report-export').decode());click('导出报告（JSON）');waitfor("document.body.textContent.includes('报告已导出')")
 report=json.loads(exported.read_text());check('导出包含全部文件与校验结果',len(report['files'])==4 and all(row['verification']=='sha256' and row['status']=='copied' for row in report['files']))
 check('报告导出不改变来源',manifest(paths['import-source'])==before);cli('press','Escape')
 cli('press','Alt+4');native('choose',fixture='classification');click('选择素材目录');waitfor("!!document.querySelector('.classification-purpose-layout')")
 inspect('classification-source')
-check('归类当前目录和下一步常驻',js("(()=>{const a=document.querySelector('.classification-source>.stage-actions').getBoundingClientRect(),p=document.querySelector('.classification-purpose-layout').getBoundingClientRect(),h=document.querySelector('.classification-source>.path-picker').getBoundingClientRect();return a.bottom<=innerHeight+1&&p.bottom<=a.top+1&&h.top>=48&&h.bottom<=p.top+1})()"))
+check('归类当前目录和下一步常驻',js("(()=>{const a=document.querySelector('.classification-source>.stage-actions').getBoundingClientRect(),p=document.querySelector('.classification-purpose-layout').getBoundingClientRect(),h=document.querySelector('.classification-journey>.path-picker').getBoundingClientRect();return a.bottom<=innerHeight+1&&p.bottom<=a.top+1&&h.top>=0&&h.bottom<=p.top+1})()"))
 before=manifest(paths['classification']);click('配置归类规则');click('生成可编辑的建议');click('检查移动计划');waitfor("document.body.textContent.includes('确认并开始归类')");inspect('classification-plan')
 click('确认并开始归类');cli('press','Escape');check('归类确认取消不移动文件',manifest(paths['classification'])==before)
 click('确认并开始归类');waitfor("[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='移动 2 个文件'&&!button.disabled)");click('移动 2 个文件');waitfor("document.body.textContent.includes('归类完成')");inspect('classification-result')
 click('查看任务报告');waitfor("document.querySelectorAll('.task-report-table tbody tr').length===3")
 check('归类报告记录两项移动与一项保持原位',js("(()=>{const rows=[...document.querySelectorAll('.task-report-table tbody tr')];return rows.filter(row=>row.textContent.includes('已移动')).length===2&&rows.filter(row=>row.textContent.includes('保持原位')).length===1})()"));inspect('classification-report');cli('press','Escape')
 before_warning=manifest(paths['classification']);proposed_before=manifest(paths['import-empty-target'])
-click('归类另一批素材');waitfor("!!document.querySelector('.classification-purpose-layout')")
-choose('import-empty-target','[aria-label="更换素材目录"]')
-waitfor("!!document.querySelector('.classification-purpose-layout')&&document.querySelector('.classification-source .path-picker').textContent.includes('import-empty-target')")
+native('choose',fixture='import-empty-target');click('归类另一批素材')
+waitfor("!!document.querySelector('.classification-purpose-layout')&&document.querySelector('.classification-journey .path-picker').textContent.includes('import-empty-target')")
 click('配置归类规则');click('生成可编辑的建议');click('检查移动计划');waitfor("document.body.textContent.includes('确认并开始归类')")
 click('确认并开始归类');waitfor("document.querySelector('.classification-undo-replacement')?.textContent.includes('替换上一条撤销记录')")
 check('新归类确认显示实际旧撤销记录',js("document.querySelector('.classification-undo-replacement').textContent.includes("+json.dumps(str(paths['classification']))+")&&document.querySelector('.classification-undo-replacement').textContent.includes('2 个文件')"))
@@ -199,6 +216,21 @@ waitfor("!!document.querySelector('.purpose-file-grid')")
 cli('press','Control+f');waitfor('document.activeElement.matches(".file-locator input")')
 cli('fill','.file-locator input','BATCH_0102.JPG');cli('press','Enter')
 waitfor("document.activeElement.ariaLabel==='预览 BATCH_0102.JPG'")
+cli('press','Space')
+check('归类空格勾选当前素材',js('document.querySelectorAll(".purpose-file-card input:checked").length===1'))
+cli('press','F9')
+waitfor('document.querySelector(".classification-purpose-layout").dataset.folders==="false"')
+cli('press','F9')
+waitfor('document.querySelector(".classification-purpose-layout").dataset.folders==="true"')
+if vim_confirm:cli('click','[aria-label="单图视图"]')
+else:cli('press','e')
+waitfor('document.querySelector(".filmstrip .is-active")?.title==="BATCH_0102.JPG"')
+check('归类使用带胶片条的单图且无回收入口',js('!!document.querySelector(".browser-single-view") && !document.querySelector("[aria-label=移入回收站]")'))
+if vim_confirm:cli('click','[aria-label="网格视图"]')
+else:cli('press','g')
+waitfor('document.activeElement.ariaLabel==="预览 BATCH_0102.JPG"')
+check('归类回到原照片并保留勾选',js('document.activeElement.closest(".purpose-file-card").querySelector("input").checked'))
+cli('press','Space')
 cli('press','Tab');cli('press','End')
 def last_checkbox():
  return js('''(()=>{
@@ -212,6 +244,20 @@ click('配置归类规则');click('生成可编辑的建议');click('检查移�
 continuous_plan('移动计划','.plan-tree','.plan-transfer','[aria-label="搜索归类移动明细"]')
 check('筛选后的归类计划仍保留完整文件数',js("document.querySelector('.move-scope header').innerText.includes('207')"))
 inspect('classification-large-plan')
+cli('click','.move-line-preview')
+waitfor('!!document.querySelector(".file-preview-dialog .preview-destination")')
+check('在移动计划核对原片和拟用目标',js('''(()=>{
+ const d=document.querySelector('.file-preview-dialog');
+ return d.querySelector('.file-preview__position').textContent==='1 / 1' &&
+  d.querySelector('.file-preview__identity strong').textContent==='BATCH_0204.JPG' &&
+  d.querySelector('.preview-destination').title.endsWith('/JPG/BATCH_0204.JPG');
+})()'''))
+cli('press','Escape')
+waitfor('document.activeElement.matches(".move-line-preview")')
+click('确认并开始归类')
+waitfor('!!document.querySelector("[data-confirmation-confirm]:enabled")')
+check('移动计划搜索和预览不缩小授权',js('document.querySelector("[data-confirmation-confirm]").textContent.includes("207 个文件")'))
+cli('press','Escape')
 
 cli('press','Alt+1');waitfor("!document.querySelector('.extension-chips[aria-busy=true]')")
 waitfor("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='开始对账'&&!b.disabled)")
@@ -254,7 +300,13 @@ js("""(async()=>{const scanId=crypto.randomUUID();await new Promise((resolve,rej
 native('hold-reads',fixture='task-source')
 js("photography.executeImport(window.crashPlan.id).catch(()=>undefined);true")
 waitfor("(async()=>!!(await photography.getFileTask())?.running)()")
-native('crash-renderer');native('reload-renderer')
+previous_pid=json.loads(native('renderer-state'))['process']
+native('crash-renderer')
+for _ in range(120):
+ state=json.loads(native('renderer-state'))
+ if not state['crashed'] and not state['loading'] and state['process']>0 and state['process']!=previous_pid:break
+ time.sleep(.1)
+check('异常退出后未手动刷新也能恢复渲染进程',not state['crashed'] and state['process']>0 and state['process']!=previous_pid)
 waitfor("document.body?.textContent.includes('素材导入仍在执行')")
 check('接回显示原计划的只读来源与批次目录',js("document.querySelector('.recovery-facts').innerText.includes('task-source')&&document.querySelector('.recovery-facts').innerText.includes('task-target')"))
 check('真实渲染器崩溃后接回原任务并锁定工作区',js("!document.querySelector('.sidebar')&&[...document.querySelectorAll('button')].some(e=>e.textContent==='停止任务')"));inspect('active-import-reattached')

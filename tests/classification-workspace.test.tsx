@@ -24,6 +24,7 @@ async function input(element: HTMLInputElement | HTMLTextAreaElement, value: str
 }
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
   preferences = structuredClone(DEFAULT_PREFERENCES);
   window.photography = {
     chooseDirectory: vi.fn().mockResolvedValue(null),
@@ -43,7 +44,7 @@ beforeEach(() => {
   } as unknown as PhotographyApi;
   root = createRoot(document.body.appendChild(document.createElement('div')));
 });
-afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
+afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
 async function reachConfirmationPlan(vim = false) {
   await act(async () => root.render(<KeyboardModeContext value={vim ? 'vim' : 'standard'}><ClassificationWorkspace preferences={preferences} initialRoot="/photos" /></KeyboardModeContext>));
@@ -290,10 +291,10 @@ test('连续选择素材目录时较慢的旧来源扫描不能覆盖新目录',
   });
   await act(async () => root.render(<ClassificationWorkspace preferences={preferences} />));
   await click(button('选择素材目录'));
-  await click(document.querySelector<HTMLButtonElement>('.classification-source .path-picker button')!);
-  expect(document.querySelector('.classification-source .path-picker')?.textContent).toContain('/second');
+  await click(document.querySelector<HTMLButtonElement>('.classification-journey .path-picker button')!);
+  expect(document.querySelector('.classification-journey .path-picker')?.textContent).toContain('/second');
   await act(async () => finishFirst({ root: '/first', topLevelFolders: [], rootExtensions: [{ extension: 'RAW', count: 1 }], warnings: [] }));
-  expect(document.querySelector('.classification-source .path-picker')?.textContent).toContain('/second');
+  expect(document.querySelector('.classification-journey .path-picker')?.textContent).toContain('/second');
   expect(document.body.textContent).not.toContain('/first');
 });
 
@@ -425,4 +426,70 @@ test('Vim n cancels undo and y submits the same identity-checked undo operation'
   await click(button('查看并撤销'));
   await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true })));
   expect(window.photography.undoLastClassification).toHaveBeenCalledOnce();
+});
+
+test('移动计划只预览当前可见目录的原片，跳过附属文件，筛选不缩小最终授权', async () => {
+  const item = (id: string, original: string, folder: string, target: string, companion = false) => ({
+    id, source: '/photos/DCIM/' + original, target: '/photos/' + folder + '/' + target,
+    targetFolder: '/photos/' + folder, groupId: id, kind: companion ? 'sidecar' as const : 'media' as const,
+    identity: { size: 111, mtimeMs: 200, dev: 1, ino: Number(id) },
+  });
+  const moves = [
+    item('1', 'A.JPG', 'JPG', 'frame_000001.JPG'),
+    item('2', 'A.JPG.xmp', 'JPG', 'frame_000001.JPG.xmp', true),
+    item('3', 'B.JPG', 'JPG', 'frame_000002.JPG'),
+    item('4', 'C.RW2', 'RAW', 'C.RW2'),
+    item('5', 'D.TXT', 'TXT', 'D.TXT'),
+  ];
+  vi.mocked(window.photography.createClassificationPlan).mockImplementation(async request => ({
+    ...request, id: 'preview-plan', createdAt: '', moves, foldersToCreate: [], issues: [], staying: [],
+    summary: { mediaMoves: 4, sidecarMoves: 1, staying: 0, foldersToCreate: 0, warnings: 0, blocking: 0 },
+  }));
+  window.photography.getThumbnail = vi.fn().mockResolvedValue({ dataUrl: null, source: 'unavailable' });
+  window.photography.getMetadata = vi.fn().mockImplementation(async path => ({ path, fields: [], summary: [], source: 'filesystem' }));
+  window.photography.executeClassification = vi.fn();
+  await reachConfirmationPlan();
+  expect(document.querySelectorAll('.move-line-preview')).toHaveLength(3);
+  expect(window.photography.getMetadata).not.toHaveBeenCalled();
+  const press = (key: string) => act(async () =>
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  const raw = [...document.querySelectorAll<HTMLButtonElement>('.plan-group')].find(group => group.title === '/photos/RAW')!;
+  await click(raw);
+  const opener = document.querySelector<HTMLButtonElement>('.move-line-preview')!;
+  opener.focus();
+  await click(opener);
+  const previewText = () => document.querySelector('.file-preview-dialog')?.textContent;
+  expect(previewText()).toContain('1 / 2');
+  expect(previewText()).toContain('DCIM/A.JPG');
+  expect(previewText()).toContain('拟移至 JPG/frame_000001.JPG');
+  await press('ArrowRight');
+  expect(previewText()).toContain('2 / 2');
+  expect(previewText()).toContain('DCIM/B.JPG');
+  expect(previewText()).toContain('拟移至 JPG/frame_000002.JPG');
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.map(([path]) => path)).toEqual([moves[0].source, moves[2].source]);
+  expect(document.querySelector('[aria-label="移入回收站"]')).toBeNull();
+  await press('Escape');
+  expect(document.activeElement).toBe(opener);
+  await input(document.querySelector<HTMLInputElement>('[aria-label="搜索归类移动明细"]')!, 'frame_000002');
+  await click(document.querySelector<HTMLButtonElement>('.move-line-preview')!);
+  expect(previewText()).toContain('1 / 1');
+  await press('Escape');
+  await click(button('确认并开始归类'));
+  expect(button('移动 5 个文件').disabled).toBe(false);
+  expect(window.photography.executeClassification).not.toHaveBeenCalled();
+  expect(window.photography.createClassificationPlan).toHaveBeenCalledOnce();
+});
+
+test('从目标目录预览回到对应规则，移除规则后焦点继续留在编辑区', async () => {
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
+  await click(document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!);
+  await click(button('配置归类规则'));
+  await click(button('生成可编辑的建议'));
+  const rule = document.querySelector<HTMLInputElement>('.rule-card__folder input')!;
+  await input(rule, '旅行/精选');
+  await click(document.querySelector<HTMLButtonElement>('[aria-label^="编辑 旅行/精选 的"]')!);
+  expect(document.activeElement).toBe(rule);
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="删除这条规则"]')!);
+  expect(document.activeElement).toBe(document.querySelector('.rule-card__folder input'));
+  expect(window.photography.createClassificationPlan).not.toHaveBeenCalled();
 });

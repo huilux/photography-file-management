@@ -260,8 +260,7 @@ test('closing the file list while capture times load must not leave folder actio
   expect(document.body.textContent).toContain('正在读取拍摄时间');
   await click(document.querySelector<HTMLElement>('[aria-label="选择文件 1.JPG"]')!);
   expect(button('应用到所选 1 个文件').disabled).toBe(false);
-  const details = document.querySelector<HTMLDetailsElement>('.purpose-files')!;
-  await act(async () => { details.open = false; details.dispatchEvent(new Event('toggle')); });
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="收起本层文件"]')!);
   await change(select('修改用途的对象'), 'folder');
   expect(button('应用用途').disabled).toBe(false);
 });
@@ -269,10 +268,9 @@ test('closing the file list while capture times load must not leave folder actio
 test('reopening a changed directory removes stale file selections', async () => {
   await act(async () => root.render(<ClassificationPurposeEditor root="/media" directory="/media/mixed" selectedFolders={new Set(['/media/mixed'])} sidecarExtensions={['XMP']} assignments={[]} groups={[]} config={DEFAULT_PURPOSE_CONFIG} onAssignments={vi.fn()} onGroups={vi.fn()} />));
   await change(select('修改用途的对象'), 'files'); await click(document.querySelector<HTMLElement>('[aria-label="选择文件 1.JPG"]')!);
-  const details = document.querySelector<HTMLDetailsElement>('.purpose-files')!;
-  await act(async () => { details.open = false; details.dispatchEvent(new Event('toggle')); });
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="收起本层文件"]')!);
   vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', parent: '/media', sidecarCount: 0, directories: [], files: [file(2)], warnings: [] });
-  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')); });
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="展开本层文件"]')!);
   expect(document.body.textContent).toContain('已选 0 / 1');
   expect(button('应用到所选').disabled).toBe(true);
 });
@@ -429,7 +427,7 @@ test('定位远处文件后可从勾选框继续移动和连选，查找本身�
   expect(document.activeElement?.getAttribute('aria-label')).toBe('预览 1599.JPG');
   const checkbox = document.querySelector<HTMLInputElement>('[aria-label="选择文件 1599.JPG"]')!;
   await act(async () => { checkbox.focus(); checkbox.click(); });
-  await act(async () => checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true })));
+  await act(async () => checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })));
   expect(document.activeElement?.getAttribute('aria-label')).toBe('选择文件 1600.JPG');
   expect(document.querySelector('.purpose-target')?.textContent).toContain('2 个文件');
   expect(document.querySelectorAll('.purpose-file-card').length).toBeLessThan(60);

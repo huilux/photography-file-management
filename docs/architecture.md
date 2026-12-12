@@ -91,6 +91,8 @@ App 仅在当前会话内持有设置与归类的编辑草稿，`workspace-draft
 
 ## 界面维护
 
+Linux 的菜单栏通过窗口可见性设置隐藏，保留原生菜单快捷键。`ConfirmationHeading` 将图标与两行标题分列居中。单选框的弹出选项使用 Chromium 的 `base-select` 和 `::picker(select)`，复用深浅主题颜色，保留原生键盘操作、禁用项和分组。Esc 优先收起已展开的选项。
+
 应用内确认通过 `ConfirmationModal` / `useConfirmationKeys` 复用焦点、最上层归属和 Vim y/n/Escape 处理。确认键只点击明确标记的真实按钮，沿用其禁用状态与校验，不另建文件授权路径。确认、查看和应用选择弹层共用 [modal-focus.ts](../src/renderer/lib/modal-focus.ts)，逐层隔离背景，关闭时恢复原来的 `inert` 和 `aria-hidden`。Tab 边界跳过禁用、隐藏和收起详情中的控件，仍允许访问详情自身的标题。应用选择先聚焦搜索框，文件操作先聚焦取消或返回。
 
 键位偏好由主进程验证并持久保存；渲染器通过 [keyboard-mode.ts](../src/renderer/lib/keyboard-mode.ts) 的上下文提供标准 / Vim 模式，在拥有焦点的导航区域解析按键并调用已有动作，不合成或转发 DOM 键盘事件。gg 前缀属于当前导航区域，失焦及模式变化后清除；预览沿用原有模态、输入控件和全屏边界，键位切换不参与文件计划授权。
@@ -102,7 +104,9 @@ App 仅在当前会话内持有设置与归类的编辑草稿，`workspace-draft
 [WorkbenchHeader](../src/renderer/components/WorkbenchHeader.tsx) 将六个工作区、键位速查和主题开关放在同一行，工作区顺序对应 Alt+1 至 Alt+6。顶栏高 40px。浏览路径、搜索、体检和面板开关共用一行，高度由控件与间距决定。面板标题默认高 38px，网格密度、视图、挑选与范围共用底栏。单图的格式与排序移动到底栏。中栏按实际可用宽度调整视图切换、格式计数和单图参数的排列。正文使用 13px 中文无衬线字体和 1.5 倍行高，辅助文字为 12px，常规按钮最小高度 32px。
 
 - [useBrowserPanels](../src/renderer/lib/use-browser-panels.ts) 分开记录两侧面板的目标宽度和窗口可用宽度。F9 在当前工作区内恢复上次收起的面板组合。面板收起时保留目录树状态，宽度和显隐不写入偏好。
-- [VirtualMediaGrid.tsx](../src/renderer/components/VirtualMediaGrid.tsx) 的 `mediaGridLayout` 根据实测宽度和期望密度计算列数，用 3:2 照片框、边框、两行文字和间隔推导行高。几何常量通过 CSS 自定义属性传入网格。键盘翻页、顶部照片锚点和可见区使用同一几何模型。[BrowserThumbnail](../src/renderer/components/BrowserThumbnail.tsx) 仅呈现已有选择和文件观察。
+- [VirtualMediaGrid.tsx](../src/renderer/components/VirtualMediaGrid.tsx) 的 `mediaGridLayout` 根据实测宽度和期望密度计算列数，用 3:2 照片框、边框、两行文字和间隔推导行高。短窗口会按视口高度约束行高并保持完整构图。暂时隐藏的网格不使用零尺寸重算锚点。几何常量通过 CSS 自定义属性传入网格。键盘翻页、顶部照片锚点和可见区使用同一几何模型。[BrowserThumbnail](../src/renderer/components/BrowserThumbnail.tsx) 仅呈现已有选择和文件观察。
+- [SubjectBrowser](../src/renderer/components/classification/SubjectBrowser.tsx) 在归类工作区复用面板分隔条、类型筛选、网格、单图、胶片条和元数据面板。当前文件用路径定位。用途勾选、范围、编辑草稿和排序由 [ClassificationPurposeEditor](../src/renderer/components/ClassificationPurposeEditor.tsx) 与归类工作区管理。预览层没有清理回调。用途面板中的延时表单独立滚动，保存区不覆盖输入控件。
+- [RulesStage](../src/renderer/components/classification/RulesStage.tsx) 用草稿和已选主体数投影目标目录。移动计划按来源文件请求可见缩略图，点击后才从已展开且匹配的行构造预览次序。目标路径作为预览说明与当前原片一起切换。计划内的文件身份与预览观察分离。成功时依据完整计划和已移动数汇总结果。
 - [VirtualFolderGallery](../src/renderer/components/import/VirtualFolderGallery.tsx) 用分组行偏移定位视口，列宽变化时按文件 ID 或文件夹 ID 恢复顶部锚点。原焦点所在行重新挂载后，区分卡片与复选框恢复焦点。点击目录名发出的定位命令优先于尺寸重排。 定位与键盘跳转使用现有分组行的索引，选择和预览使用同一排列。
 - [PreviewPanel.tsx](../src/renderer/components/PreviewPanel.tsx) 管理画布，[ExposureSummary.tsx](../src/renderer/components/ExposureSummary.tsx) 复用已有参数，[MetadataFields.tsx](../src/renderer/components/MetadataFields.tsx) 管理概要/全部字段。拍摄参数条不增加读取，不遮挡画面；错误与加载不继承旋转和缩放。
 - [SingleFilePreview](../src/renderer/components/SingleFilePreview.tsx) 复用标题、导航、查看区与检查器。文件切换只重置单图变换。[usePreviewFrame](../src/renderer/lib/use-preview-frame.ts) 按当前目录和文件观察协调画面、标题和元数据，等待期间限制旧画面的操作。[thumbnail-store](../src/renderer/lib/thumbnail-store.ts) 共享请求并按使用者释放。可复用同一次观察已有的其他尺寸预览，原图与播放器仍须单独主动请求。
@@ -132,6 +136,8 @@ App 仅在当前会话内持有设置与归类的编辑草稿，`workspace-draft
 普通目录列表复用准备任务 UUID 与主框架归属，渲染器三个消费入口通过 `directory-request.ts` 管理取消。来源扫描由 `import-scan-ipc.ts` 保留一份窗口归属直到完成结果被替换或撤销；退出同时清除扫描快照和待执行计划，已执行复制的本地冻结计划不受影响。见 [ADR-0019](adr/0019-owned-directory-reads.md)。
 
 ## 界面重建与活动文件任务
+
+[WorkspaceBoundary](../src/renderer/components/WorkspaceBoundary.tsx) 在组件树失效时提供重试入口，事件处理和异步错误另记受限诊断信息。[window-recovery.ts](../src/main/window-recovery.ts) 在渲染进程异常退出后尝试重载，连续异常需明确选择。新主框架导航和窗口关闭使待重试动作失效。目录、缩略图和元数据的主动取消在 IPC 内用标记传递，预加载仍向调用者报告取消，其他错误保持原样。恢复策略与限制见 [ADR-0022](adr/0022-window-recovery.md)。
 
 [file-task.ts](../src/main/file-task.ts) 只在内存保留最近任务的 UUID、轻量进度和简短终态。启动时优先接回仍在执行的导入、归类、撤销或恢复，按 UUID 轮询进度。执行器从计划或有效恢复记录取得范围后随进度提供目录，任务快照仅在同一任务内沿用这些根路径，不保留完整文件清单。当前文件和阶段计数每次以新进度为准。任务结束后重读恢复状态。该观察不授予写权限，不能跨主进程重启续跑，详见 [ADR-0017](adr/0017-in-memory-file-task-reattachment.md)。
 

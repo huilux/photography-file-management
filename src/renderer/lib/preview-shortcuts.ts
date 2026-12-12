@@ -10,6 +10,12 @@ export function modifiedShortcut(event: KeyboardEvent): boolean {
 }
 
 export function previewCloseKey(event: KeyboardEvent, mode: KeyboardMode): boolean {
+  // Customizable native pickers dispatch Escape from the active option.
+  // Let Chromium close that list before Escape can dismiss the parent dialog.
+  if (event.target instanceof HTMLOptionElement ||
+      (event.target instanceof HTMLSelectElement && window.CSS?.supports?.('selector(:open)') && event.target.matches(':open'))) {
+    return false;
+  }
   return event.key === 'Escape' || (mode === 'vim' && event.key === 'q' && !event.shiftKey && !ownsPreviewKeys(event.target));
 }
 

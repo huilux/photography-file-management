@@ -1,7 +1,21 @@
 import { canTabTo, isolateDialog } from '../lib/modal-focus';
-import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PropsWithChildren, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PropsWithChildren, type ReactNode, type RefObject } from 'react';
 import { useKeyboardMode } from '../lib/keyboard-mode';
 import { ownsPreviewKeys } from '../lib/preview-shortcuts';
+
+export function ConfirmationHeading({ icon, label, id, children }: PropsWithChildren<{
+  icon: ReactNode;
+  label: string;
+  id: string;
+}>) {
+  return <header className="confirmation-heading">
+    <span className="confirmation-dialog__mark" aria-hidden="true">{icon}</span>
+    <div>
+      <span className="eyebrow">{label}</span>
+      <h2 id={id}>{children}</h2>
+    </div>
+  </header>;
+}
 
 function isTopConfirmation(dialog: HTMLElement | null): boolean {
   return Boolean(dialog && [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1) === dialog);

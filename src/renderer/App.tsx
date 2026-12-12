@@ -25,7 +25,7 @@ import { ActiveTaskWorkspace } from './screens/ActiveTaskWorkspace';
 import { errorMessage } from './lib/format';
 import { Button, Notice, Spinner } from './components/Ui';
 
-export function App() {
+export function App({ startAtReconcile = false }: { startAtReconcile?: boolean }) {
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
   const [classificationDraft, setClassificationDraft] = useState<ClassificationDraft | null>(null);
   const [settingsDraft, setSettingsDraft] = useState<SettingsDraft | null>(null);
@@ -77,7 +77,9 @@ export function App() {
       if (nextImportRecovery.status === 'rejected') errors.push(`导入恢复状态读取失败：${errorMessage(nextImportRecovery.reason)}`);
       if (generation !== startupGeneration.current) return;
       setFileTask(nextTask.status === 'fulfilled' ? nextTask.value : null);
-      setPreferences(nextPreferences.status === 'fulfilled' ? nextPreferences.value : null);
+      setPreferences(nextPreferences.status === 'fulfilled'
+        ? startAtReconcile ? { ...nextPreferences.value, lastWorkspace: 'reconcile' } : nextPreferences.value
+        : null);
       setRecovery(nextRecovery.status === 'fulfilled' ? nextRecovery.value : null);
       setImportRecovery(nextImportRecovery.status === 'fulfilled' ? nextImportRecovery.value : null);
       setPreferencesRecovery(settingsRecovery);
@@ -87,7 +89,7 @@ export function App() {
     } finally {
       if (generation === startupGeneration.current) setStartupLoading(false);
     }
-  }, []);
+  }, [startAtReconcile]);
 
   useEffect(() => {
     void loadStartup();

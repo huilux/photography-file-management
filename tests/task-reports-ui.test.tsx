@@ -31,6 +31,9 @@ test.each(['import', 'classification'] as const)('%s 报告连续定位、筛选
   expect(document.activeElement?.closest('tr')?.getAttribute('aria-rowindex')).toBe('206');
   document.querySelector('.task-report-body')!.scrollTop = 1000;
   const filter = document.querySelector<HTMLSelectElement>('.task-report-pagination select')!;
+  expect([...filter.options].map(item => [item.value, item.textContent])).toEqual([
+    ['all', '全部结果'], ['copied', '已复制 · 200'], ['failed', '失败 · 5'],
+  ]);
   await act(async () => { filter.value = 'failed'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(document.querySelector('.task-report-body')!.scrollTop).toBe(0);
   expect(list.scrollTop).toBe(0);

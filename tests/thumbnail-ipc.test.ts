@@ -61,9 +61,9 @@ test('thumbnail request ids are frame-owned and cancellation aborts only the reg
   await expect(handlers.get(IPC.mediaThumbnail)!({ ...event, senderFrame: {} }, request)).rejects.toThrow('主窗口');
   expect(getThumbnail).not.toHaveBeenCalled();
   const pending = handlers.get(IPC.mediaThumbnail)!(event, request);
-  const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  const cancelled = expect(pending).resolves.toEqual({ readCancelled: true });
   expect(() => handlers.get(IPC.mediaThumbnailCancel)!({ ...event, senderFrame: {} }, id)).toThrow('主窗口');
   expect(() => handlers.get(IPC.mediaThumbnailCancel)!(event, '../path')).toThrow();
-  handlers.get(IPC.mediaThumbnailCancel)!(event, id); await rejected;
+  handlers.get(IPC.mediaThumbnailCancel)!(event, id); await cancelled;
   expect(sender.eventNames()).toEqual([]);
 });
