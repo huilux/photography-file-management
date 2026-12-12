@@ -66,7 +66,7 @@
 
 磁盘缓存由 `thumbnail-cache.ts` 管理，固定上限 1 GiB，首次访问扫描既有缓存并建立文件大小索引；后续写入增量更新，不为每张新预览重扫整个目录。缓存读取、写入、容量淘汰和清理通过独立队列串行；目录观测批次失败时，也需等待已派发观测结束再释放队列。按路径及尺寸档位成组淘汰，运行时命中更新最近使用次序，重启后以缓存修改时间初始化。设置页显式刷新用量时重新扫描并保留当前会话的使用观察。管理只接受内部文件名格式的普通文件，跳过链接、目录和未知项；拒绝链接根目录，不递归删除应用数据。缓存失败仍可显示已生成的图像，当前界面内存与后续生成不会因清理磁盘缓存而禁用。
 
-回归入口：[缩略图队列](../tests/thumbnail-queue.test.ts)、[服务优先级与重建](../tests/thumbnail-service.test.ts)、[缓存失效](../tests/thumbnail-cache.test.ts)、[RAW 方向](../tests/thumbnail-raw-orientation.test.ts)、[组件缓存与重试](../tests/thumbnail-component.test.tsx)。sharp 是原生依赖；修改依赖或打包时同时检查 [Vite external](../vite.main.config.ts) 与 [Forge ASAR 解包配置](../forge.config.ts)，并执行生产封装验证。
+回归入口：[缩略图队列](../tests/thumbnail-queue.test.ts)、[服务优先级与重建](../tests/thumbnail-service.test.ts)、[缓存失效](../tests/thumbnail-cache.test.ts)、[RAW 方向](../tests/thumbnail-raw-orientation.test.ts)、[组件缓存与重试](../tests/thumbnail-component.test.tsx)。[Vite 主进程配置](../vite.main.config.ts) 将 sharp 作为外部依赖。[Forge 配置](../forge.config.ts) 保留 sharp 及其运行依赖，将 @img 下的原生绑定及 libvips 解包到 ASAR 之外。修改依赖或打包时核对文件范围，并运行[成品启动与缩略图检查](../tests/electron/README.md)。
 
 ## 异步读取与视图状态
 
@@ -95,12 +95,13 @@ App 仅在当前会话内持有设置与归类的编辑草稿，`workspace-draft
 
 键位偏好由主进程验证并持久保存；渲染器通过 [keyboard-mode.ts](../src/renderer/lib/keyboard-mode.ts) 的上下文提供标准 / Vim 模式，在拥有焦点的导航区域解析按键并调用已有动作，不合成或转发 DOM 键盘事件。gg 前缀属于当前导航区域，失焦及模式变化后清除；预览沿用原有模态、输入控件和全屏边界，键位切换不参与文件计划授权。
 
-现行视觉令牌与工作台布局集中在 [workbench.css](../src/renderer/workbench.css)，由 [main.tsx](../src/renderer/main.tsx) 在基础样式之后加载。修改控件或面板时优先复用语义变量，深浅主题一起调整；危险、警告、成功与焦点有独立语义，不能只靠颜色表达状态。
+[styles.css](../src/renderer/styles.css) 定义深浅主题令牌和基础样式。[main.tsx](../src/renderer/main.tsx) 随后依次加载 [workbench.css](../src/renderer/workbench.css) 的共用控件与看图布局、[shell.css](../src/renderer/shell.css) 的导航与速查表，以及对账查重、导入归类和设置的专用样式。修改控件或面板时优先复用语义变量，深浅主题一起调整；危险、警告、成功与焦点有独立语义，不能只靠颜色表达状态。
 
 默认采用目录树、接触表和可收起检查器，优先支持跨目录定位及一次扫描多张照片；另提供显式的网格/单图视图切换以就地复用共享查看器，逐张全屏与多图对比仍交给共用弹层。借鉴的是摄影软件的中性背景、工具位置稳定和面板可隐藏原则，不引入素材库、评分、编辑工具或它们的快捷键。默认启动视图仍保持网格接触表。
 
-常规侧栏宽 112px，窄窗口 96px，工作区标题高 48px；浏览路径行 40px、工具行 44px、面板标题 36px、状态栏 28px。正文采用中文无衬线字体、13px 与 1.5 行高，常规控件最小高度 30px。具体响应式覆盖以样式源码为准；确认等关键操作使用更大的点击区域。
+[WorkbenchHeader](../src/renderer/components/WorkbenchHeader.tsx) 将六个工作区、键位速查和主题开关放在同一行，工作区顺序对应 Alt+1 至 Alt+6。顶栏通常高 52px，窄窗口为 44px。浏览路径行和工具行各高 46px，面板标题高 36px，状态栏高 28px。正文使用 13px 中文无衬线字体和 1.5 倍行高，常规按钮最小高度 32px。具体响应式覆盖以样式源码为准；确认等关键操作使用更大的点击区域。
 
+- [useBrowserPanels](../src/renderer/lib/use-browser-panels.ts) 分开记录两侧面板的目标宽度和窗口可用宽度。F9 在当前工作区内恢复上次收起的面板组合。面板收起时保留目录树状态，宽度和显隐不写入偏好。
 - [VirtualMediaGrid.tsx](../src/renderer/components/VirtualMediaGrid.tsx) 的行高计算与 3:2 照片框、卡片文字和间距耦合。修改 CSS 时同步核对计算及顶部照片锚点，避免虚拟项重叠、跳动或滚动后无法访问。
 - [PreviewPanel.tsx](../src/renderer/components/PreviewPanel.tsx) 管理画布，[ExposureSummary.tsx](../src/renderer/components/ExposureSummary.tsx) 复用已有参数，[MetadataFields.tsx](../src/renderer/components/MetadataFields.tsx) 管理概要/全部字段。拍摄参数条不增加读取，不遮挡画面；错误与加载不继承旋转和缩放。
 - [ConfirmationModal.tsx](../src/renderer/components/ConfirmationModal.tsx) 处理确认层的焦点限制、Esc 与关闭返回；[ViewerDialog.tsx](../src/renderer/components/ViewerDialog.tsx) 处理查看弹层，媒体控件保留自己的方向键和 Tab。不要用工作区全局查询恢复其他查看器的焦点。
