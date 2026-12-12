@@ -1,3 +1,4 @@
+import { Check, RefreshCw } from 'lucide-react';
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { PreparationStatus } from './PreparationStatus';
 import { useEffect, useRef, useState } from 'react';
@@ -19,6 +20,7 @@ export function DirectoryExtensions({ directory, side, value, sidecarExtensions,
   const [extensions, setExtensions] = useState<ExtensionCount[]>([]);
   const [busy, setBusy] = useState(false);
   const [warning, setWarning] = useState('');
+  const [cancelled, setCancelled] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const previousDirectory = useRef('');
   const latest = useRef({ value, onChange, onBusy });
@@ -30,6 +32,7 @@ export function DirectoryExtensions({ directory, side, value, sidecarExtensions,
     previousDirectory.current = directory;
     setExtensions([]);
     setWarning('');
+    setCancelled(false);
     if (!directory) { setBusy(false); latest.current.onBusy(false); return; }
     const taskId = preparation.start();
     setBusy(true);
@@ -55,9 +58,23 @@ export function DirectoryExtensions({ directory, side, value, sidecarExtensions,
     return () => { active = false; void preparation.cancel().catch(() => undefined); latest.current.onBusy(false); };
   }, [directory, sidecarKey, refresh, preparation.start, preparation.isCurrent, preparation.finish, preparation.cancel]);
   const selected = new Set(parseExtensionInput(value));
+  const allSelected = extensions.every(item => selected.has(item.extension));
+  const fileCount = extensions.reduce((sum, item) => sum + (selected.has(item.extension) ? item.count : 0), 0);
+  if (!directory) return null;
   return <div className="directory-extensions">
-    <div className="directory-extensions__heading"><span>参与后缀 <small>当前层 · 可多选</small></span><button className="segmented-action" disabled={!directory || busy} onClick={() => setRefresh((current) => current + 1)}>刷新后缀</button></div>
+    <div className="directory-extensions__heading">
+      <span>参与后缀 {extensions.length ? <small>已选 {selected.size} 种 · {fileCount} 个文件</small> : null}</span>
+      <button className="button button--quiet" disabled={busy} aria-label={`刷新后缀 · 目录 ${side}`} onClick={() => setRefresh((current) => current + 1)}>
+        <RefreshCw size={14} />刷新后缀
+      </button>
+      {extensions.length > 1 ? <button className="button button--quiet"
+        aria-label={`${allSelected ? '清空' : '全选'}目录 ${side} 后缀`}
+        onClick={() => onChange(allSelected ? '' : extensions.map(item => item.extension).join(', '))}>
+        {allSelected ? '清空' : '全选'}
+      </button> : null}
+    </div>
     {busy ? <PreparationStatus label={`目录 ${side} 后缀预扫描`} progress={preparation.progress} onCancel={() => {
+      setCancelled(true);
       setBusy(false); latest.current.onBusy(false); latest.current.onChange('');
       void preparation.cancel().catch(cause => setWarning(errorMessage(cause)));
     }} /> : <div className="extension-options">
@@ -66,8 +83,8 @@ export function DirectoryExtensions({ directory, side, value, sidecarExtensions,
           const next = new Set(selected);
           if (next.has(extension)) next.delete(extension); else next.add(extension);
           onChange([...next].join(', '));
-        }}><strong>{extension}</strong><small>{count}</small></button>)}
-      {extensions.length === 0 ? <small>{directory ? '没有可参与对账的后缀' : '选择目录后自动枚举'}</small> : null}
+        }}><Check size={13} /><strong>{extension}</strong><small>{count}</small></button>)}
+      {!extensions.length && !warning ? <small>{cancelled ? '预扫描已取消，点击“刷新后缀”重试。' : '当前层没有可参与对账的后缀'}</small> : null}
     </div>}
     {warning ? <small role="alert">{warning}</small> : null}
   </div>;

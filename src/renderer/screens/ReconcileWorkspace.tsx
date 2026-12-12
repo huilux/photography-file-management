@@ -4,9 +4,10 @@ import {
   ArrowDownAZ,
   ArrowDownWideNarrow,
   Check,
+  ChevronDown,
+  ChevronUp,
   CircleAlert,
   Columns2,
-  Copy,
   Link2,
   PanelRightOpen,
   RefreshCw,
@@ -48,7 +49,7 @@ import { useCleanupTask } from '../lib/useCleanupTask';
 import { PaginatedList } from '../components/PaginatedList';
 import { PreparationStatus } from '../components/PreparationStatus';
 import { usePreparationTask } from '../lib/usePreparationTask';
-import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
+import { Button, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
   errorMessage,
   formatBytes,
@@ -84,9 +85,7 @@ function FileCell({
   onToggleFile: (filePath: string) => void;
   deleteDisabled: boolean;
 }) {
-  const isMissing =
-    files.length === 0 && (status === 'only-a' || status === 'only-b');
-  if (isMissing) {
+  if (!files.length) {
     return (
       <div className="diff-file diff-file--missing">
         <div className="diff-file__missing-mark">
@@ -119,11 +118,16 @@ function FileCell({
           className="diff-file"
           disabled={deleteDisabled}
           aria-pressed={status !== 'matched' ? checkedPaths.has(file.path) : undefined}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            if (!event.repeat) onOpen(file.path);
+          }}
           onClick={() => {
             if (status !== 'matched') onToggleFile(file.path);
           }}
           onDoubleClick={() => onOpen(file.path)}
-          title={status === 'matched' ? '双击进入大图对比' : '单击勾选或取消，双击进入大图对比'}
+          title={status === 'matched' ? '双击或按 Enter 进入大图对比' : '单击或按空格勾选，双击或按 Enter 进入大图对比'}
         >
           <div className="diff-file__thumb">
             <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={420} alt={file.name} lazy />
@@ -284,6 +288,7 @@ function VirtualReconcileRows({
   deleteDisabled,
   checkedPaths,
   onToggleFile,
+  emptyContent,
 }: {
   rows: ReconcileRow[];
   resetKey: string;
@@ -294,6 +299,7 @@ function VirtualReconcileRows({
   deleteDisabled: boolean;
   checkedPaths: ReadonlySet<string>;
   onToggleFile: (filePath: string) => void;
+  emptyContent: React.ReactNode;
 }) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const measuredHeights = useRef(new Map<string, number>());
@@ -359,9 +365,9 @@ function VirtualReconcileRows({
     }
   }, [totalHeight, viewportHeight]);
 
-  return <div className="diff-list" ref={listRef} role={rows.length ? 'list' : undefined} aria-label="目录对账结果"
+  return <div className="diff-list" ref={listRef} role={rows.length ? 'list' : 'region'} aria-label="目录对账结果"
     onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
-    {rows.length === 0 ? <div className="inline-empty"><Search size={20} />当前筛选下没有素材项</div> :
+    {rows.length === 0 ? <div className="inline-empty">{emptyContent}</div> :
       <div className="diff-list__spacer" style={{ height: totalHeight }}>
         {rows.slice(first, last).map((row, offset) => {
           const index = first + offset;
@@ -506,6 +512,7 @@ interface PendingDeletion {
   headline: string;
   targetLabel: string;
   files: FileDescriptor[];
+  hiddenCount?: number;
 }
 
 function sideOnlyFiles(result: ReconcileResult, side: 'A' | 'B'): FileDescriptor[] {
@@ -561,6 +568,7 @@ export function ReconcileWorkspace({
   const [setupExpanded, setSetupExpanded] = useState(true);
   const [extensionBusy, setExtensionBusy] = useState({ A: false, B: false });
   const [search, setSearch] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
   const [sort, setSort] = useState<'name' | 'modified'>('name');
   const [selectedKey, setSelectedKey] = useState('');
   const [checkedPaths, setCheckedPaths] = useState<Set<string>>(new Set());
@@ -655,13 +663,13 @@ export function ReconcileWorkspace({
     });
   }, [deleting, loading]);
 
-  function requestSelectedDeletion(side: 'A' | 'B', files: FileDescriptor[]) {
+  function requestSelectedDeletion(side: 'A' | 'B', files: FileDescriptor[], hiddenCount: number) {
     if (files.length === 0 || deleting || loading) return;
     setDeletionMode(lastConfirmedDeletionMode.current);
     setPendingDeletion({
       headline: `删除目录 ${side} 已选的 ${files.length} 个文件`,
       targetLabel: `目录 ${side} · ${side === 'A' ? directoryA : directoryB}`,
-      files,
+      files, hiddenCount,
     });
   }
 
@@ -673,7 +681,7 @@ export function ReconcileWorkspace({
     setPendingDeletion({
       headline: `清理目录 ${side} 全部单侧素材`,
       targetLabel: `目录 ${side} · ${side === 'A' ? directoryA : directoryB}`,
-      files,
+      files, hiddenCount: files.length - visibleRows.filter(row => row.status === (side === 'A' ? 'only-a' : 'only-b')).length,
     });
   }
 
@@ -825,25 +833,57 @@ export function ReconcileWorkspace({
     };
   }), [visibleRows, result, checkedPaths]);
 
-  const hasRequiredInputs = Boolean(
-    directoryA && directoryB &&
-    parseExtensionInput(extensionsA).length > 0 &&
-    parseExtensionInput(extensionsB).length > 0,
-  );
+  let setupHint = '';
+  if (!directoryA && !directoryB) setupHint = '选择两个目录后，可分别勾选参与后缀。';
+  else if (!directoryA || !directoryB) setupHint = `请选择目录 ${directoryA ? 'B' : 'A'}。`;
+  else if (extensionBusy.A || extensionBusy.B) setupHint = '正在统计两侧的文件后缀…';
+  else if (!parseExtensionInput(extensionsA).length || !parseExtensionInput(extensionsB).length) {
+    setupHint = '两侧各需选择至少一种参与后缀。';
+  }
+  const allMatched = result && result.rows.length > 0 && result.summary.matched === result.rows.length;
+  const canReset = result && result.rows.length > 0 && (statusFilter !== 'all' || search.trim());
 
-  return (
-    <>
-      <div className="reconcile-setup-summary">
+  const scopeControls = (
+    <div className="reconcile-setup-summary matching-controls">
+      {setupExpanded ? (
+        <span className="matching-controls__hint" aria-live="polite">
+          {setupHint || (result ? '更改目录或参与后缀会清空当前结果和勾选。' : '对账只读，不保存历史。清理文件需另行确认。')}
+        </span>
+      ) : (
         <div className="reconcile-setup-summary__paths" role="group" aria-label="对账目录">
           <div className="reconcile-setup-summary__path"><strong>A</strong><code>{directoryA || '未选择目录'}</code></div>
           <div className="reconcile-setup-summary__path"><strong>B</strong><code>{directoryB || '未选择目录'}</code></div>
         </div>
-        <Button tone="quiet" aria-expanded={setupExpanded} onClick={() => setSetupExpanded((value) => !value)}>{setupExpanded ? '收起目录设置' : '展开目录设置'}</Button>
-        <Button tone="primary" disabled={!hasRequiredInputs || loading || deleting || extensionBusy.A || extensionBusy.B} onClick={() => void runReconcile()}>
-          {loading ? <Spinner label="正在读取目录" /> : <><RefreshCw size={17} />开始对账</>}
+      )}
+      {(directoryA && directoryB) || !setupExpanded ? (
+        <Button tone="quiet" aria-controls="reconcile-scope" aria-expanded={setupExpanded} onClick={() => setSetupExpanded((value) => !value)}>
+          {setupExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          {setupExpanded ? '收起目录设置' : '展开目录设置'}
         </Button>
-      </div>
-      <div className="reconcile-setup" hidden={!setupExpanded}>
+      ) : null}
+      <Button tone="primary" disabled={Boolean(setupHint) || loading || deleting} onClick={() => void runReconcile()}>
+        {loading ? <Spinner label="正在读取目录" /> : <>{result ? <RefreshCw size={16} /> : <Columns2 size={16} />}开始对账</>}
+      </Button>
+    </div>
+  );
+
+  return (
+    <>
+      {result ? scopeControls : null}
+      <section className="reconcile-setup matching-setup" id="reconcile-scope" hidden={!setupExpanded} aria-label="目录设置">
+        {!result ? (
+          <header className="matching-heading">
+            <div>
+              <h2>对比两个目录</h2>
+              <p>按文件名主体配对，忽略后缀和大小写。只检查当前层，不包含子目录。</p>
+            </div>
+            <div className="matching-example" role="group" aria-label="配对示例">
+              <code>DSC_0012<span>.JPG</span></code>
+              <Link2 size={16} />
+              <code>DSC_0012<span>.RW2</span></code>
+            </div>
+          </header>
+        ) : null}
         <div className="reconcile-side reconcile-side--a">
           <PathPicker label="目录 A" path={directoryA} disabled={deleting} onChoose={() => void choose('A')} />
           <DirectoryExtensions directory={directoryA} side="A" value={extensionsA} sidecarExtensions={preferences.sidecarExtensions}
@@ -856,7 +896,8 @@ export function ReconcileWorkspace({
             onChange={(value) => { setExtensionsB(value); invalidateReconcile(); }}
             onBusy={(busy) => setExtensionBusy((current) => ({ ...current, B: busy }))} />
         </div>
-      </div>
+      </section>
+      {!result ? scopeControls : null}
 
       {loading ? <PreparationStatus label="正在对账" progress={preparation.progress} cancelLabel="取消对账" onCancel={invalidateReconcile} /> : null}
 
@@ -868,52 +909,9 @@ export function ReconcileWorkspace({
       <TaskReportAction {...cleanupReport} />
       {cleanupFailures.length ? <PaginatedList items={cleanupFailures} label="对账清理失败">{failures => failures.map(failure => <Notice key={failure.path} tone="warning">{failure.path}（{failure.reason}）</Notice>)}</PaginatedList> : null}
 
-      {!result ? (
-        <EmptyState
-          icon={<Columns2 />}
-          title="把两份素材放上对账台"
-        >
-          在上方选择两个地位相同的目录并设置参与后缀，然后开始对账。应用只比较当前文件名主体，不保存历史；在二次确认前不会改动任何文件。
-        </EmptyState>
-      ) : (
+      {result ? (
         <div className="reconcile-results">
           <div className="results-toolbar">
-            <details className="reconcile-cleanup-menu">
-            <summary>整侧清理</summary>
-            <div className="cleanup-actions">
-              <button
-                className="segmented-action segmented-action--danger"
-                disabled={deleting || loading || result.summary.onlyA === 0}
-                title={`选择删除目录 A 中 ${result.summary.onlyA} 个单侧文件的方式`}
-                onClick={() => requestSideCleanup('A')}
-              >
-                <Trash2 size={15} />
-                清理 A 侧 {result.summary.onlyA}
-              </button>
-              <button
-                className="segmented-action segmented-action--danger"
-                disabled={deleting || loading || result.summary.onlyB === 0}
-                title={`选择删除目录 B 中 ${result.summary.onlyB} 个单侧文件的方式`}
-                onClick={() => requestSideCleanup('B')}
-              >
-                <Trash2 size={15} />
-                清理 B 侧 {result.summary.onlyB}
-              </button>
-            </div>
-            </details>
-            <label className="search-field">
-              <Search size={16} />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="搜索文件名"
-                aria-label="搜索对账文件名"
-              />
-            </label>
-            <button className="segmented-action" onClick={() => setSort((value) => value === 'name' ? 'modified' : 'name')}>
-              {sort === 'name' ? <ArrowDownAZ size={16} /> : <ArrowDownWideNarrow size={16} />}
-              {sort === 'name' ? '文件名' : '修改时间'}
-            </button>
             <div className="reconcile-status-filter" role="group" aria-label="对账状态筛选">
               {([
                 ['differences', '全部差异'], ['only-a', '仅 A'], ['only-b', '仅 B'],
@@ -924,6 +922,45 @@ export function ReconcileWorkspace({
                   aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)} title={value === 'conflict' ? '同一文件名主体在任意一侧有多个文件，无法唯一配对' : undefined}>{label}</button>
               ))}
             </div>
+            <label className="search-field">
+              <Search size={16} />
+              <input
+                ref={searchRef}
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="搜索文件名"
+                aria-label="搜索对账文件名"
+              />
+            </label>
+            <button className="segmented-action" title={sort === 'name' ? '按修改时间排序，较新优先' : '按文件名排序'} onClick={() => setSort((value) => value === 'name' ? 'modified' : 'name')}>
+              {sort === 'name' ? <ArrowDownAZ size={16} /> : <ArrowDownWideNarrow size={16} />}
+              {sort === 'name' ? '文件名' : '修改时间'}
+            </button>
+            <details className="reconcile-cleanup-menu" onKeyDown={(event) => {
+              if (event.key !== 'Escape' || !event.currentTarget.open) return;
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }}>
+              <summary>整侧清理</summary>
+              <div className="cleanup-actions">
+                <span>包含筛选外的单侧文件，不含冲突和已配对项。</span>
+                {(['A', 'B'] as const).map(side => {
+                  const count = side === 'A' ? result.summary.onlyA : result.summary.onlyB;
+                  return (
+                    <button key={side}
+                      className="segmented-action segmented-action--danger"
+                      disabled={deleting || loading || count === 0}
+                      title={`选择删除目录 ${side} 中 ${count} 个单侧文件的方式`}
+                      onClick={() => requestSideCleanup(side)}
+                    >
+                      <Trash2 size={15} />
+                      清理 {side} 侧 {count}
+                    </button>
+                  );
+                })}
+              </div>
+            </details>
           </div>
 
           <div className="diff-column-headings">
@@ -932,7 +969,7 @@ export function ReconcileWorkspace({
               <strong>{directoryA.split('/').filter(Boolean).at(-1)}</strong>
               <small>{parseExtensionInput(extensionsA).join(' / ')}</small>
             </div>
-            <span>配对轨道</span>
+            <span>{visibleRows.length} / {result.rows.length} 项</span>
             <div>
               <span className="directory-letter">B</span>
               <strong>{directoryB.split('/').filter(Boolean).at(-1)}</strong>
@@ -953,18 +990,20 @@ export function ReconcileWorkspace({
                       disabled={deleting || loading || visibleFiles.length === 0}
                       onChange={(event) => toggleFiles(visibleFiles, event.target.checked)}
                     />
-                    全选 {side} 侧当前筛选
+                    全选 {side} 侧当前筛选（{visibleFiles.length}）
                   </label>
                   <button
                     className="segmented-action segmented-action--danger"
+                    hidden={selectedFiles.length === 0}
                     disabled={deleting || loading || selectedFiles.length === 0}
-                    onClick={() => requestSelectedDeletion(side, selectedFiles)}
+                    onClick={() => requestSelectedDeletion(side, selectedFiles, hiddenSelectedCount)}
                   >
                     <Trash2 size={15} />
                     删除 {side} 侧已选 {selectedFiles.length}
                   </button>
                   <button
-                    className="segmented-action"
+                    className="button button--quiet"
+                    hidden={selectedFiles.length === 0}
                     disabled={deleting || loading || selectedFiles.length === 0}
                     onClick={() => toggleFiles(selectedFiles, false)}
                   >
@@ -977,12 +1016,26 @@ export function ReconcileWorkspace({
           </div>
 
           <VirtualReconcileRows key={result.planId} rows={visibleRows}
+            emptyContent={<>
+              {!result.rows.length ? '当前范围内没有参与对账的文件' :
+                allMatched && !search.trim() ? <><Check size={18} />{result.summary.matched} 项均已配对</> :
+                <><Search size={18} />当前筛选下没有素材项</>}
+              {canReset ? <Button onClick={() => {
+                setSearch('');
+                setStatusFilter('all');
+                searchRef.current?.focus();
+              }}>查看全部结果</Button> : null}
+            </>}
             resetKey={`${result.planId}\0${statusFilter}\0${sort}\0${search}`}
             selectedKey={selectedKey} onSelect={setSelectedKey} onOpen={openPreview}
             onDeleteSide={requestRowDeletion} deleteDisabled={deleting || loading}
             checkedPaths={checkedPaths} onToggleFile={toggleFile} />
+          <footer className="reconcile-help">
+            <span>单击或空格勾选文件，双击或 Enter 查看大图</span>
+            <span>单侧存在仅代表当前差异，无法判断历史删除。</span>
+          </footer>
         </div>
-      )}
+      ) : null}
 
       {previewRow ? (
         <ComparePreview row={previewRow} initialPath={previewPath} onClose={() => setPreviewRow(null)} />
@@ -1017,6 +1070,9 @@ export function ReconcileWorkspace({
             <p hidden={deleting}>
               能够唯一归属的附属文件（例如 XMP）会按所选方式一并处理；归属不明确的附属文件保持原位。
             </p>
+            {pendingDeletion.hiddenCount && !deleting ? (
+              <Notice tone="warning">本次删除包含当前筛选外的 {pendingDeletion.hiddenCount} 个素材文件，请核对下方路径。</Notice>
+            ) : null}
             <dl hidden={deleting}>
               <div>
                 <dt>位置</dt>

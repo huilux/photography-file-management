@@ -103,6 +103,52 @@ test('点击文件卡片的缩略图和文件名切换勾选，复选框不会�
   expect(selection.checked).toBe(false);
 });
 
+test('冲突文件卡按 Enter 预览当前文件，保留勾选与关闭后的焦点', async () => {
+  await loadMultipleFiles();
+  const selected = checkbox('选择 A 侧 CONFLICT.JPG');
+  const target = checkbox('选择 A 侧 CONFLICT.JPEG');
+  await click(selected);
+  const card = target.closest('.diff-file-choice')!.querySelector('button')!;
+  card.focus();
+  const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => card.dispatchEvent(enter));
+  expect(enter.defaultPrevented).toBe(true);
+  expect(document.querySelector('.preview-inspector')?.textContent).toContain('/a/CONFLICT.JPEG');
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="关闭大图对比"]')!);
+  expect(document.activeElement).toBe(card);
+  expect(selected.checked).toBe(true);
+  expect(target.checked).toBe(false);
+});
+
+test('无匹配时查看全部结果解除文件名和状态筛选，保留两侧勾选', async () => {
+  await loadMultipleFiles();
+  await click(checkbox('选择 A 侧 ONLY.JPG'));
+  await click(checkbox('选择 B 侧 B.RW2'));
+  await click(button('已配对'));
+  await searchFor('NOT_FOUND');
+  await click(button('查看全部结果'));
+  expect(button('全部').getAttribute('aria-pressed')).toBe('true');
+  expect(document.activeElement).toBe(document.querySelector('[aria-label="搜索对账文件名"]'));
+  expect(checkbox('选择 A 侧 ONLY.JPG').checked).toBe(true);
+  expect(checkbox('选择 B 侧 B.RW2').checked).toBe(true);
+  expect(window.photography.reconcile).toHaveBeenCalledTimes(2);
+});
+
+test('整侧清理和删除已选分别提示当前筛选外的素材数，取消不改变勾选', async () => {
+  await loadMultipleFiles();
+  await click(checkbox('选择 A 侧 ONLY.JPG'));
+  await click(checkbox('选择 A 侧 THIRD.JPG'));
+  await searchFor('ONLY');
+  await click(button('清理 A 侧 3'));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前筛选外的 2 个素材文件');
+  await click(button('取消'));
+  await click(button('删除 A 侧已选 2'));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前筛选外的 1 个素材文件');
+  await click(button('取消'));
+  expect(deleteFiles).not.toHaveBeenCalled();
+  expect(checkbox('选择 A 侧 ONLY.JPG').checked).toBe(true);
+});
+
 test('对账读取期间更换目录不会重新显示旧计划或提供旧文件清理入口', async () => {
   let finishOldScan!: (value: ReconcileResult) => void;
   vi.mocked(window.photography.reconcile).mockImplementationOnce(() =>
@@ -358,6 +404,24 @@ test('目录后缀以标签多选，对账完成自动收起设置', async () =>
   await click(button('开始对账'));
   expect(window.photography.reconcile).toHaveBeenLastCalledWith(expect.objectContaining({ directoryA: '/new', extensionsA: ['JPG', 'NEF'] }));
   expect(document.querySelector('.reconcile-setup')?.hasAttribute('hidden')).toBe(true);
+});
+
+test('一侧批量选择后缀只包括当前可参与的格式，清空时阻止开始对账', async () => {
+  await click(button('展开目录设置'));
+  vi.mocked(window.photography.detectExtensions).mockResolvedValueOnce({
+    extensions: [{ extension: 'JPG', count: 8 }, { extension: 'NEF', count: 6 }, { extension: 'XMP', count: 1 }],
+    warnings: [],
+  });
+  await click(document.querySelector<HTMLButtonElement>('.reconcile-side--a .directory-extensions__heading button')!);
+  await click(button('全选'));
+  expect(document.querySelector('.reconcile-side--a')?.textContent).toContain('已选 2 种 · 14 个文件');
+  await click(button('清空'));
+  expect(button('开始对账').disabled).toBe(true);
+  await click(button('全选'));
+  await click(button('开始对账'));
+  expect(window.photography.reconcile).toHaveBeenLastCalledWith(expect.objectContaining({
+    extensionsA: ['JPG', 'NEF'], extensionsB: ['RW2'],
+  }));
 });
 
 test('收起目录设置后仍显示 A 和 B 的完整绝对路径', async () => {

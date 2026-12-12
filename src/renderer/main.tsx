@@ -5,6 +5,7 @@ import { WindowOperationNotice } from './components/WindowOperationNotice';
 import './styles.css';
 import './workbench.css';
 import './shell.css';
+import './matching.css';
 
 const root = document.getElementById('root');
 if (!root) {

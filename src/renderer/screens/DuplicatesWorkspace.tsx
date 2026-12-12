@@ -5,11 +5,13 @@ import {
   AlertTriangle,
   Check,
   Copy,
-  Files,
+  ChevronDown,
+  ChevronUp,
   Maximize2,
   FolderSearch,
   HardDrive,
   Paperclip,
+  RefreshCw,
   ScanSearch,
   SquareArrowOutUpRight,
   Trash2,
@@ -37,8 +39,9 @@ import { useCleanupTask } from '../lib/useCleanupTask';
 import { PaginatedList } from '../components/PaginatedList';
 import { ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
 import { MediaPreview } from '../components/MediaPreview';
-import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
-import { errorMessage, formatBytes, naturalCollator } from '../lib/format';
+import { PathDetails } from '../components/PathDetails';
+import { Button, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
+import { errorMessage, formatBytes, formatDate, naturalCollator } from '../lib/format';
 
 type DuplicateSort = 'waste' | 'count' | 'name';
 type KeepRule = 'sidecars' | 'withoutSidecars' | 'oldest' | 'newest';
@@ -88,6 +91,12 @@ function progressCountLabel(progress: DuplicateScanProgress): string {
   return progress.stage === 'listing' ? `${progress.completed} 个文件` : '正在整理';
 }
 
+function containingDirectory(root: string, file: DuplicateFile): string {
+  const prefix = root.endsWith('/') ? root : `${root}/`;
+  const parent = file.path.slice(0, -file.name.length);
+  return parent.startsWith(prefix) ? `./${parent.slice(prefix.length)}` : parent;
+}
+
 export function DuplicatesWorkspace({
   preferences,
   setPreferences,
@@ -96,6 +105,7 @@ export function DuplicatesWorkspace({
   setPreferences: Dispatch<SetStateAction<AppPreferences | null>>;
 }) {
   const [root, setRoot] = useState(preferences.duplicates.root ?? '');
+  const [showScope, setShowScope] = useState(false);
   const [available, setAvailable] = useState<ExtensionCount[]>([]);
   const [detectionWarnings, setDetectionWarnings] = useState<ScanWarning[]>([]);
   const [selectedExtensions, setSelectedExtensions] = useState(
@@ -117,6 +127,7 @@ export function DuplicatesWorkspace({
   const [sort, setSort] = useState<DuplicateSort>('waste');
   const [page, setPage] = useState(0);
   const paginationRef = useRef<HTMLElement>(null);
+  const groupsRef = useRef<HTMLDivElement>(null);
   const preparation = usePreparationTask();
   const [detecting, setDetecting] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -166,7 +177,10 @@ export function DuplicatesWorkspace({
     setPage(0);
     setResult(null);
     setResultScanId(null);
+    setActionError('');
+    setCopiedPath('');
     setSelectedPaths(new Set());
+    setStatus('');
     setSelectionNote('');
     setConfirmTrash(false);
     setTrashFailures([]);
@@ -220,7 +234,6 @@ export function DuplicatesWorkspace({
       preferenceSaveGeneration.current += 1;
       setRoot(choice.path);
       clearResult();
-      setStatus('');
       await detect(choice.path);
     } catch (caught) {
       setError(`选择扫描目录失败：${errorMessage(caught)}`);
@@ -240,7 +253,6 @@ export function DuplicatesWorkspace({
     preferenceSaveGeneration.current += 1;
     setIncludeHidden(next);
     clearResult();
-    setStatus('');
     if (root) await detect(root, next, true);
   }
 
@@ -254,9 +266,9 @@ export function DuplicatesWorkspace({
     const saveGeneration = ++preferenceSaveGeneration.current;
     activeScanId.current = scanId;
     stopRequested.current = false;
+    setShowScope(false);
     setScanning(true);
     setStopping(false);
-    setStatus('');
     setError('');
     clearResult();
     setScanProgress({ scanId, stage: 'listing', completed: 0, total: null });
@@ -440,10 +452,13 @@ export function DuplicatesWorkspace({
   }, [groups, currentPage]);
   function changePage(next: number) {
     setPage(next);
-    paginationRef.current?.parentElement?.scrollIntoView?.({ block: 'start' });
+    if (groupsRef.current) groupsRef.current.scrollTop = 0;
     paginationRef.current?.focus({ preventScroll: true });
   }
   const selectedFiles = result?.groups.flatMap((group) => group.files.filter((file) => selectedPaths.has(file.path))) ?? [];
+  const selectedOnPage = visibleGroups.reduce((total, { group, start, end }) =>
+    total + group.files.slice(start, end).filter(file => selectedPaths.has(file.path)).length, 0);
+  const selectedElsewhere = selectedFiles.length - selectedOnPage;
   const selectedSidecars = selectedFiles.flatMap((file) => file.sidecars);
   const selectedBytes = selectedFiles.reduce((total, file) => total + file.size, 0)
     + selectedSidecars.reduce((total, sidecar) => total + sidecar.size, 0);
@@ -455,59 +470,94 @@ export function DuplicatesWorkspace({
       ...file.sidecars.map(sidecar => ({ group, path: sidecar.path, kind: 'sidecar', label: '附属' })),
       ...file.possibleSidecars.map(sidecar => ({ group, path: sidecar.path, kind: 'uncertain', label: '不移动' })),
     ] : [{ group, path: file.path, kind: 'kept', label: '保留' }])) ?? [], [result, selectedPaths]);
-  const scopeStatus = scanning
-    ? stopping ? '正在停止扫描，未完成的结果不会显示' : '正在读取文件内容；可随时停止扫描'
-    : detecting ? '正在统计目录中的文件后缀'
-      : !root ? '先选择要检查的目录'
-        : selectedExtensions.length === 0 ? '选择至少一种参与后缀'
-          : `已选择 ${selectedExtensions.length} 种后缀，扫描包含子目录`;
+  const scopeExpanded = !scanning && (!result || showScope);
+  const allFormatsSelected = available.length === selectedExtensions.length;
+  const selectedFormats = new Set(selectedExtensions);
+  const fileCount = available.reduce((sum, item) => sum + (selectedFormats.has(item.extension) ? item.count : 0), 0);
+  const scopeStatus = detecting ? '正在统计目录中的文件后缀'
+    : !root ? '选择目录后，可勾选参与扫描的后缀。'
+      : !selectedExtensions.length ? '请选择至少一种参与后缀。'
+        : `已选 ${selectedExtensions.length} 种后缀 · ${fileCount} 个文件 · 包含子目录`;
+
+  const scopeControls = (
+    <div className="duplicates-actions matching-controls">
+      {scopeExpanded ? (
+        <span className="matching-controls__hint" aria-live="polite">{scopeStatus}</span>
+      ) : (
+        <div className="duplicates-scope-summary">
+          <PathDetails label="扫描目录" path={root} />
+          <span title={selectedExtensions.join(' / ')}>{selectedExtensions.length} 种后缀 · {includeHidden ? '包含' : '排除'}隐藏项目</span>
+        </div>
+      )}
+      {result ? (
+        <Button tone="quiet" aria-controls="duplicate-scope" aria-expanded={scopeExpanded} onClick={() => setShowScope(value => !value)}>
+          {scopeExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          {scopeExpanded ? '收起扫描范围' : '展开扫描范围'}
+        </Button>
+      ) : null}
+      {scanning ? (
+        <Button disabled={stopping} onClick={() => void stopScan()}>
+          {stopping ? '正在停止…' : '停止扫描'}
+        </Button>
+      ) : (
+        <Button tone="primary" disabled={detecting || trashing || !root || !selectedExtensions.length} onClick={() => void scan()}>
+          <ScanSearch size={17} />开始扫描
+        </Button>
+      )}
+    </div>
+  );
 
   return (
     <>
-      <div className="duplicates-setup">
-        <div className="duplicates-setup__heading">
+      {result ? scopeControls : null}
+      <section className="duplicates-setup matching-setup" id="duplicate-scope" hidden={!scopeExpanded} aria-label="扫描范围">
+        <header className="matching-heading">
           <div>
-            <span className="eyebrow">扫描范围</span>
-            <h2>选择要检查的文件</h2>
+            <h2>{result ? '扫描范围' : '查找重复文件'}</h2>
+            <p>{result ? '更改扫描范围或重新统计后缀会清空当前结果和勾选。' : '检查目录和子目录中内容完全相同的文件。清理副本需要另行确认。'}</p>
           </div>
           <details className="duplicates-method">
             <summary>如何判断重复？</summary>
             <p>先按文件大小和开头 64 KiB 筛选。剩下两个候选时直接逐块比较；三个及以上候选计算完整 SHA-256。哈希在理论上可能碰撞。</p>
           </details>
-        </div>
+        </header>
         <div className="duplicates-setup__primary">
           <PathPicker label="扫描目录（包含子目录）" path={root} disabled={scanning || trashing} onChoose={() => void chooseRoot()} />
-          <div className="duplicates-actions">
-            <Button tone="primary" disabled={scanning || detecting || trashing || !root || selectedExtensions.length === 0} onClick={() => void scan()}>
-              {scanning ? <Spinner label="正在扫描" /> : <><ScanSearch size={17} />开始扫描</>}
-            </Button>
-            {scanning ? (
-              <Button disabled={stopping} onClick={() => void stopScan()}>
-                {stopping ? '正在停止…' : '停止扫描'}
-              </Button>
-            ) : null}
-          </div>
         </div>
         <div className="duplicates-options">
-          <div className="duplicates-extensions">
+          <div className="duplicates-scope">
+            <label className="switch-control" title="默认跳过以「.」开头的文件和目录">
+              <input type="checkbox" checked={includeHidden} disabled={scanning || detecting || trashing} onChange={(event) => void toggleHidden(event.target.checked)} />
+              <span />
+              包含隐藏项目
+            </label>
+          </div>
+          {root ? <div className="duplicates-extensions">
             <div className="duplicates-extensions__heading">
               <span className="field-label">参与后缀</span>
-              {root && !detecting ? <Button tone="quiet" disabled={scanning || trashing} onClick={() => void detect(root)}>重新统计后缀</Button> : null}
-              {!detecting && available.length > 0 ? <small>已选 {selectedExtensions.length} / {available.length} 种</small> : null}
+              {!detecting ? <Button tone="quiet" disabled={scanning || trashing} onClick={() => {
+                clearResult();
+                void detect(root, includeHidden, available.length > 0);
+              }}><RefreshCw size={14} />重新统计后缀</Button> : null}
+              {available.length > 1 ? <Button tone="quiet" disabled={scanning || detecting || trashing} onClick={() => {
+                setSelectedExtensions(allFormatsSelected ? [] : available.map(item => item.extension));
+                clearResult();
+              }}>{allFormatsSelected ? '清空后缀' : '全选后缀'}</Button> : null}
             </div>
             {detecting ? (
               <PreparationStatus label="后缀预扫描" progress={preparation.progress} onCancel={() => {
                 detectGeneration.current += 1; setDetecting(false);
+                setStatus('预扫描已取消，点击“重新统计后缀”重试。');
                 void preparation.cancel().catch(cause => setError(errorMessage(cause)));
               }} />
             ) : available.length > 0 ? (
               <div className="extension-checks">
                 {available.map((item) => (
-                  <label key={item.extension} className={selectedExtensions.includes(item.extension) ? 'is-selected' : ''}>
+                  <label key={item.extension} className={selectedFormats.has(item.extension) ? 'is-selected' : ''}>
                     <input
                       type="checkbox"
                       disabled={scanning || trashing}
-                      checked={selectedExtensions.includes(item.extension)}
+                      checked={selectedFormats.has(item.extension)}
                       onChange={() => toggleExtension(item.extension)}
                     />
                     <strong>{item.extension}</strong>
@@ -515,20 +565,13 @@ export function DuplicatesWorkspace({
                   </label>
                 ))}
               </div>
-            ) : (
-              <span className="muted-copy">{root ? '当前范围没有可选择的后缀，请检查目录或隐藏项目设置' : '选择目录后显示检测到的后缀'}</span>
-            )}
-          </div>
-          <div className="duplicates-scope">
-            <label className="switch-control" title="默认跳过以「.」开头的文件和目录">
-              <input type="checkbox" checked={includeHidden} disabled={scanning || detecting || trashing} onChange={(event) => void toggleHidden(event.target.checked)} />
-              <span />
-              包含隐藏项目
-            </label>
-            <span className="duplicates-actions__state" aria-live="polite">{scopeStatus}</span>
-          </div>
+            ) : !status && !error ? (
+              <span className="muted-copy">当前范围没有可选择的后缀，请检查目录或隐藏项目设置</span>
+            ) : null}
+          </div> : null}
         </div>
-      </div>
+      </section>
+      {!result ? scopeControls : null}
 
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {actionError ? <Notice tone="danger">{actionError}</Notice> : null}
@@ -576,14 +619,7 @@ export function DuplicatesWorkspace({
             </div>
           ) : null}
         </section>
-      ) : !result ? (
-        <EmptyState
-          icon={<Files />}
-          title="查找内容重复的照片"
-        >
-          选择目录和参与后缀，然后开始扫描。结果只列出内容匹配的文件，不会自动清理副本。
-        </EmptyState>
-      ) : (
+      ) : result ? (
         <div className="duplicates-results">
           <div className="duplicate-summary">
             <div className="duplicate-summary__highlight"><span>重复副本占用</span><strong>{formatBytes(wasted)}</strong></div>
@@ -592,7 +628,11 @@ export function DuplicatesWorkspace({
             <div><span>本次扫描文件</span><strong>{result.scannedFiles}</strong></div>
             <label>
               <span>排序</span>
-              <select value={sort} onChange={(event) => { setSort(event.target.value as DuplicateSort); setPage(0); }}>
+              <select value={sort} onChange={(event) => {
+                setSort(event.target.value as DuplicateSort);
+                setPage(0);
+                if (groupsRef.current) groupsRef.current.scrollTop = 0;
+              }}>
                 <option value="waste">重复占用空间</option>
                 <option value="count">组内文件数</option>
                 <option value="name">文件名</option>
@@ -608,12 +648,6 @@ export function DuplicatesWorkspace({
 
           {groups.length > 0 ? (
             <section className="duplicate-selection" aria-label="重复文件批量勾选">
-              <div className="duplicate-selection__heading">
-                <div>
-                  <strong>批量勾选</strong>
-                  <p>规则只勾选待清理副本，不会立即移动文件。</p>
-                </div>
-              </div>
               <div className="duplicate-selection__rule">
                 <label className="duplicate-selection__rule-choice">
                   <span className="field-label">保留规则</span>
@@ -629,18 +663,6 @@ export function DuplicatesWorkspace({
                   勾选待清理副本
                 </Button>
               </div>
-              <div className="duplicate-selection__footer">
-                <div>
-                  <strong>待清理 {selectedFiles.length} 个重复文件 · 预计随行 {selectedSidecars.length} 个附属文件</strong>
-                  <span>预计移入回收站 {formatBytes(selectedBytes)}。{selectionNote || '应用规则只会更新待清理勾选。'}</span>
-                </div>
-                <div className="duplicate-selection__actions">
-                  {selectedFiles.length > 0 ? <Button tone="quiet" disabled={trashing} onClick={() => { setSelectedPaths(new Set()); setSelectionNote('已清空勾选。'); }}>清空勾选</Button> : null}
-                  <Button tone="danger" disabled={selectedFiles.length === 0 || trashing} onClick={() => setConfirmTrash(true)}>
-                    <Trash2 size={16} />移入回收站
-                  </Button>
-                </div>
-              </div>
             </section>
           ) : null}
 
@@ -651,15 +673,15 @@ export function DuplicatesWorkspace({
               <span>本次扫描了 {result.scannedFiles} 个参与文件。</span>
             </div>
           ) : (
-            <div className="duplicate-groups">
-              <nav className="duplicate-pagination" aria-label="查重结果分页" ref={paginationRef} tabIndex={-1}>
+            <div className="duplicate-groups" ref={groupsRef}>
+              {pages > 1 ? <nav className="duplicate-pagination" aria-label="查重结果分页" ref={paginationRef} tabIndex={-1}>
                 <span aria-live="polite">第 {currentPage + 1} / {pages} 页 · 文件 {currentPage * pageSize + 1}–{Math.min((currentPage + 1) * pageSize, involved)} / {involved}</span>
                 <div className="maintenance-actions">
                   <Button tone="quiet" disabled={trashing || currentPage === 0} onClick={() => changePage(currentPage - 1)}>上一页重复结果</Button>
                   <Button tone="quiet" disabled={trashing || currentPage + 1 >= pages} onClick={() => changePage(currentPage + 1)}>下一页重复结果</Button>
                 </div>
-                <small>每页最多 100 个文件，同一重复组可能跨页；保留规则和待清理勾选作用于全部结果。</small>
-              </nav>
+                <small>每页最多 100 个文件，同一组可能跨页。规则和勾选作用于全部结果。</small>
+              </nav> : null}
               {visibleGroups.map(({ group, index, start, end }) => {
                 const exemplar = group.files[0];
                 const selectedCount = group.files.reduce((count, file) => count + Number(selectedPaths.has(file.path)), 0);
@@ -681,33 +703,41 @@ export function DuplicatesWorkspace({
                         </div>
                       </header>
                       <div className="duplicate-paths">
-                        {group.files.slice(start, end).map((file) => (
-                          <div className={`duplicate-paths__row ${selectedPaths.has(file.path) ? 'is-selected' : ''}`} key={file.path}>
-                            <label className="duplicate-paths__select" title={selectedPaths.has(file.path) ? `取消选择 ${file.name}` : `选择清理 ${file.name}`}>
-                              <input
-                                type="checkbox"
-                                aria-label={`选择清理 ${file.path}`}
-                                checked={selectedPaths.has(file.path)}
-                                disabled={trashing || (!selectedPaths.has(file.path) && selectedCount >= group.files.length - 1)}
-                                onChange={() => togglePath(file.path, group.files.map((candidate) => candidate.path))}
-                              />
-                            </label>
-                            <button type="button" className="duplicate-paths__identity" title={`预览 ${file.path}`} onClick={() => setPreview({ files: group.files, path: file.path })}>
-                              <strong>{file.name}</strong>
-                              <span>{file.path.slice(0, -file.name.length)}</span>
-                            </button>
-                            <span className={`duplicate-paths__sidecars ${file.possibleSidecars.length > 0 || file.sidecarCheckIncomplete ? 'is-uncertain' : file.sidecars.length > 0 ? 'has-sidecars' : ''}`} title={sidecarTitle(file)}>
-                              <Paperclip size={13} />{sidecarLabel(file)}
-                            </span>
-                            <div className="duplicate-paths__actions">
-                              <small>{file.extension || 'FILE'}</small>
-                              <IconButton label={`预览 ${file.name}`} onClick={() => setPreview({ files: group.files, path: file.path })}><Maximize2 size={15} /></IconButton>
-                              <IconButton label={copiedPath === file.path ? `已复制 ${file.name} 路径` : `复制 ${file.name} 路径`} onClick={() => void copyFilePath(file.path)}>{copiedPath === file.path ? <Check size={15} /> : <Copy size={15} />}</IconButton>
-                              <IconButton label={`在文件管理器中显示 ${file.name}`} onClick={() => void showFileInFolder(file.path)}><FolderSearch size={15} /></IconButton>
-                              <IconButton label={`用默认应用打开 ${file.name}`} onClick={() => void openFile(file.path)}><SquareArrowOutUpRight size={15} /></IconButton>
+                        {group.files.slice(start, end).map((file) => {
+                          const selected = selectedPaths.has(file.path);
+                          const keeper = !selected && selectedCount === group.files.length - 1;
+                          return (
+                            <div className={`duplicate-paths__row ${selected ? 'is-selected' : ''}`} key={file.path}>
+                              <label className="duplicate-paths__select" title={keeper ? '每组至少保留一份。先取消勾选其他副本，再调整保留项。' : selected ? `取消选择 ${file.name}` : `选择清理 ${file.name}`}>
+                                <input
+                                  type="checkbox"
+                                  aria-label={`选择清理 ${file.path}`}
+                                  checked={selected}
+                                  disabled={trashing || keeper}
+                                  onChange={() => togglePath(file.path, group.files.map((candidate) => candidate.path))}
+                                />
+                              </label>
+                              <button type="button" className="duplicate-paths__identity" title={`预览 ${file.path}`} onClick={() => setPreview({ files: group.files, path: file.path })}>
+                                <strong>{file.name}</strong>
+                                <span><bdi dir="ltr">{containingDirectory(result.root, file)}</bdi></span>
+                              </button>
+                              <div className="duplicate-paths__modified">
+                                {selectedCount > 0 ? <strong>{selected ? '待清理' : '保留'}</strong> : null}
+                                <span title="文件修改时间">{formatDate(file.mtimeMs)}</span>
+                              </div>
+                              <span className={`duplicate-paths__sidecars ${file.possibleSidecars.length > 0 || file.sidecarCheckIncomplete ? 'is-uncertain' : file.sidecars.length > 0 ? 'has-sidecars' : ''}`} title={sidecarTitle(file)}>
+                                <Paperclip size={13} />{sidecarLabel(file)}
+                              </span>
+                              <div className="duplicate-paths__actions">
+                                <small>{file.extension || 'FILE'}</small>
+                                <IconButton label={`预览 ${file.name}`} onClick={() => setPreview({ files: group.files, path: file.path })}><Maximize2 size={15} /></IconButton>
+                                <IconButton label={copiedPath === file.path ? `已复制 ${file.name} 路径` : `复制 ${file.name} 路径`} onClick={() => void copyFilePath(file.path)}>{copiedPath === file.path ? <Check size={15} /> : <Copy size={15} />}</IconButton>
+                                <IconButton label={`在文件管理器中显示 ${file.name}`} onClick={() => void showFileInFolder(file.path)}><FolderSearch size={15} /></IconButton>
+                                <IconButton label={`用默认应用打开 ${file.name}`} onClick={() => void openFile(file.path)}><SquareArrowOutUpRight size={15} /></IconButton>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   </article>
@@ -727,8 +757,22 @@ export function DuplicatesWorkspace({
               ))}
             </details>
           ) : null}
+          {groups.length > 0 ? (
+            <footer className="duplicate-selection__footer">
+              <div role="status">
+                <strong>待清理 {selectedFiles.length} 个重复文件 · 预计随行 {selectedSidecars.length} 个附属文件</strong>
+                <span>预计移入回收站 {formatBytes(selectedBytes)}。{selectedElsewhere > 0 ? `含其他页的 ${selectedElsewhere} 个重复文件。` : ''}{selectionNote || '每组至少保留一份，核对后再确认清理。'}</span>
+              </div>
+              <div className="duplicate-selection__actions">
+                {selectedFiles.length > 0 ? <Button tone="quiet" disabled={trashing} onClick={() => { setSelectedPaths(new Set()); setSelectionNote('已清空勾选。'); }}>清空勾选</Button> : null}
+                <Button tone="danger" disabled={selectedFiles.length === 0 || trashing} onClick={() => setConfirmTrash(true)}>
+                  <Trash2 size={16} />移入回收站
+                </Button>
+              </div>
+            </footer>
+          ) : null}
         </div>
-      )}
+      ) : null}
       {preview ? <MediaPreview files={preview.files} initialPath={preview.path} onClose={() => setPreview(null)} /> : null}
       {confirmTrash ? (
         <ConfirmationModal labelledBy="duplicates-trash-title" busy={trashing} onCancel={() => setConfirmTrash(false)}>
@@ -737,6 +781,7 @@ export function DuplicatesWorkspace({
             <span className="eyebrow">清理确认</span>
             <h2 id="duplicates-trash-title">将 {selectedFiles.length} 个重复文件及 {selectedSidecars.length} 个附属文件移入回收站？</h2>
             <ConfirmationHint />
+            {!trashing && selectedElsewhere > 0 ? <Notice tone="warning">包含其他页勾选的 {selectedElsewhere} 个重复文件，请核对完整路径。</Notice> : null}
             <p hidden={trashing}>预计移动 {formatBytes(selectedBytes)}。每组保留的文件会在操作前重新核对，所选文件也会再次逐块比较。清空系统回收站前，磁盘空间不会立即释放。</p>
             <p hidden={trashing}>能够唯一归属的附属文件会随主体移动。移动前重新核对其归属和文件身份；归属不明确的附属文件留在原处。</p>
             {selectedWithUncertainSidecars.length > 0 ? <p hidden={trashing} className="duplicate-trash-dialog__warning">所选文件中有 {selectedWithUncertainSidecars.length} 个附属状态待确认。归属不明的附属文件留在原处，明确归属的附属文件仍会随主体移动；若目录无法重新核对，主体也不会移动。</p> : null}

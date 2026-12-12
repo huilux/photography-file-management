@@ -63,8 +63,10 @@ test('result pagination bounds file rows even within a huge group and keeps cros
   await act(async () => button('下一页重复结果').click());
   expect(document.querySelectorAll('.duplicate-paths__row')).toHaveLength(5);
   expect(button('下一页重复结果').disabled).toBe(true);
+  expect(document.querySelector('.duplicate-selection__footer')?.textContent).toContain('含其他页的 2 个重复文件');
   await act(async () => button('移入回收站').click());
   const confirmation = document.querySelector('[role="dialog"]')!;
+  expect(confirmation.textContent).toContain('其他页勾选的 2 个重复文件');
   expect(confirmation.textContent).toContain(result.groups[0].files[0].path);
   expect(confirmation.querySelectorAll('.is-kept,.is-trashed')).toHaveLength(100);
   expect(document.activeElement).toBe(button('返回检查'));
@@ -75,6 +77,66 @@ test('result pagination bounds file rows even within a huge group and keeps cros
   await act(async () => button('确认移入回收站').click());
   expect(trashDuplicates).toHaveBeenCalledWith(expect.objectContaining({ paths: [result.groups[0].files[0].path, result.groups[0].files[100].path] }));
   expect(document.querySelector('.duplicate-pagination')).toBeNull();
+});
+
+test('查重范围可收起和展开，单纯查看配置不重扫或重置勾选', async () => {
+  const { result, trashDuplicates } = await renderPagedResult([2]);
+  const scope = document.querySelector<HTMLElement>('#duplicate-scope')!;
+  expect(scope.hidden).toBe(true);
+  const path = result.groups[0].files[0].path;
+  const selected = document.querySelector<HTMLInputElement>(`[aria-label="选择清理 ${path}"]`)!;
+  await act(async () => selected.click());
+  expect([...document.querySelectorAll('.duplicate-paths__modified strong')].map(node => node.textContent)).toEqual(['待清理', '保留']);
+  await act(async () => button('展开扫描范围').click());
+  expect(scope.hidden).toBe(false);
+  await act(async () => button('收起扫描范围').click());
+  expect(scope.hidden).toBe(true);
+  expect(selected.checked).toBe(true);
+  expect(window.photography.detectExtensions).toHaveBeenCalledOnce();
+  expect(window.photography.scanDuplicates).toHaveBeenCalledOnce();
+  expect(trashDuplicates).not.toHaveBeenCalled();
+});
+
+test('同名副本在结果行展示相对目录，悬停与清理确认显示完整路径', async () => {
+  const { result } = await renderPagedResult([2]);
+  const [first, second] = result.groups[0].files;
+  const subfolder = '中文归档/外拍/第一天/卡 A';
+  const files = [
+    { ...first, name: '照片.jpg', path: `${result.root}/${subfolder}/照片.jpg` },
+    { ...second, name: '照片.jpg', path: `${result.root}/照片.jpg` },
+  ];
+  vi.mocked(window.photography.scanDuplicates).mockResolvedValueOnce({
+    ...result, groups: [{ ...result.groups[0], files }],
+  });
+  await act(async () => button('开始扫描').click());
+  const labels = [...document.querySelectorAll<HTMLButtonElement>('.duplicate-paths__identity')];
+  expect(labels.map(button => button.querySelector('span')?.textContent)).toEqual([`./${subfolder}/`, './']);
+  expect(labels[0].title).toContain(files[0].path);
+  await act(async () => document.querySelector<HTMLInputElement>('.duplicate-paths input')!.click());
+  await act(async () => button('移入回收站').click());
+  expect(document.querySelector('.is-trashed code')?.textContent).toBe(files[0].path);
+  expect(document.querySelector('.is-kept code')?.textContent).toBe(files[1].path);
+});
+
+test('改变查重后缀范围清空旧结果，批量勾选不包含无后缀文件', async () => {
+  const { trashDuplicates } = await renderPagedResult([2]);
+  await act(async () => document.querySelector<HTMLInputElement>('.duplicate-paths input')!.click());
+  await act(async () => button('展开扫描范围').click());
+  vi.mocked(window.photography.detectExtensions).mockResolvedValueOnce({
+    extensions: [{ extension: 'JPG', count: 2 }, { extension: 'RAW', count: 3 }, { extension: '（无后缀）', count: 1 }],
+    warnings: [],
+  });
+  await act(async () => button('重新统计后缀').click());
+  expect(document.querySelector('.duplicates-results')).toBeNull();
+  await act(async () => button('全选后缀').click());
+  expect(document.querySelector('.matching-controls')?.textContent).toContain('2 种后缀 · 5 个文件');
+  await act(async () => button('清空后缀').click());
+  expect(button('开始扫描').disabled).toBe(true);
+  await act(async () => button('全选后缀').click());
+  await act(async () => button('开始扫描').click());
+  expect(window.photography.scanDuplicates).toHaveBeenLastCalledWith(expect.objectContaining({ extensions: ['JPG', 'RAW'] }));
+  expect(button('移入回收站').disabled).toBe(true);
+  expect(trashDuplicates).not.toHaveBeenCalled();
 });
 
 test('keep rules cover all pages, preserve a copy across page boundaries, and sorting resets pagination', async () => {
