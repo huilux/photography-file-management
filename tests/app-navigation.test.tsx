@@ -107,3 +107,24 @@ test('modal viewers prevent background workspace shortcuts until closed', async 
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', altKey: true })));
   expect(document.querySelector('.workspace-heading h1')?.textContent).toBe('素材浏览');
 });
+
+test('在当前工作区打开速查，隔离背景快捷键并把焦点还给入口', async () => {
+  await act(async () => root.render(<App />));
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="快捷键速查"]')!;
+  const press = (key: string, altKey = false) => act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, altKey, cancelable: true }));
+  });
+  trigger.focus();
+  await press('F1');
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]')!;
+  expect(dialog.textContent).toContain('Alt+6');
+  expect(dialog.textContent).toContain('F9');
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  await press('2', true);
+  expect(window.photography.updatePreferences).not.toHaveBeenCalled();
+  await press('Escape');
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  await press('2', true);
+  expect(document.querySelector('.nav-item[aria-current="page"]')?.textContent).toBe('素材浏览');
+});

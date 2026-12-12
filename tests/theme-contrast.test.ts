@@ -86,7 +86,10 @@ function contrastRatio(a: Rgb, b: Rgb): number {
 const cssFiles = ['styles.css', 'workbench.css'] as const;
 
 describe.each(cssFiles)('%s theme tokens and contrast', (fileName) => {
-  const css = fs.readFileSync(path.join(process.cwd(), 'src/renderer', fileName), 'utf8');
+  // Exercise the base stylesheet and the production cascade, including workspace overrides.
+  const css = cssFiles.slice(0, cssFiles.indexOf(fileName) + 1)
+    .map(file => fs.readFileSync(path.join(process.cwd(), 'src/renderer', file), 'utf8'))
+    .join('\n');
   const dark = parseBlock(css, ':root');
   const light = new Map([...dark, ...parseBlock(css, ":root[data-theme='light']")]);
 
