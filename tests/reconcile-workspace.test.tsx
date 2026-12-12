@@ -317,6 +317,7 @@ test('预览显示第九项以后的 ISO，并提供选择应用入口', async (
   await act(async () => document.querySelector('.diff-file button, button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
   expect(document.querySelector('.preview-inspector [aria-label="拍摄参数"]')?.textContent).toContain('ISO');
   expect(document.querySelector('.preview-inspector [aria-label="拍摄参数"]')?.textContent).toContain('1600');
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!);
   expect(document.querySelector('button[aria-label="选择打开应用"]')).not.toBeNull();
 });
 
@@ -387,6 +388,7 @@ test('目录偏好保存失败时仍显示已完成的对账结果', async () =>
 
 test('预览中选择应用并设为该后缀默认值，取消不打开应用', async () => {
   await act(async () => document.querySelector('button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择应用 看图软件"]')!);
   await click(document.querySelector<HTMLInputElement>('.open-with-remember input')!);
@@ -394,6 +396,7 @@ test('预览中选择应用并设为该后缀默认值，取消不打开应用',
   expect(window.photography.openWith).toHaveBeenCalledWith({ path: '/a/ONLY.JPG', applicationId: '/apps/viewer.desktop', remember: true });
   expect(document.querySelector('.open-with-overlay')).toBeNull();
   expect(document.querySelector('.preview-overlay')).not.toBeNull();
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
   await click(button('取消'));
   expect(window.photography.openWith).toHaveBeenCalledTimes(1);
@@ -404,6 +407,7 @@ test('双击冲突行的具体文件，预览和打开应用针对该文件', as
   const card = checkbox('选择 A 侧 CONFLICT.JPEG').closest('.diff-file-choice')!.querySelector('button')!;
   await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
   expect(window.photography.getMetadata).toHaveBeenCalledWith('/a/CONFLICT.JPEG', expect.any(String), false);
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
   expect(window.photography.listOpenApplications).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
 });
@@ -486,6 +490,7 @@ test('打开应用支持名称搜索和分类筛选，失败后可重试', async
     { id: '/apps/system.desktop', name: '系统工具', categories: ['System'] },
   ], defaultApplicationId: null });
   await act(async () => document.querySelector('button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
   const search = document.querySelector<HTMLInputElement>('input[aria-label="搜索应用"]');
   expect(search).not.toBeNull();

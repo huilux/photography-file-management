@@ -45,11 +45,13 @@ test('four arbitrary photos zoom and drag together, with independent rotation', 
   await click('旋转当前对比照片'); expect(styles()[0]).toContain('rotate(90deg)'); expect(styles()[1]).toContain('rotate(0deg)');
 });
 test('independent adjustment uses active panel; enabling sync copies its view preserving rotations', async () => {
-  await compare(); await click('同步缩放和平移：开');
+  await compare(); await click('同步缩放：开');
   const second = document.querySelectorAll('.photo-comparison__cell')[1];
   await act(async () => second.dispatchEvent(new Event('pointerdown', { bubbles: true })));
-  await click('放大对比照片'); expect(styles()[0]).toContain('scale(1)'); expect(styles()[1]).toContain('scale(1.12)');
-  await click('同步缩放和平移：关'); expect(new Set(styles()).size).toBe(1);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' })));
+  expect(styles()[0]).toContain('scale(1)'); expect(styles()[1]).toContain('scale(1.12)');
+  await click('同步缩放：关'); expect(new Set(styles()).size).toBe(1);
+  await click('适应窗口');
   await click('100%'); expect(window.photography.openOriginal).toHaveBeenCalledTimes(4);
   await click('适应窗口'); expect(window.photography.releaseOriginal).toHaveBeenCalledTimes(4);
 });
@@ -60,7 +62,7 @@ test('double-click switches fit/original across synced panes, independently when
   await act(async()=>canvases[1].dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
   expect(window.photography.openOriginal).toHaveBeenCalledTimes(4);
   expect(styles()[0]).toContain('rotate(90deg)');
-  await click('同步缩放和平移：开');
+  await click('同步缩放：开');
   await act(async()=>canvases[2].dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
   expect(document.querySelectorAll('.compare-preview__media--actual')).toHaveLength(3);
   expect(document.querySelectorAll('.compare-preview__media--fit')).toHaveLength(1);

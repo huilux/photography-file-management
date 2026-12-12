@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, PanelRightOpen, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, PanelRightOpen, RotateCw } from 'lucide-react';
 import type { FileDescriptor } from '../../shared/contracts';
 import { useFileMetadata } from '../lib/use-file-metadata';
 import { fileReadKey } from '../lib/metadata-file-info';
@@ -75,12 +75,16 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
       <span className="photo-comparison__current" aria-live="polite">当前 {active + 1} / {files.length}</span>
       <IconButton label="下一张对比照片" title="下一张对比照片（→）" disabled={active === files.length - 1} onClick={() => activate(activeRef.current + 1, true)}><ChevronRight size={17} /></IconButton>
     </div>
-    <Button tone="quiet" aria-pressed={sync} onClick={() => { if (!sync) change(activeRef.current, current => current, true); setSync(value => !value); }}>{sync ? '同步缩放和平移：开' : '同步缩放和平移：关'}</Button>
-    <Button tone="quiet" aria-pressed={views[active].mode === 'fit'} onClick={() => reset('fit')}>适应窗口</Button>
-    <Button tone="quiet" aria-pressed={views[active].mode === 'actual'} onClick={() => reset('actual')}>100%</Button>
-    <IconButton label="缩小对比照片" disabled={views[active].scale <= 0.25} onClick={() => change(activeRef.current, current => zoomAtPoint(current, zoomPreview(current.scale, -1)))}><ZoomOut size={17} /></IconButton>
-    <IconButton label="放大对比照片" disabled={views[active].scale >= 8} onClick={() => change(activeRef.current, current => zoomAtPoint(current, zoomPreview(current.scale, 1)))}><ZoomIn size={17} /></IconButton>
-    <IconButton label="旋转当前对比照片" onClick={rotate}><RotateCw size={17} /></IconButton>
+    <Button tone="quiet" aria-pressed={sync} onClick={() => { if (!sync) change(activeRef.current, current => current, true); setSync(value => !value); }}>{sync ? '同步缩放：开' : '同步缩放：关'}</Button>
+    <Button
+      tone="quiet"
+      aria-pressed={views[active].mode === 'actual'}
+      title={views[active].mode === 'actual' || Math.abs(views[active].scale - 1) > 0.001 ? '适应窗口（快捷键 0 / 双击）' : '100% 原图（快捷键 1 / 双击）'}
+      onClick={() => reset(views[active].mode === 'actual' || Math.abs(views[active].scale - 1) > 0.001 ? 'fit' : 'actual')}
+    >
+      {views[active].mode === 'actual' || Math.abs(views[active].scale - 1) > 0.001 ? '适应窗口' : '100%'}
+    </Button>
+    <IconButton label="旋转当前对比照片" title="旋转当前照片（R）" onClick={rotate}><RotateCw size={17} /></IconButton>
     <IconButton className="photo-comparison__metadata-toggle" label={showInspector ? '收起当前照片元数据' : '显示当前照片元数据'} aria-pressed={showInspector} onClick={() => setShowInspector(value => !value)}><PanelRightOpen size={17} /></IconButton>
   </>}>
     <div className="photo-comparison__hint">{files.length} 张照片 · {keyboardMode === 'vim' ? 'h/k 上一张 · j/l 下一张 · gg/G 首尾 · q 关闭' : '点击画面或用 ← → 选择当前照片'} · 滚轮缩放、拖动平移 · 旋转仅作用于当前照片 · RAW 使用内嵌图</div>

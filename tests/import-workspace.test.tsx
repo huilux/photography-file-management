@@ -923,8 +923,9 @@ describe('mounted-media import workspace', () => {
     });
     expect(document.querySelector('.file-preview__generic-layout')).not.toBeNull();
     expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('README.TXT');
-    expect(document.querySelector('.file-preview__generic-bar [aria-label="复制路径"]')).not.toBeNull();
-    expect(document.querySelector('.file-preview__generic-bar [aria-label="选择打开应用"]')).not.toBeNull();
+    await click(document.querySelector<HTMLButtonElement>('.file-preview__generic-bar [aria-label="更多操作"]')!);
+    expect(document.querySelector('.preview-actions-menu [aria-label="复制路径"]')).not.toBeNull();
+    expect(document.querySelector('.preview-actions-menu [aria-label="选择打开应用"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="上一项"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="下一项"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="关闭快速预览"]')).not.toBeNull();
@@ -1009,17 +1010,16 @@ describe('mounted-media import workspace', () => {
     const nextButton = dialog?.querySelector<HTMLButtonElement>('[aria-label="下一项"]');
     expect(previousButton?.disabled).toBe(true);
     expect(nextButton?.disabled).toBe(false);
-    expect([...dialog!.querySelectorAll<HTMLButtonElement>('.compare-preview__caption button')]
+    expect([...dialog!.querySelectorAll<HTMLButtonElement>('.single-file-preview__controls > button, .single-file-preview__controls > div > button')]
       .map((item) => item.getAttribute('aria-label') ?? item.textContent?.trim())).toEqual([
-      '显示元数据', '在文件管理器中显示', '复制路径', '用默认应用打开', '选择打开应用',
+      '显示元数据', '更多操作', '关闭快速预览',
     ]);
-    expect(dialog?.querySelector('.file-preview-dialog__header')?.contains(closeButton!)).toBe(true);
+    expect(dialog?.querySelector('.single-file-preview__bar')?.contains(closeButton!)).toBe(true);
     expect(dialog?.querySelector('aside[aria-label="元数据"]')).toBeNull();
     expect(dialog?.querySelector('[aria-label="显示元数据"]')).not.toBeNull();
     expect(getComputedStyle(dialog!.querySelector('.file-preview-dialog__body')!).padding).toBe('0px');
     expect(getComputedStyle(dialog!.querySelector('.compare-preview__canvas')!).padding).toBe('0px');
-    expect(dialog?.querySelector('[aria-label="选择打开应用"]')).not.toBeNull();
-    expect(dialog?.querySelector('[aria-label="复制路径"]')).not.toBeNull();
+    expect(dialog?.querySelector('[aria-label="更多操作"]')).not.toBeNull();
     expect(document.activeElement).toBe(closeButton);
     expect(background?.inert).toBe(true);
     expect(background?.getAttribute('aria-hidden')).toBe('true');
@@ -1032,7 +1032,7 @@ describe('mounted-media import workspace', () => {
     await act(async () => {
       dialog!.querySelector<HTMLElement>('[data-preview-focus-guard="start"]')!.focus();
     });
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('选择打开应用');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('播放视频');
 
     await click(nextButton!);
     expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('A/sub/stem.JPG');
@@ -1079,7 +1079,9 @@ describe('mounted-media import workspace', () => {
       card?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     });
     const rotateClockwise = () => click(document.querySelector<HTMLButtonElement>('[aria-label="顺时针旋转 90°"]')!);
-    const rotateCounterClockwise = () => click(document.querySelector<HTMLButtonElement>('[aria-label="逆时针旋转 90°"]')!);
+    const rotateCounterClockwise = () => act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'R', shiftKey: true, bubbles: true }));
+    });
 
     await rotateCounterClockwise();
     expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('rotate(270deg)');

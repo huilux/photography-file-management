@@ -242,3 +242,27 @@ test('对比选择条使用主进程支持的缩略图尺寸并能直接移除�
   expect(document.querySelectorAll('img.comparison-chip__thumbnail')).toHaveLength(1);
   expect(document.querySelector('.browser-comparison-tools')?.textContent).toContain('已选 1 / 4');
 });
+
+test('素材浏览默认网格，可切换单图视图复用查看器与胶片栏并保留目录树与检查器同步', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  expect(document.querySelector('[aria-label="网格视图"]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(document.querySelector('.browser-single-view')).toBeNull();
+  expect(document.querySelector('.thumbnail-size')).not.toBeNull();
+
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="单图视图"]')!.click());
+  expect(document.querySelector('.browser-single-view')).not.toBeNull();
+  expect(document.querySelector('.browser-single-view .single-file-preview')).not.toBeNull();
+  expect(document.querySelector('.browser-single-view .filmstrip')).not.toBeNull();
+  expect(document.querySelector('.browser-single-view .preview-inspector')).toBeNull();
+  expect(document.querySelector('#browser-folder-rail')).not.toBeNull();
+  expect(document.querySelector('.media-inspector__title strong')?.textContent).toBe('0.jpg');
+  expect(document.querySelector('.thumbnail-size')).toBeNull();
+
+  await act(async () => document.querySelector<HTMLButtonElement>('.browser-single-view [aria-label="下一项"]')!.click());
+  expect(document.querySelector('.media-inspector__title strong')?.textContent).toBe('1.jpg');
+  expect(document.querySelector('.browser-single-view .file-preview__position')?.textContent).toBe('2 / 2');
+
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="网格视图"]')!.click());
+  expect(document.querySelector('.browser-single-view')).toBeNull();
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('1.jpg');
+});

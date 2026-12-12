@@ -1,7 +1,6 @@
-import { AppWindow, Check, Copy, FolderSearch, SquareArrowOutUpRight } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { AppWindow, Check, Copy, FolderSearch, MoreHorizontal, SquareArrowOutUpRight } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { errorMessage } from '../lib/format';
-import { IconButton } from './Ui';
 
 export function PreviewFileActions({
   path,
@@ -12,34 +11,115 @@ export function PreviewFileActions({
   onError: (message: string) => void;
   onChooseApplication: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [copiedPath, setCopiedPath] = useState('');
-  useEffect(() => setCopiedPath(''), [path]);
-  return <div className="compare-preview__actions">
-    <IconButton label="在文件管理器中显示" onClick={() => {
-      onError('');
-      void window.photography.showInFolder(path).catch((error) => onError(`无法定位文件：${errorMessage(error)}`));
-    }}>
-      <FolderSearch size={17} />
-    </IconButton>
-    <IconButton label={copiedPath === path ? '已复制路径' : '复制路径'} onClick={() => {
-      onError('');
-      setCopiedPath('');
-      void window.photography.copyPath(path)
-        .then(() => setCopiedPath(path))
-        .catch((error) => onError(`复制路径失败：${errorMessage(error)}`));
-    }}>
-      {copiedPath === path ? <Check size={17} /> : <Copy size={17} />}
-    </IconButton>
-    <span className="compare-preview__action-divider" aria-hidden="true" />
-    <IconButton label="用默认应用打开" onClick={() => {
-      onError('');
-      void window.photography.openPath(path).then((error) => {
-        if (error) onError(error);
-      }).catch((error) => onError(errorMessage(error)));
-    }}>
-      <SquareArrowOutUpRight size={17} />
-    </IconButton>
-    <IconButton label="选择打开应用" onClick={onChooseApplication}><AppWindow size={17} /></IconButton>
-    <span className="visually-hidden" role="status">{copiedPath === path ? '文件路径已复制' : ''}</span>
-  </div>;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    setCopiedPath('');
+    setOpen(false);
+  }, [path]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="compare-preview__actions preview-actions-wrap">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="icon-button"
+        aria-label="更多操作"
+        title="更多文件操作"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <MoreHorizontal size={17} />
+      </button>
+      {open ? (
+        <div className="preview-actions-menu" role="menu" aria-label="文件操作">
+          <button
+            type="button"
+            role="menuitem"
+            aria-label="在文件管理器中显示"
+            onClick={() => {
+              setOpen(false);
+              onError('');
+              void window.photography.showInFolder(path).catch((error) => onError(`无法定位文件：${errorMessage(error)}`));
+            }}
+          >
+            <FolderSearch size={15} aria-hidden="true" />
+            <span>在文件管理器中显示</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            aria-label={copiedPath === path ? '已复制路径' : '复制路径'}
+            onClick={() => {
+              onError('');
+              setCopiedPath('');
+              void window.photography.copyPath(path)
+                .then(() => setCopiedPath(path))
+                .catch((error) => onError(`复制路径失败：${errorMessage(error)}`));
+            }}
+          >
+            {copiedPath === path ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+            <span>{copiedPath === path ? '已复制路径' : '复制路径'}</span>
+          </button>
+          <hr />
+          <button
+            type="button"
+            role="menuitem"
+            aria-label="用默认应用打开"
+            onClick={() => {
+              setOpen(false);
+              onError('');
+              void window.photography.openPath(path).then((error) => {
+                if (error) onError(error);
+              }).catch((error) => onError(errorMessage(error)));
+            }}
+          >
+            <SquareArrowOutUpRight size={15} aria-hidden="true" />
+            <span>用默认应用打开</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            aria-label="选择打开应用"
+            onClick={() => {
+              setOpen(false);
+              triggerRef.current?.focus();
+              onChooseApplication();
+            }}
+          >
+            <AppWindow size={15} aria-hidden="true" />
+            <span>选择打开应用…</span>
+          </button>
+        </div>
+      ) : null}
+      <span className="visually-hidden" role="status">{copiedPath === path ? '文件路径已复制' : ''}</span>
+    </div>
+  );
 }

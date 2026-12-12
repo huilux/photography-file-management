@@ -79,7 +79,7 @@ test('a second failure returns keyboard focus to retry and image loading never s
   retry = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '重试原图')!;
   expect(document.activeElement).toBe(retry);
   await act(async () => retry.click());
-  const zoom = document.querySelector<HTMLButtonElement>('button[aria-label="放大"]')!; zoom.focus();
+  const rotate = document.querySelector<HTMLButtonElement>('button[aria-label="顺时针旋转 90°"]')!; rotate.focus();
   await act(async () => document.querySelector<HTMLImageElement>(`img[src="${url}"]`)!.dispatchEvent(new Event('load')));
-  expect(document.activeElement).toBe(zoom);
+  expect(document.activeElement).toBe(rotate);
 });

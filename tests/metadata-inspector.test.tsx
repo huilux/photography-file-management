@@ -8,20 +8,41 @@ import type { FileDescriptor, PhotographyApi } from '../src/shared/contracts';
 let root: Root;
 afterEach(async () => { await act(async () => root.unmount()); document.body.replaceChildren(); });
 
-test('共用预览突出快门光圈ISO，缺失参数明确标记且概要不重复', async () => {
+test('共用预览突出焦距快门光圈ISO，缺失参数明确标记且概要不重复', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   root=createRoot(document.body.appendChild(document.createElement('div')));
   const file={path:'/photo.jpg',name:'photo.jpg',kind:'image',extension:'JPG',size:10,mtimeMs:1} as FileDescriptor;
-  const summary=[{group:'拍摄',label:'快门',value:'1/250 s'},{group:'拍摄',label:'光圈',value:'F5.6'}];
+  const summary=[
+    {group:'拍摄',label:'焦距',value:'50.0 mm'},
+    {group:'拍摄',label:'等效焦距',value:'75.0 mm'},
+    {group:'拍摄',label:'快门',value:'1/250 s'},
+    {group:'拍摄',label:'光圈',value:'F5.6'},
+  ];
   await act(async()=>root.render(<MetadataInspector file={file} onClose={vi.fn()} metadata={{path:file.path,source:'exiv2',summary,fields:summary}} />));
   const exposure=document.querySelector('[aria-label="拍摄参数"]');
+  expect(exposure?.textContent).toContain('焦距50.0 mm');
   expect(exposure?.textContent).toContain('1/250 s');
   expect(exposure?.textContent).toContain('F5.6');
   expect(exposure?.textContent).toContain('ISO—');
+  expect(exposure?.querySelector('dd[title*="等效 75.0 mm"]')).not.toBeNull();
+  expect(document.querySelector('.metadata-fields')?.textContent).not.toContain('50.0 mm');
   expect(document.querySelector('.metadata-fields')?.textContent).not.toContain('1/250 s');
+  expect(document.querySelector('.metadata-fields')?.textContent).toContain('75.0 mm');
   await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="全部元数据"]')!.click());
   expect(document.querySelector('[aria-label="拍摄参数"]')).not.toBeNull();
+  expect(document.querySelector('.metadata-fields')?.textContent).toContain('50.0 mm');
   expect(document.querySelector('.metadata-fields')?.textContent).toContain('1/250 s');
+});
+
+test('缺失焦距时回退突出等效焦距', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  root=createRoot(document.body.appendChild(document.createElement('div')));
+  const file={path:'/equiv.jpg',name:'equiv.jpg',kind:'image',extension:'JPG',size:10,mtimeMs:1} as FileDescriptor;
+  const summary=[{group:'拍摄',label:'等效焦距',value:'35 mm'}];
+  await act(async()=>root.render(<MetadataInspector file={file} onClose={vi.fn()} metadata={{path:file.path,source:'exiv2',summary,fields:summary}} />));
+  const exposure=document.querySelector('[aria-label="拍摄参数"]');
+  expect(exposure?.textContent).toContain('等效焦距35 mm');
+  expect(document.querySelector('.metadata-fields')?.textContent).not.toContain('35 mm');
 });
 
 test('收起检查器仍显示参数并标记降级结果，换到缺失参数或视频不残留旧值', async () => {

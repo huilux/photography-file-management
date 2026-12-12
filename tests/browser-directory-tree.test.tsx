@@ -281,7 +281,45 @@ test('父目录本层为零时明确范围，不能当成后代总数或整个�
   expect(count.textContent).toBe('0');
   expect(count.getAttribute('title')).toContain('不含子文件夹');
   expect(document.querySelector('[role="treeitem"][aria-label="child"] > .folder-row [data-tree-count="files"]')?.textContent).toBe('4');
-  expect(document.querySelector('.browser-tree-hint')?.textContent).toContain('仅统计本层');
+  expect(document.querySelector('.folder-rail__toolbar strong')?.getAttribute('title')).toContain('仅统计本层');
+});
+
+test('目录树工具栏支持筛选已加载文件夹、定位当前目录与全部折叠，且不主动递归读取磁盘', async () => {
+  vi.mocked(window.photography.listDirectory).mockImplementation(async (dir) => {
+    if (dir === '/photos/a') return listing('/photos/a', ['alpha-leaf'], 1);
+    return listing(dir, [], 0);
+  });
+  await act(async () => render('/photos', listing('/photos', ['a', 'b'], 2)));
+  await click('展开文件夹 a');
+  expect(document.querySelector('[aria-label="打开文件夹 alpha-leaf"]')).not.toBeNull();
+  const readsBeforeFilter = vi.mocked(window.photography.listDirectory).mock.calls.length;
+
+  await click('筛选文件夹');
+  const filterInput = document.querySelector<HTMLInputElement>('[aria-label="筛选文件夹"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filterInput, 'alpha');
+    filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(vi.mocked(window.photography.listDirectory)).toHaveBeenCalledTimes(readsBeforeFilter);
+  expect(document.querySelector('[aria-label="打开文件夹 alpha-leaf"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="打开文件夹 b"]')).toBeNull();
+
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(filterInput, '不存在');
+    filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(document.querySelector('.browser-tree-empty')?.textContent).toContain('没有匹配的文件夹');
+  await click('清除文件夹筛选');
+  expect(document.querySelector('[aria-label="打开文件夹 b"]')).not.toBeNull();
+
+  await click('全部折叠');
+  expect(document.querySelector('[aria-label="打开文件夹 alpha-leaf"]')).toBeNull();
+
+  await act(async () => render('/photos', listing('/photos/a/alpha-leaf', [], 3)));
+  await click('全部折叠');
+  expect(document.querySelector('[aria-label="打开文件夹 alpha-leaf"]')).toBeNull();
+  await click('定位当前文件夹');
+  expect(document.querySelector('[aria-label="打开文件夹 alpha-leaf"]')).not.toBeNull();
 });
 
 test('没有子目录时，空箭头占位也属于可单击进入的整行', async () => {

@@ -21,6 +21,10 @@ async function click(label: string) {
   expect(element).not.toBeNull();
   await act(async () => { element!.focus(); element!.click(); });
 }
+async function clickMoreAction(label: string) {
+  if (!document.querySelector('.preview-actions-menu')) await click('更多操作');
+  await click(label);
+}
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   onClose.mockClear();
@@ -56,9 +60,9 @@ test('紧凑预览缩放、旋转、切换和文件操作针对当前文件', as
   await click('显示元数据');
   await click('全部元数据');
   expect(document.querySelector('.preview-inspector .metadata-list')?.textContent).toContain('Camera');
-  await click('复制路径');
+  await clickMoreAction('复制路径');
   expect(window.photography.copyPath).toHaveBeenCalledWith(files[1].path);
-  await click('用默认应用打开');
+  await clickMoreAction('用默认应用打开');
   expect(document.body.textContent).toContain('无法打开');
 });
 
@@ -88,7 +92,7 @@ test('滚轮的行单位与像素单位等价，到达缩放边界后不继续�
   const canvas = document.querySelector('.compare-preview__canvas')!;
   await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -6.25, deltaMode: 1, bubbles: true })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
-  for (let i = 0; i < 30; i++) await click('放大');
+  for (let i = 0; i < 30; i++) await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' })));
   const before = document.querySelector('.compare-preview__media')?.getAttribute('style');
   await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, clientX: 100, bubbles: true })));
   expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toBe(before);
@@ -107,21 +111,18 @@ test('失去指针捕获后停止拖动，不会继续跟随鼠标移动', async
   expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toBe(before);
 });
 
-test('图片可用按钮和加减键缩放，达到边界时禁用对应按钮', async () => {
-  await click('放大');
-  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
-  await click('缩小');
-  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+test('图片可用加减键缩放并受限于 25%～800%，单按钮可在 100% 与适应窗口间切换', async () => {
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '-' })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
-  for (let i = 0; i < 30; i++) await click('放大');
-  expect(document.querySelector<HTMLButtonElement>('button[aria-label="放大"]')?.disabled).toBe(true);
+  for (let i = 0; i < 30; i++) await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('800%');
-  for (let i = 0; i < 40; i++) await click('缩小');
-  expect(document.querySelector<HTMLButtonElement>('button[aria-label="缩小"]')?.disabled).toBe(true);
+  for (let i = 0; i < 40; i++) await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '-' })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('25%');
+  const fitToggle = [...document.querySelectorAll<HTMLButtonElement>('.single-file-preview__zoom-controls button')].find(b => b.textContent === '适应窗口')!;
+  await act(async () => fitToggle.click());
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
 });
 
 test('组合键及正在编辑的控件不会旋转图片、缩放或切换素材', async () => {
@@ -135,10 +136,15 @@ test('组合键及正在编辑的控件不会旋转图片、缩放或切换素�
   expect(document.querySelector('.file-preview__identity code')?.textContent).toBe(files[0].path);
 });
 
-test('复制路径给出成功反馈，切换文件后恢复按钮状态', async () => {
-  await click('复制路径');
+test('复制路径给出成功反馈，Esc 只收起更多菜单不关闭预览，切换文件后恢复状态', async () => {
+  await clickMoreAction('复制路径');
   expect(document.querySelector('button[aria-label="已复制路径"]')).not.toBeNull();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('.preview-actions-menu')).toBeNull();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('更多操作');
   await click('下一项');
+  await click('更多操作');
   expect(document.querySelector('button[aria-label="复制路径"]')).not.toBeNull();
 });
 
@@ -148,7 +154,7 @@ test('双击在适应与原图之间切换，旋转保留缩放，收起检查�
   const canvas=document.querySelector('.compare-preview__canvas')!;
   await act(async()=>canvas.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
   expect(window.photography.openOriginal).toHaveBeenCalled();
-  await click('放大');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' })));
   await click('顺时针旋转 90°');
   expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toContain('scale(1.12)');
   expect(document.querySelector('.compare-preview__media')?.className).toContain('--actual');
@@ -187,22 +193,22 @@ test.each([{ remaining: [] }, { remaining: [files[1]] }])('当前文件离开列
 
 test('复制路径或定位文件失败时在预览里显示原因', async () => {
   vi.mocked(window.photography.copyPath).mockRejectedValueOnce(new Error('剪贴板不可用'));
-  await click('复制路径');
+  await clickMoreAction('复制路径');
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('复制路径失败：剪贴板不可用');
   window.photography.showInFolder = vi.fn().mockRejectedValueOnce(new Error('文件已经移走'));
-  await click('在文件管理器中显示');
+  await clickMoreAction('在文件管理器中显示');
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('无法定位文件：文件已经移走');
 });
 
 test('应用选择弹层的快捷键不会切换文件或关闭底层预览', async () => {
-  await click('选择打开应用');
+  await clickMoreAction('选择打开应用');
   expect(document.activeElement?.getAttribute('aria-label')).toBe('搜索应用');
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' })));
   expect(document.querySelector('.file-preview__identity code')?.textContent).toBe('/media/0.jpg');
   await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(document.querySelector('.open-with-overlay')).toBeNull();
   expect(onClose).not.toHaveBeenCalled();
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('选择打开应用');
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('更多操作');
 });
 
 test('右侧元数据栏可收起，再展开时保留完整内容', async () => {

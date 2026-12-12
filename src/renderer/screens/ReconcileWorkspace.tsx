@@ -8,7 +8,6 @@ import {
   Columns2,
   Copy,
   Link2,
-  Maximize2,
   PanelRightOpen,
   RefreshCw,
   Search,
@@ -459,12 +458,13 @@ function ComparePreview({
             <Link2 size={16} />
             {synchronized ? '缩放已同步' : '独立查看'}
           </Button>
-          <Button tone="quiet" aria-pressed={views.A.mode === 'fit' && views.B.mode === 'fit'} onClick={() => resetViews('fit')} title="快捷键 0">
-            <Maximize2 size={16} />
-            适应窗口
-          </Button>
-          <Button tone="quiet" aria-pressed={views.A.mode === 'actual' && views.B.mode === 'actual'} onClick={() => resetViews('actual')} title="快捷键 1">
-            100%
+          <Button
+            tone="quiet"
+            aria-pressed={views.A.mode === 'actual' && views.B.mode === 'actual'}
+            onClick={() => resetViews(views.A.mode === 'actual' || views.B.mode === 'actual' || Math.abs(views.A.scale - 1) > 0.001 || Math.abs(views.B.scale - 1) > 0.001 ? 'fit' : 'actual')}
+            title={views.A.mode === 'actual' || views.B.mode === 'actual' ? '适应窗口（快捷键 0 / 双击）' : '100% 原图（快捷键 1 / 双击）'}
+          >
+            {views.A.mode === 'actual' || views.B.mode === 'actual' || Math.abs(views.A.scale - 1) > 0.001 || Math.abs(views.B.scale - 1) > 0.001 ? '适应窗口' : '100%'}
           </Button>
           <IconButton className="reconcile-preview__metadata-toggle" label={showInspector ? '收起元数据' : '显示元数据'} aria-expanded={showInspector} onClick={() => setShowInspector((value) => !value)}><PanelRightOpen size={18} /></IconButton>
         </div>

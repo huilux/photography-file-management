@@ -12,7 +12,7 @@ import { useKeyboardMode, useNavigationKey, useTrashKey } from '../lib/keyboard-
 import { isTopViewer } from './ViewerDialog';
 import type { MetadataViewMode } from './MetadataFields';
 
-/** The single-file preview shell shared by import, browsing, and duplicate results. */
+/** The single-file preview shell shared by import, browsing, classification, and duplicate results. */
 export function FilePreviewDialog({
   file,
   index,
@@ -145,25 +145,47 @@ export function FilePreviewDialog({
     {details}
     <span className="file-preview__stat">{formatDate(observedFile.mtimeMs)}</span>
   </div>;
+  const headerLeft = <>{navigation}{identity}</>;
+  const trashTitle = keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）';
+  const closeTitle = keyboardMode === 'vim' ? '关闭预览（q / Esc）' : '关闭预览（Esc）';
 
-  return <div ref={dialogRef} className={`file-preview-dialog ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览">
+  return <div ref={dialogRef} className={`file-preview-dialog file-preview-dialog--unified ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览">
     <span tabIndex={0} aria-hidden="true" data-preview-focus-guard="start" onFocus={() => focusBoundary(true)} />
-    <header className="file-preview-dialog__header">
-      {navigation}{identity}{toolbarAction}
-      {onRequestTrash ? <IconButton label="移入回收站" title={keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）'} disabled={suspended} onClick={onRequestTrash}><Trash2 size={17} /></IconButton> : null}
-      <IconButton label="关闭快速预览" title={keyboardMode === 'vim' ? '关闭预览（q / Esc）' : '关闭预览（Esc）'} onClick={onClose}><X size={19} /></IconButton>
-    </header>
     <div className="file-preview-dialog__body">
-      {suspended ? <div className="inline-empty" role="status">正在移入回收站…</div> : canPreview ? (
-        <SingleFilePreview key={file.path} file={file} compact onMetadataRead={receiveMetadata} metadataMode={metadataMode} onMetadataModeChange={setMetadataMode} />
+      {!suspended && canPreview ? (
+        <SingleFilePreview
+          key={file.path}
+          file={file}
+          compact
+          headerLeft={headerLeft}
+          headerActions={toolbarAction}
+          onRequestTrash={onRequestTrash}
+          trashTitle={trashTitle}
+          trashDisabled={suspended}
+          onClose={onClose}
+          closeTitle={closeTitle}
+          onMetadataRead={receiveMetadata}
+          metadataMode={metadataMode}
+          onMetadataModeChange={setMetadataMode}
+        />
       ) : (
         <div className="file-preview__generic-layout">
-          <header className="file-preview__generic-bar">
-            <PreviewFileActions path={file.path} onError={setOpenError} onChooseApplication={() => setChooseApplication(true)} />
+          <header className="single-file-preview__bar file-preview__generic-bar">
+            <div className="single-file-preview__bar-left">{headerLeft}</div>
+            <div className="single-file-preview__controls">
+              {toolbarAction}
+              {!suspended ? <PreviewFileActions path={file.path} onError={setOpenError} onChooseApplication={() => setChooseApplication(true)} /> : null}
+              {onRequestTrash ? <IconButton label="移入回收站" title={trashTitle} disabled={suspended} onClick={onRequestTrash}><Trash2 size={17} /></IconButton> : null}
+              <IconButton label="关闭快速预览" title={closeTitle} onClick={onClose}><X size={19} /></IconButton>
+            </div>
           </header>
-          <div className="file-preview__paper is-generic"><div className="file-preview__generic">
-            <File size={68} strokeWidth={1.2} /><strong>{file.extension || '无后缀'}</strong><span>此格式使用通用文件预览</span>
-          </div></div>
+          {suspended ? (
+            <div className="inline-empty" role="status">正在移入回收站…</div>
+          ) : (
+            <div className="file-preview__paper is-generic"><div className="file-preview__generic">
+              <File size={68} strokeWidth={1.2} /><strong>{file.extension || '无后缀'}</strong><span>此格式使用通用文件预览</span>
+            </div></div>
+          )}
           {openError ? <div className="preview-open-error" role="alert"><Notice tone="danger">{openError}</Notice></div> : null}
           {chooseApplication ? <OpenWithDialog path={file.path} onClose={() => setChooseApplication(false)} /> : null}
         </div>

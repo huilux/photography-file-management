@@ -22,7 +22,9 @@ import {
   FolderOpen,
   FolderSearch,
   Home,
+  Image as ImageIcon,
   Images,
+  LayoutGrid,
   Maximize2,
   Paperclip,
   RefreshCw,
@@ -56,7 +58,9 @@ import type {
 import { Thumbnail } from '../components/Thumbnail';
 import { BrowserDirectoryTree } from '../components/BrowserDirectoryTree';
 import { VirtualMediaGrid } from '../components/VirtualMediaGrid';
-import { useKeyboardMode, useTrashKey } from '../lib/keyboard-mode';
+import { VirtualFilmstrip } from '../components/VirtualFilmstrip';
+import { SingleFilePreview } from '../components/SingleFilePreview';
+import { useKeyboardMode, useNavigationKey, useTrashKey } from '../lib/keyboard-mode';
 import { BrowserTrashDialog } from '../components/BrowserTrashDialog';
 import { TaskReportAction } from '../components/TaskReportDialog';
 import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
@@ -171,6 +175,7 @@ export function BrowserWorkspace({
     total: number;
   } | null>(null);
   const [thumbSize, setThumbSize] = useState(184);
+  const [viewMode, setViewMode] = useState<'grid' | 'single'>('grid');
   const [previewPath, setPreviewPath] = useState('');
   const [trashTarget, setTrashTarget] = useState<FileDescriptor[] | null>(null);
   const [multiMode, setMultiMode] = useState(false);
@@ -221,6 +226,7 @@ export function BrowserWorkspace({
   const [copiedPath, setCopiedPath] = useState('');
   const [history, setHistory] = useState<{ entries: string[]; index: number }>({ entries: [], index: 0 });
   const keyboardMode = useKeyboardMode();
+  const navigationKey = useNavigationKey();
   const gridRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const metadataInputRef = useRef<HTMLInputElement>(null);
@@ -940,7 +946,16 @@ export function BrowserWorkspace({
 
   const currentDirectory = listing?.directory ?? root;
   const directoryName = currentDirectory.split('/').filter(Boolean).at(-1) || '/';
-  const viewTools = <div className="browser-view-tools"><Button tone="quiet" aria-pressed={multiMode} onClick={() => { if (multiMode) exitMultiMode(); else { setMultiMode(true); setCompareMode(false); } }}>{multiMode ? '结束多选' : '多选素材'}</Button><Button tone="quiet" aria-pressed={compareMode} onClick={() => { exitMultiMode(); setCompareMode(value => !value); }}><Columns2 size={15} />{compareMode ? '结束挑选照片' : '挑选照片对比'}</Button><IconButton label="延时素材体检" disabled={!listing || loading} onClick={() => setShowTimelapseAudit(true)}><Film size={17} /></IconButton></div>;
+  const singleViewActive = viewMode === 'single' && !multiMode && !compareMode;
+  const selectedIndex = visibleFiles.findIndex(file => file.path === selectedPath);
+  const currentSingleFile = selectedIndex >= 0 ? visibleFiles[selectedIndex] : visibleFiles[0];
+  const currentSingleIndex = currentSingleFile ? visibleFiles.findIndex(file => file.path === currentSingleFile.path) : -1;
+  const moveSingle = (delta: number) => {
+    if (!visibleFiles.length || currentSingleIndex < 0) return;
+    const next = visibleFiles[Math.max(0, Math.min(visibleFiles.length - 1, currentSingleIndex + delta))];
+    if (next) setSelectedPath(next.path);
+  };
+  const viewTools = <div className="browser-view-tools"><Button tone="quiet" aria-pressed={multiMode} onClick={() => { if (multiMode) exitMultiMode(); else { setViewMode('grid'); setMultiMode(true); setCompareMode(false); } }}>{multiMode ? '结束多选' : '多选素材'}</Button><Button tone="quiet" aria-pressed={compareMode} onClick={() => { setViewMode('grid'); exitMultiMode(); setCompareMode(value => !value); }}><Columns2 size={15} />{compareMode ? '结束挑选照片' : '挑选照片对比'}</Button><IconButton label="延时素材体检" disabled={!listing || loading} onClick={() => setShowTimelapseAudit(true)}><Film size={17} /></IconButton></div>;
   const clearFilters = () => { setSearch(''); setKindFilter('all'); setMetadataQuery(''); searchInputRef.current?.focus(); };
   const hasFilters = Boolean(search.trim() || kindFilter !== 'all' || metadataQuery.trim());
 
@@ -991,10 +1006,20 @@ export function BrowserWorkspace({
           >
             {sortDirection === 'asc' ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
           </IconButton>
-          <label className="thumbnail-size">
-            <span>缩略图</span>
-            <input type="range" aria-label="缩略图大小" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
-          </label>
+          {!singleViewActive ? (
+            <label className="thumbnail-size">
+              <span>缩略图</span>
+              <input type="range" aria-label="缩略图大小" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
+            </label>
+          ) : null}
+          <div className="browser-view-mode" role="group" aria-label="浏览视图">
+            <button type="button" aria-label="网格视图" aria-pressed={!singleViewActive} onClick={() => setViewMode('grid')}>
+              <LayoutGrid size={14} aria-hidden="true" /><span>网格</span>
+            </button>
+            <button type="button" aria-label="单图视图" aria-pressed={singleViewActive} disabled={multiMode || compareMode} onClick={() => setViewMode('single')}>
+              <ImageIcon size={14} aria-hidden="true" /><span>单图</span>
+            </button>
+          </div>
           <div className="browser-panel-tools" role="group" aria-label="浏览面板">
           <IconButton label={showFolders ? '收起文件夹栏' : '展开文件夹栏'} aria-expanded={showFolders} aria-controls="browser-folder-rail" onClick={() => setShowFolders(value => !value)}>{showFolders ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</IconButton>
           <IconButton label={showInspector ? '收起检查器' : '展开检查器'} aria-pressed={showInspector} onClick={() => setShowInspector(value => !value)}>{showInspector ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</IconButton>
@@ -1064,10 +1089,17 @@ export function BrowserWorkspace({
       {selectionNotice ? <div className="browser-compare-notice" role="status">{selectionNotice}</div> : null}
       <div ref={layoutRef} className={`browser-layout ${showInspector ? '' : 'browser-layout--no-inspector'} ${showFolders ? '' : 'browser-layout--no-folders'}`} style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}
         onKeyDown={event => {
-          if (document.querySelector('[role="dialog"][aria-modal="true"]') || !(event.target instanceof Element) || !event.target.closest('.media-grid, .media-inspector')) return;
+          if (document.querySelector('[role="dialog"][aria-modal="true"]') || !(event.target instanceof Element) || !event.target.closest('.media-grid, .media-inspector, .browser-single-view')) return;
           if (!ownsPreviewKeys(event.target) && !event.nativeEvent.isComposing) {
             if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') { event.preventDefault(); selectAllVisible(); return; }
             if (multiMode && event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); exitMultiMode(); return; }
+            if (singleViewActive && event.target.closest('.browser-single-view') && !modifiedShortcut(event.nativeEvent)) {
+              const key = navigationKey(event);
+              if (key === 'ArrowLeft' || (keyboardMode === 'vim' && key === 'ArrowUp')) { event.preventDefault(); moveSingle(-1); return; }
+              if (key === 'ArrowRight' || (keyboardMode === 'vim' && key === 'ArrowDown')) { event.preventDefault(); moveSingle(1); return; }
+              if (keyboardMode === 'vim' && key === 'Home') { event.preventDefault(); moveSingle(-currentSingleIndex); return; }
+              if (keyboardMode === 'vim' && key === 'End') { event.preventDefault(); moveSingle(visibleFiles.length - 1 - currentSingleIndex); return; }
+            }
           }
           if (trashKey(event)) { if (multiMode) requestBatchTrash(); else if (sourceSelected) requestTrash([sourceSelected]); }
         }}>
@@ -1126,6 +1158,60 @@ export function BrowserWorkspace({
                   : '当前目录没有素材'
                 : '当前筛选下没有素材'
             }{listing?.files.length && (search || kindFilter !== 'all' || metadataQuery) ? <Button onClick={clearFilters}>清除筛选</Button> : null}</div>
+          ) : singleViewActive && currentSingleFile ? (
+            <div className="browser-single-view" aria-label="单图浏览">
+              {['image', 'raw', 'video'].includes(currentSingleFile.kind) ? (
+                <SingleFilePreview
+                  key={currentSingleFile.path}
+                  file={currentSingleFile}
+                  compact
+                  externalInspector
+                  externalMetadata={selected?.path === currentSingleFile.path
+                    ? (selectedMetadataError ? metadataReadFailure(selected.path, selectedMetadata, selectedMetadataError) : selectedMetadata)
+                    : null}
+                  externalMetadataLoading={selected?.path === currentSingleFile.path ? metadataLoading : false}
+                  onRetryExternalMetadata={refreshSelectedMetadata}
+                  headerLeft={<>
+                    <div className="file-preview__navigation" role="group" aria-label="切换浏览文件">
+                      <IconButton label="上一项" title="上一项（←）" disabled={currentSingleIndex <= 0} onClick={() => moveSingle(-1)}><ChevronLeft size={17} /></IconButton>
+                      <span className="file-preview__position" aria-live="polite">{currentSingleIndex + 1} / {visibleFiles.length}</span>
+                      <IconButton label="下一项" title="下一项（→）" disabled={currentSingleIndex >= visibleFiles.length - 1} onClick={() => moveSingle(1)}><ChevronRight size={17} /></IconButton>
+                    </div>
+                    <div className="file-preview__identity" title={currentSingleFile.path}>
+                      <code><strong>{currentSingleFile.name}</strong></code>
+                      <span className="file-preview__stat">{formatBytes(currentSingleFile.size)}</span>
+                    </div>
+                  </>}
+                  headerActions={<IconButton label="全窗口预览" title="全窗口预览" onClick={() => setPreviewPath(currentSingleFile.path)}><Maximize2 size={16} /></IconButton>}
+                />
+              ) : (
+                <div className="file-preview__generic-layout">
+                  <header className="single-file-preview__bar">
+                    <div className="single-file-preview__bar-left">
+                      <div className="file-preview__navigation" role="group" aria-label="切换浏览文件">
+                        <IconButton label="上一项" title="上一项（←）" disabled={currentSingleIndex <= 0} onClick={() => moveSingle(-1)}><ChevronLeft size={17} /></IconButton>
+                        <span className="file-preview__position" aria-live="polite">{currentSingleIndex + 1} / {visibleFiles.length}</span>
+                        <IconButton label="下一项" title="下一项（→）" disabled={currentSingleIndex >= visibleFiles.length - 1} onClick={() => moveSingle(1)}><ChevronRight size={17} /></IconButton>
+                      </div>
+                      <div className="file-preview__identity" title={currentSingleFile.path}>
+                        <code><strong>{currentSingleFile.name}</strong></code>
+                        <span className="file-preview__stat">{formatBytes(currentSingleFile.size)}</span>
+                      </div>
+                    </div>
+                    <div className="single-file-preview__controls">
+                      <IconButton label="全窗口预览" title="全窗口预览" onClick={() => setPreviewPath(currentSingleFile.path)}><Maximize2 size={16} /></IconButton>
+                    </div>
+                  </header>
+                  <div className="file-preview__paper is-generic"><div className="file-preview__generic">
+                    <File size={56} strokeWidth={1.2} /><strong>{currentSingleFile.extension || '无后缀'}</strong><span>此格式使用通用文件预览</span>
+                  </div></div>
+                </div>
+              )}
+              <VirtualFilmstrip files={visibleFiles} index={currentSingleIndex} onSelect={(nextIndex) => {
+                const next = visibleFiles[nextIndex];
+                if (next) setSelectedPath(next.path);
+              }} />
+            </div>
           ) : (
             <VirtualMediaGrid files={visibleFiles} preserveAnchorRevision={preserveAnchorRevision} thumbSize={thumbSize} gridRef={gridRef} selectedPath={selectedPath} onSelect={setSelectedPath} onRangeSelect={compareMode ? undefined : path => selectBatch(path, true)}
               renderFile={(file, index) => (

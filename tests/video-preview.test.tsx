@@ -22,7 +22,7 @@ async function click(label: string) { const button = document.querySelector<HTML
 
 test('video stays a poster until requested, then exposes native controls with the current file identity', async () => {
   await mount(); expect(window.photography.openVideo).not.toHaveBeenCalled(); expect(document.querySelector('video')).toBeNull();
-  expect(document.querySelector('[aria-label="放大"]')).toBeNull();
+  expect(document.querySelector('[aria-label="顺时针旋转 90°"]')).toBeNull();
   await click('播放视频'); const video = document.querySelector('video')!;
   expect(video.controls).toBe(true); expect(video.getAttribute('src')).toBe(url); expect(document.activeElement).toBe(video);
   expect(window.photography.openVideo).toHaveBeenCalledWith({ path: file.path, identity: file.identity, ctimeMs: file.ctimeMs });
@@ -38,7 +38,7 @@ test('switching files stops video, clears its source and releases its grant with
   const pause = vi.spyOn(video, 'pause'); const load = vi.spyOn(video, 'load');
   await click('下一项'); expect(pause).toHaveBeenCalled(); expect(load).toHaveBeenCalled(); expect(video.hasAttribute('src')).toBe(false);
   expect(window.photography.releaseVideo).toHaveBeenCalledWith(url); expect(window.photography.openVideo).toHaveBeenCalledOnce();
-  expect(document.querySelector('[aria-label="放大"]')).not.toBeNull();
+  expect(document.querySelector('[aria-label="顺时针旋转 90°"]')).not.toBeNull();
 });
 test('a changed file observation stops playback and requires another explicit play request', async () => {
   await mount(); await click('播放视频');
@@ -73,7 +73,7 @@ test('focus guards wrap at the dialog boundaries without intercepting native Tab
   await mount(); await click('播放视频'); const video = document.querySelector('video')!;
   const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }); video.dispatchEvent(tab); expect(tab.defaultPrevented).toBe(false);
   document.querySelector<HTMLElement>('[data-preview-focus-guard="end"]')!.focus(); expect(document.activeElement?.getAttribute('aria-label')).toBe('下一项');
-  document.querySelector<HTMLElement>('[data-preview-focus-guard="start"]')!.focus(); expect(document.activeElement?.getAttribute('aria-label')).toBe('选择打开应用');
+  document.querySelector<HTMLElement>('[data-preview-focus-guard="start"]')!.focus(); expect(document.activeElement).toBe(video);
 });
 test('starting a second comparison video pauses the other player', async () => {
   const second = { ...file, path: '/photos/second.MP4', name: 'second.MP4' };

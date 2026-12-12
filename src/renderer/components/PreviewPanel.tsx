@@ -17,13 +17,22 @@ const inspectorStorageKey = 'photography.preview.showInspector';
 const legacyImportInspectorStorageKey = 'photography.importPreview.showInspector';
 let inspectorVisibilityInMemory = false;
 
-function initialInspectorVisibility(compact: boolean): boolean {
+export function initialInspectorVisibility(compact: boolean): boolean {
   if (!compact) return true;
   try {
     return (window.localStorage.getItem(inspectorStorageKey)
       ?? window.localStorage.getItem(legacyImportInspectorStorageKey)) === 'true';
   } catch {
     return inspectorVisibilityInMemory;
+  }
+}
+
+export function persistInspectorVisibility(visible: boolean) {
+  inspectorVisibilityInMemory = visible;
+  try {
+    window.localStorage.setItem(inspectorStorageKey, String(visible));
+  } catch {
+    // Keep the choice for this session when persistent storage is unavailable.
   }
 }
 
@@ -37,6 +46,10 @@ export function PreviewPanel({
   onViewChange,
   externalInspector = false,
   compact = false,
+  hideCaption = false,
+  showInspector: controlledShowInspector,
+  onShowInspectorChange,
+  onCloseInspectorFocus,
   toolbar,
   onClose,
   metadataMode,
@@ -45,6 +58,10 @@ export function PreviewPanel({
   label?: string;
   externalInspector?: boolean;
   compact?: boolean;
+  hideCaption?: boolean;
+  showInspector?: boolean;
+  onShowInspectorChange?: (visible: boolean) => void;
+  onCloseInspectorFocus?: () => void;
   toolbar?: ReactNode;
   onClose?: () => void;
   metadataMode?: MetadataViewMode;
@@ -65,15 +82,19 @@ export function PreviewPanel({
   viewChangeRef.current = onViewChange;
   const [chooseApplication, setChooseApplication] = useState(false);
   const [openError, setOpenError] = useState('');
-  const [showInspector, setShowInspector] = useState(() => initialInspectorVisibility(compact));
+  const [localShowInspector, setLocalShowInspector] = useState(() => initialInspectorVisibility(compact));
+  const showInspector = controlledShowInspector ?? localShowInspector;
   const [localMetadataMode, setLocalMetadataMode] = useState<MetadataViewMode>('summary');
   const quarterTurn = view.rotation % 180 !== 0;
+
   useEffect(() => {
     if (!showInspector && restoreInspectorFocus.current) {
       restoreInspectorFocus.current = false;
-      panelRef.current?.querySelector<HTMLButtonElement>('.compare-preview__view-actions button')?.focus();
+      if (onCloseInspectorFocus) onCloseInspectorFocus();
+      else panelRef.current?.querySelector<HTMLButtonElement>('.compare-preview__view-actions button')?.focus();
     }
-  }, [showInspector]);
+  }, [showInspector, onCloseInspectorFocus]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     dragOrigin.current = null;
@@ -91,15 +112,11 @@ export function PreviewPanel({
     canvas.addEventListener('wheel', wheel, { passive: false });
     return () => canvas.removeEventListener('wheel', wheel);
   }, [file?.path, file?.kind]);
+
   const changeInspectorVisibility = (visible: boolean) => {
-    setShowInspector(visible);
-    if (!compact) return;
-    inspectorVisibilityInMemory = visible;
-    try {
-      window.localStorage.setItem(inspectorStorageKey, String(visible));
-    } catch {
-      // Keep the choice for this session when persistent storage is unavailable.
-    }
+    if (onShowInspectorChange) onShowInspectorChange(visible);
+    else setLocalShowInspector(visible);
+    if (compact) persistInspectorVisibility(visible);
   };
 
   if (!file) {
@@ -112,8 +129,10 @@ export function PreviewPanel({
     );
   }
 
+  const hasExposure = file.kind !== 'video' && Boolean(metadata && exposureFields(metadata).length);
+
   return (
-    <div ref={panelRef} className={`compare-preview__panel ${!externalInspector && showInspector ? 'has-inspector' : ''} ${compact ? 'is-compact' : ''} ${file.kind !== 'video' && metadata && exposureFields(metadata).length ? 'has-exposure' : ''}`}>
+    <div ref={panelRef} className={`compare-preview__panel ${!externalInspector && showInspector ? 'has-inspector' : ''} ${compact ? 'is-compact' : ''} ${hideCaption ? 'is-unified' : ''} ${hasExposure ? 'has-exposure' : ''}`}>
       <div
         ref={canvasRef}
         tabIndex={-1}
@@ -177,11 +196,11 @@ export function PreviewPanel({
           {view.mode === 'fit' ? '适应' : file.kind === 'raw' ? 'RAW 内嵌预览' : '原图'} · {Math.round(view.scale * 100)}%{view.rotation ? ` · ${view.rotation}°` : ''}
         </span> : null}
       </div>
-      {file.kind !== 'video' && metadata && exposureFields(metadata).length ? <div className="preview-exposure-strip">
+      {hasExposure ? <div className="preview-exposure-strip">
         <ExposureSummary metadata={metadata} compact />
-        {metadata.warning ? <span title={metadata.warning}>参数未完整确认</span> : null}
+        {metadata?.warning ? <span title={metadata.warning}>参数未完整确认</span> : null}
       </div> : null}
-      <div className="compare-preview__caption">
+      {!hideCaption ? <div className="compare-preview__caption">
         {toolbar ?? <div>
           <span className="eyebrow">{label ? `目录 ${label}` : file.kind === 'video' ? '视频海报帧 · 不自动播放' : file.kind === 'raw' ? 'RAW 内嵌预览' : '图片预览'}</span>
           <strong>{file.name}</strong>
@@ -198,11 +217,11 @@ export function PreviewPanel({
         ) : null}
         <PreviewFileActions path={file.path} onError={setOpenError} onChooseApplication={() => setChooseApplication(true)} />
         {onClose ? <IconButton label="关闭快速预览" onClick={onClose}><X size={19} /></IconButton> : null}
-      </div>
-      {openError ? <div className="preview-open-error" role="alert"><Notice tone="danger">{openError}</Notice></div> : null}
+      </div> : null}
+      {!hideCaption && openError ? <div className="preview-open-error" role="alert"><Notice tone="danger">{openError}</Notice></div> : null}
       {!externalInspector && showInspector ? <MetadataInspector file={file} metadata={metadata} loading={metadataLoading} onRetry={onRetryMetadata} onClose={() => { restoreInspectorFocus.current = true; changeInspectorVisibility(false); }}
         mode={metadataMode ?? localMetadataMode} onModeChange={next => { setLocalMetadataMode(next); onMetadataModeChange?.(next); }} /> : null}
-      {chooseApplication ? <OpenWithDialog path={file.path} onClose={() => setChooseApplication(false)} /> : null}
+      {!hideCaption && chooseApplication ? <OpenWithDialog path={file.path} onClose={() => setChooseApplication(false)} /> : null}
     </div>
   );
 }

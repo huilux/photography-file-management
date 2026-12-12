@@ -1,6 +1,16 @@
 import { requestDirectoryListing } from '../lib/directory-request';
-import { ChevronDown, ChevronRight, Folder, FolderOpen, Info, RefreshCw } from 'lucide-react';
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
+  Crosshair,
+  Folder,
+  FolderOpen,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { DirectoryListing } from '../../shared/contracts';
 import { errorMessage } from '../lib/format';
 import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
@@ -31,6 +41,8 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   const [expanded, setExpanded] = useState(new Set([root]));
   const [pending, setPending] = useState(new Set<string>());
   const [errors, setErrors] = useState(new Map<string, string>());
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterQuery, setFilterQuery] = useState('');
   const errorsRef = useRef(errors); errorsRef.current = errors;
   const scope = `${root}\0${sidecarExtensions.join('\0')}`;
   const activeScope = useRef(scope);
@@ -39,6 +51,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   const generation = useRef(0);
   const treeRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const filterInputRef = useRef<HTMLInputElement>(null);
   const [focusedPath, setFocusedPath] = useState(listing?.directory ?? root);
   const focusInside = useRef(false);
   const visible = useRef(new Set<string>());
@@ -103,6 +116,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
       visible.current.clear(); queue.current.clear(); backgroundReads.current = 0;
       setFocusedPath(listing?.directory ?? root);
       setNodes(new Map()); setErrors(new Map()); setPending(new Set()); setExpanded(new Set([root]));
+      setFilterQuery('');
     }
     if (!listing || !within(listing.directory, root)) return;
     observe(listing);
@@ -125,6 +139,30 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
     requests.current.clear(); queue.current.clear(); visible.current.clear(); backgroundReads.current = 0;
   }, []);
 
+  const needle = filterQuery.trim().toLocaleLowerCase();
+  const visibleByFilter = useMemo(() => {
+    if (!needle || !root) return null;
+    const allowed = new Set<string>();
+    const visit = (path: string, name: string): boolean => {
+      const selfMatches = name.toLocaleLowerCase().includes(needle);
+      const node = nodes.get(path);
+      let descendantMatches = false;
+      if (node) {
+        for (const child of node.directories) {
+          if (visit(child.path, child.name)) descendantMatches = true;
+        }
+      }
+      if (selfMatches || descendantMatches) {
+        allowed.add(path);
+        return true;
+      }
+      return false;
+    };
+    const rootName = root.split('/').filter(Boolean).at(-1) || '/';
+    visit(root, rootName);
+    return allowed;
+  }, [needle, root, nodes]);
+
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return;
     let active = true;
@@ -142,16 +180,17 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
     }, { root: scrollRef.current });
     treeRef.current?.querySelectorAll('[data-tree-path]').forEach(row => observer.observe(row));
     return () => { active = false; observer.disconnect(); };
-  }, [scope, expanded, nodes]);
+  }, [scope, expanded, nodes, visibleByFilter]);
 
   useEffect(() => {
     const rows = [...(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])];
+    if (!rows.length) return;
     if (!rows.some(row => row.dataset.treePath === focusedPath)) {
-      const path = rows.find(row => row.dataset.treePath === listing?.directory)?.dataset.treePath ?? root;
+      const path = rows.find(row => row.dataset.treePath === listing?.directory)?.dataset.treePath ?? rows[0].dataset.treePath ?? root;
       setFocusedPath(path);
       if (focusInside.current && document.activeElement === document.body) focusPath(path);
     }
-  }, [nodes, expanded, focusedPath, listing?.directory, root]);
+  }, [nodes, expanded, focusedPath, listing?.directory, root, visibleByFilter]);
 
   function toggle(path: string) {
     if (expanded.has(path)) {
@@ -167,10 +206,27 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
     onNavigate(path);
   }
 
-  const focusPath = (path: string) => {
+  const focusPath = (path: string, scroll = false) => {
     setFocusedPath(path);
-    [...(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])].find(row => row.dataset.treePath === path)?.focus();
+    const target = [...(treeRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [])].find(row => row.dataset.treePath === path);
+    if (scroll) target?.scrollIntoView?.({ block: 'nearest' });
+    target?.focus();
   };
+
+  function locateCurrent() {
+    if (!listing?.directory || !within(listing.directory, root)) return;
+    if (filterQuery) setFilterQuery('');
+    const parents = ancestors(listing.directory, root);
+    setExpanded(current => new Set([...current, ...parents.slice(0, -1)]));
+    requestAnimationFrame(() => focusPath(listing.directory, true));
+  }
+
+  function collapseAll() {
+    setExpanded(new Set([root]));
+    if (focusedPath !== root) setFocusedPath(root);
+  }
+
+  const hasExpandedSubfolders = [...expanded].some(path => path !== root);
   const typeahead = useRef({ query: '', time: 0 });
   function onTreeKey(event: KeyboardEvent<HTMLDivElement>, path: string) {
     const key = navigationKey(event);
@@ -204,8 +260,10 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   }
 
   function renderNode(path: string, name: string, depth: number, position = 1, siblings = 1) {
+    if (visibleByFilter && !visibleByFilter.has(path)) return null;
     const node = nodes.get(path);
-    const open = expanded.has(path);
+    const visibleChildren = node ? (visibleByFilter ? node.directories.filter(child => visibleByFilter.has(child.path)) : node.directories) : [];
+    const open = Boolean(visibleByFilter ? visibleChildren.length > 0 : expanded.has(path));
     const selected = listing?.directory === path;
     const mayExpand = !node || node.directories.length > 0;
     const status = errors.get(path) ?? (pending.has(path) ? '正在读取本层数量' : '可见时后台读取本层数量');
@@ -232,19 +290,101 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
         <small data-tree-count="files" title={node ? `${description}；不含子文件夹内文件；刷新该目录可更新` : status}>{node ? `${node.fileCount}${node.incomplete ? '+' : ''}` : unknownCount}</small>
       </div>
       {errors.has(path) ? <div className="browser-tree-error" role="alert"><span>{errors.get(path)}</span><button type="button" disabled={pending.has(path)} onClick={() => void read(path)}>重试读取文件夹 {name}</button></div> : null}
-      {open && node?.directories.length ? <div className="folder-rail__children" role="group">{node.directories.map((child, index) => renderNode(child.path, child.name, depth + 1, index + 1, node.directories.length))}</div> : null}
+      {open && visibleChildren.length ? <div className="folder-rail__children" role="group">{visibleChildren.map((child, index) => renderNode(child.path, child.name, depth + 1, index + 1, visibleChildren.length))}</div> : null}
     </div>;
   }
 
   let countDigits = 3;
   for (const node of nodes.values()) countDigits = Math.max(countDigits, String(node.directories.length).length, String(node.fileCount).length + (node.incomplete ? 1 : 0));
-  return <aside id="browser-folder-rail" className="folder-rail" style={{ '--browser-tree-count-width': `${Math.max(36, countDigits * 7)}px` } as CSSProperties}>
+  const rootName = root.split('/').filter(Boolean).at(-1) || '/';
+  const emptyFilterResult = Boolean(visibleByFilter && visibleByFilter.size === 0);
+
+  return <aside id="browser-folder-rail" className="folder-rail" style={{ '--browser-tree-count-width': `${Math.max(34, countDigits * 7)}px` } as CSSProperties}>
+    <div className="folder-rail__toolbar">
+      <strong title="单击查看素材 · 双击展开/收起 · 仅统计本层（文件含附属文件）">文件夹</strong>
+      <div className="folder-rail__actions">
+        <button
+          type="button"
+          className={`icon-button ${filterOpen || needle ? 'is-active' : ''}`}
+          aria-label={filterOpen ? '收起文件夹筛选' : '筛选文件夹'}
+          title="筛选已加载文件夹"
+          aria-expanded={filterOpen}
+          onClick={() => {
+            setFilterOpen(current => {
+              const next = !current;
+              if (next) requestAnimationFrame(() => filterInputRef.current?.focus());
+              else setFilterQuery('');
+              return next;
+            });
+          }}
+        >
+          <Search size={14} />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="定位当前文件夹"
+          title="定位到当前浏览目录"
+          disabled={!listing?.directory || !within(listing.directory, root)}
+          onClick={locateCurrent}
+        >
+          <Crosshair size={14} />
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="全部折叠"
+          title="折叠所有已展开的子文件夹"
+          disabled={!hasExpandedSubfolders}
+          onClick={collapseAll}
+        >
+          <ChevronsDownUp size={14} />
+        </button>
+      </div>
+    </div>
+    {filterOpen ? (
+      <div className="folder-rail__filter">
+        <div className="search-field">
+          <Search size={13} aria-hidden="true" />
+          <input
+            ref={filterInputRef}
+            aria-label="筛选文件夹"
+            placeholder="筛选已加载文件夹"
+            value={filterQuery}
+            onChange={event => setFilterQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                if (filterQuery) setFilterQuery('');
+                else setFilterOpen(false);
+              }
+            }}
+          />
+          {filterQuery ? (
+            <button type="button" className="search-field__clear" aria-label="清除文件夹筛选" onClick={() => { setFilterQuery(''); filterInputRef.current?.focus(); }}>
+              <X size={13} />
+            </button>
+          ) : null}
+        </div>
+      </div>
+    ) : null}
     <div ref={scrollRef} className="browser-tree-scroll">
-      <div className="folder-rail__heading"><strong>名称</strong><span title="本层子文件夹数，不含更深层目录">文件夹</span><span title="本层文件数，含附属文件；不完整显示 +">文件</span></div>
-      <div ref={treeRef} role="tree" aria-label="素材文件夹"
-      onFocusCapture={() => { focusInside.current = true; }}
-      onBlurCapture={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusInside.current = false; }}
-    >{root ? renderNode(root, root.split('/').filter(Boolean).at(-1) || '/', 0) : null}</div></div>
-    <div className="browser-tree-hint"><Info size={14} /><span>单击查看素材 · 双击展开/收起<br />仅统计本层 · 文件含附属文件<br />{keyboardMode === 'vim' ? 'j/k 移动 · h/l 折叠/展开 · gg/G 首尾' : '↑↓ 移动 · ←→ 折叠/展开'} · Enter 进入</span></div>
+      <div className="folder-rail__heading">
+        <strong>名称</strong>
+        <span title="仅统计本层子文件夹数，不含更深层目录">文件夹</span>
+        <span title="仅统计本层文件数，含附属文件；不完整显示 +">文件</span>
+      </div>
+      {emptyFilterResult ? (
+        <div className="browser-tree-empty" role="status">
+          <span>没有匹配的文件夹</span>
+          <button type="button" onClick={() => { setFilterQuery(''); filterInputRef.current?.focus(); }}>清除筛选</button>
+        </div>
+      ) : (
+        <div ref={treeRef} role="tree" aria-label="素材文件夹"
+          onFocusCapture={() => { focusInside.current = true; }}
+          onBlurCapture={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusInside.current = false; }}
+        >{root ? renderNode(root, rootName, 0) : null}</div>
+      )}
+    </div>
   </aside>;
 }
