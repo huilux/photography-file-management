@@ -32,7 +32,14 @@ export function PathDetails({ label, path }: { label: string; path: string }) {
     const pointer = (event: PointerEvent) => {
       if (event.target instanceof Node && !detailsRef.current?.contains(event.target) && !popupRef.current?.contains(event.target)) close();
     };
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); } };
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const modal = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1);
+      if (modal && !modal.contains(detailsRef.current)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+    };
     const resize = () => close();
     document.addEventListener('pointerdown', pointer);
     document.addEventListener('keydown', key, true);

@@ -56,7 +56,8 @@ if vim_confirm:
  waitfor('!!document.querySelector(".app-shell")')
  cli('press','Alt+6');cli('find','role','button','click','--name','键位方式');cli('click','input[name="keyboard-mode"][value="vim"]');click('保存键位设置');waitfor('document.body.textContent.includes("键位设置已保存并生效")')
  cli('press','Alt+2');waitfor('!!document.querySelector(".media-card")');cli('dblclick','.media-card[data-grid-index="0"]');waitfor('!!document.querySelector(".file-preview-dialog")')
- cli('find','role','button','click','--name','选择打开应用','--exact');waitfor('!!document.querySelector(".application-picker__default:not(:disabled)")')
+ cli('find','role','button','click','--name','更多操作','--exact')
+ cli('find','role','menuitem','click','--name','选择打开应用','--exact');waitfor('!!document.querySelector(".application-picker__default:not(:disabled)")')
  cli('fill','[aria-label="搜索应用"]','y n');check('Vim 应用搜索保留 y/n 输入',js('document.querySelector("[aria-label=搜索应用]").value==="y n"&&!!document.querySelector(".application-picker")'))
  click('取消');waitfor('!document.querySelector(".application-picker")');check('Vim n 取消应用选择保留预览',js('!!document.querySelector(".file-preview-dialog")'));cli('press','Escape')
 

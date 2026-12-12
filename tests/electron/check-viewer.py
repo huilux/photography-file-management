@@ -34,7 +34,7 @@ cli('press','Alt+2')
 for theme in ['dark','light']:
     if js('document.documentElement.dataset.theme') != theme: cli('click','[aria-label="切换主题"]')
     click_text('全部元数据')
-    for width,height in [(1440,900),(1280,800)]:
+    for width,height in [(1440,900),(1280,800),(1080,680)]:
         native('size',f'width={width}&height={height}');time.sleep(.15)
         r=readable('.media-inspector')
         check(f'浏览全部元数据 {theme} {width} 无重叠且完整换行',r['exif'] and not r['bad'])
@@ -53,19 +53,40 @@ for theme in ['dark','light']:
     if js("document.querySelector('.file-preview-dialog [aria-label=\"显示元数据\"]')!==null"):
         cli('click','.file-preview-dialog [aria-label="显示元数据"]')
     click_text('全部元数据',"document.querySelector('.preview-inspector')")
-    for width,height in [(1440,900),(1280,800)]:
+    for width,height in [(1440,900),(1280,800),(1080,680)]:
         native('size',f'width={width}&height={height}');time.sleep(.15)
         r=readable('.preview-inspector')
         check(f'图片查看全部元数据 {theme} {width} 可读',r['exif'] and not r['bad'])
-        check('图片查看主要操作不被挤压',js("""(()=>{const d=document.querySelector('.file-preview-dialog');return ['关闭快速预览','放大','缩小','显示元数据','收起元数据','复制路径'].every(label=>{const e=d.querySelector('[aria-label="'+label+'"]');if(!e)return label.includes('元数据');const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1})})()"""))
-    cli('click','.file-preview-dialog [aria-label="100%"]') if js("!!document.querySelector('.file-preview-dialog [aria-label=\"100%\"]')") else click_text('100%')
-    check('原图查看模式可识别',js("[...document.querySelectorAll('.single-file-preview__zoom-controls button')].some(e=>e.textContent==='100%'&&e.getAttribute('aria-pressed')==='true')"))
+        cli('click','.file-preview-dialog [aria-label="更多操作"]')
+        check(f'图片查看主要操作不被挤压 {theme} {width}',js("""(()=>{
+            const d=document.querySelector('.file-preview-dialog');
+            return ['关闭快速预览','100%','顺时针旋转 90°','收起元数据','更多操作','复制路径'].every(label=>{
+                const e=d.querySelector('[aria-label="'+label+'"]')||[...d.querySelectorAll('button')].find(b=>b.textContent===label);
+                if(!e)return false;
+                const r=e.getBoundingClientRect();
+                return r.width>0&&r.height>0&&r.left>=0&&r.right<=innerWidth+1&&r.top>=0&&r.bottom<=innerHeight+1;
+            });
+        })()"""))
+        cli('press','Escape')
+    cli('find','role','button','click','--name','100%','--exact')
+    check('原图查看模式可识别',js("""!!document.querySelector('.compare-preview__media--actual')&&document.querySelector('.single-file-preview__zoom-controls [aria-pressed=true]').textContent==='适应窗口'"""))
+    cli('press','=')
+    check('放大快捷键可用',js("document.querySelector('.compare-preview__media--actual').style.transform.includes('scale(1.12)')"))
+    cli('press','-')
+    check('缩小快捷键可用',js("document.querySelector('.compare-preview__media--actual').style.transform.includes('scale(1)')"))
     cli('click','.file-preview-dialog [aria-label="下一项"]')
-    check('换图重置视图并保留头部导航焦点',js("[...document.querySelectorAll('.single-file-preview__zoom-controls button')].some(e=>e.textContent.includes('适应窗口')&&e.getAttribute('aria-pressed')==='true')&&document.activeElement.getAttribute('aria-label')==='下一项'"))
+    check('换图重置视图',js("""!!document.querySelector('.compare-preview__media--fit')&&document.querySelector('.single-file-preview__zoom-controls [aria-pressed=false]').textContent==='100%'"""))
+    check('换图保留头部导航焦点',js("document.activeElement.getAttribute('aria-label')==='下一项'"))
     check('换图保留全部元数据模式',js("document.querySelector('.preview-inspector [aria-label=\"全部元数据\"]').getAttribute('aria-pressed')==='true'"))
     cli('click','.file-preview-dialog [aria-label="显示胶片栏"]')
-    check('胶片栏虚拟化',js("document.querySelectorAll('.filmstrip button').length<100"))
+    check('胶片栏虚拟化',0<js("document.querySelectorAll('.filmstrip button').length")<100)
+    check('胶片栏只在自身范围内滚动，不挤出预览工具栏',js("""(()=>{
+        const strip=document.querySelector('.filmstrip');
+        return strip.scrollWidth>strip.clientWidth&&strip.getBoundingClientRect().right<=innerWidth+1&&
+            document.querySelector('.file-preview-dialog [aria-label="关闭快速预览"]').getBoundingClientRect().right<=innerWidth+1;
+    })()"""))
     (output/f'viewer-{theme}.png').write_bytes(native('capture','width=1280&height=800'))
     audit=json.loads(cli('a11y','--json'))['data'];(output/f'a11y-viewer-{theme}.json').write_text(json.dumps(audit,ensure_ascii=False,indent=2)+'\n')
+    check(f'图片查看 {theme} axe明确违规为零',audit['counts']['violations']==0)
     cli('press','Escape')
     check('关闭预览恢复浏览工作区',js("!document.querySelector('.file-preview-dialog')&&!document.querySelector('.media-grid').inert"))

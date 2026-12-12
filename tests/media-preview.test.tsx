@@ -255,3 +255,18 @@ test('万张目录只渲染视口附近的胶片，跳转仍能显示当前项',
   await click('隐藏胶片栏');
   expect(document.querySelector('.filmstrip')).toBeNull();
 });
+
+test('连续换片时焦点停留在同一个导航操作，抵达末项后不会误触关闭', async () => {
+  const sequence = [0, 1, 2].map(index => ({
+    ...files[0], path: `/media/${index}.jpg`, name: `${index}.jpg`,
+  }));
+  await act(async () => root.render(<MediaPreview files={sequence} initialPath={sequence[0].path} onClose={onClose} />));
+  await click('下一项');
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('下一项');
+  await click('下一项');
+  expect(document.activeElement).toBe(document.querySelector('.file-preview__position'));
+  expect(document.activeElement?.textContent).toBe('3 / 3');
+  await click('上一项');
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('上一项');
+  expect(onClose).not.toHaveBeenCalled();
+});

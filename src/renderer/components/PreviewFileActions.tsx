@@ -30,6 +30,8 @@ export function PreviewFileActions({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        const modal = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1);
+        if (modal && !modal.contains(rootRef.current)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         setOpen(false);

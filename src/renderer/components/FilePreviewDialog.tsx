@@ -44,6 +44,7 @@ export function FilePreviewDialog({
   const navigationKey = useNavigationKey();
   const trashKey = useTrashKey(Boolean(onRequestTrash) && !suspended);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const navigationFocus = useRef<string | undefined>(undefined);
   const openerRef = useRef<HTMLElement | null>(
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
@@ -122,17 +123,23 @@ export function FilePreviewDialog({
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (dialog && !dialog.contains(document.activeElement)) {
-      dialog.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')?.focus();
-    }
+    if (!dialog || dialog.contains(document.activeElement) || !isTopViewer(dialog)) return;
+    // Remounting the viewer resets the zoom and rotation. Keep the operator on the
+    // same arrow, or on the position at an endpoint where that arrow is disabled.
+    const direction = navigationFocus.current;
+    const target = direction
+      ? dialog.querySelector<HTMLElement>(`[data-preview-step="${direction}"]:enabled`)
+        ?? dialog.querySelector<HTMLElement>('.file-preview__position')
+      : dialog.querySelector<HTMLElement>('[aria-label="关闭快速预览"]');
+    target?.focus();
   }, [file.path]);
 
   const navigation = <div className="file-preview__navigation" role="group" aria-label="切换预览文件">
-    <IconButton label="上一项" title="上一项（←）" disabled={index === 0} onClick={() => onMove(-1)}>
+    <IconButton label="上一项" data-preview-step="previous" title="上一项（←）" disabled={index === 0} onClick={() => onMove(-1)}>
       <ChevronLeft size={19} />
     </IconButton>
-    <span className="file-preview__position" aria-live="polite">{index + 1} / {total}</span>
-    <IconButton label="下一项" title="下一项（→）" disabled={index === total - 1} onClick={() => onMove(1)}>
+    <span className="file-preview__position" tabIndex={-1} aria-live="polite">{index + 1} / {total}</span>
+    <IconButton label="下一项" data-preview-step="next" title="下一项（→）" disabled={index === total - 1} onClick={() => onMove(1)}>
       <ChevronRight size={19} />
     </IconButton>
   </div>;
@@ -149,7 +156,8 @@ export function FilePreviewDialog({
   const trashTitle = keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）';
   const closeTitle = keyboardMode === 'vim' ? '关闭预览（q / Esc）' : '关闭预览（Esc）';
 
-  return <div ref={dialogRef} className={`file-preview-dialog file-preview-dialog--unified ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览">
+  return <div ref={dialogRef} className={`file-preview-dialog file-preview-dialog--unified ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览"
+    onFocusCapture={event => { navigationFocus.current = event.target.dataset.previewStep; }}>
     <span tabIndex={0} aria-hidden="true" data-preview-focus-guard="start" onFocus={() => focusBoundary(true)} />
     <div className="file-preview-dialog__body">
       {!suspended && canPreview ? (
