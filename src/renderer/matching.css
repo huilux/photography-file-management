@@ -94,6 +94,10 @@
   border-radius: 0 0 8px 8px;
 }
 .matching-setup:not([hidden]) + .matching-controls .button--primary { min-width: 122px; min-height: 36px; font-size: 13px; }
+.matching-controls:has(+ .matching-setup:not([hidden])) { border-radius: 8px 8px 0 0; }
+.matching-controls + .matching-setup { border-top: 0; border-radius: 0 0 8px 8px; }
+.matching-controls + .matching-setup .matching-heading h2 { font-size: 15px; }
+.matching-controls + .matching-setup .duplicates-setup__primary { margin-top: 8px; }
 .matching-controls__hint, .duplicates-scope-summary > span, .reconcile-help { color: var(--muted); font-size: 12px; }
 .matching-controls .reconcile-setup-summary__path {
   padding: 0;
@@ -175,7 +179,7 @@
 .diff-column-headings { font: 12px var(--display); }
 .diff-column-headings small { font-size: 12px; }
 .directory-letter { border-radius: 4px; }
-.reconcile-selection__side:last-child { justify-content: flex-end; }
+.reconcile-selection__side:last-child { flex-direction: row-reverse; }
 .reconcile-selection__side { min-height: 32px; }
 .reconcile-selection__side small { color: var(--amber); }
 .reconcile-selection__side label { cursor: pointer; }

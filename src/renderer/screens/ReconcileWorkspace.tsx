@@ -855,7 +855,7 @@ export function ReconcileWorkspace({
           <div className="reconcile-setup-summary__path"><strong>B</strong><code>{directoryB || '未选择目录'}</code></div>
         </div>
       )}
-      {(directoryA && directoryB) || !setupExpanded ? (
+      {result || loading || !setupExpanded ? (
         <Button tone="quiet" aria-controls="reconcile-scope" aria-expanded={setupExpanded} onClick={() => setSetupExpanded((value) => !value)}>
           {setupExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
           {setupExpanded ? '收起目录设置' : '展开目录设置'}
@@ -914,12 +914,18 @@ export function ReconcileWorkspace({
           <div className="results-toolbar">
             <div className="reconcile-status-filter" role="group" aria-label="对账状态筛选">
               {([
-                ['differences', '全部差异'], ['only-a', '仅 A'], ['only-b', '仅 B'],
-                ['conflict', '冲突'], ['matched', '已配对'], ['all', '全部'],
-              ] as const).map(([value, label]) => (
-                <button className="segmented-action" key={value} aria-label={label}
-                  data-count={value === 'only-a' ? result.summary.onlyA : value === 'only-b' ? result.summary.onlyB : value === 'matched' ? result.summary.matched : value === 'conflict' ? result.summary.conflicts : value === 'all' ? result.rows.length : result.rows.length - result.summary.matched}
-                  aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)} title={value === 'conflict' ? '同一文件名主体在任意一侧有多个文件，无法唯一配对' : undefined}>{label}</button>
+                ['differences', '全部差异', result.rows.length - result.summary.matched],
+                ['only-a', '仅 A', result.summary.onlyA],
+                ['only-b', '仅 B', result.summary.onlyB],
+                ['conflict', '冲突', result.summary.conflicts],
+                ['matched', '已配对', result.summary.matched],
+                ['all', '全部', result.rows.length],
+              ] as const).map(([value, label, count]) => (
+                <button className="segmented-action" key={value} aria-label={label} data-count={count}
+                  aria-description={`${count} 项`} aria-pressed={statusFilter === value}
+                  onClick={() => setStatusFilter(value)}
+                  title={value === 'conflict' ? '同一文件名主体在任意一侧有多个文件，无法唯一配对' : undefined}
+                >{label}</button>
               ))}
             </div>
             <label className="search-field">
@@ -937,7 +943,9 @@ export function ReconcileWorkspace({
               {sort === 'name' ? <ArrowDownAZ size={16} /> : <ArrowDownWideNarrow size={16} />}
               {sort === 'name' ? '文件名' : '修改时间'}
             </button>
-            <details className="reconcile-cleanup-menu" onKeyDown={(event) => {
+            <details className="reconcile-cleanup-menu" onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+            }} onKeyDown={(event) => {
               if (event.key !== 'Escape' || !event.currentTarget.open) return;
               event.currentTarget.open = false;
               event.currentTarget.querySelector('summary')?.focus();
@@ -952,7 +960,14 @@ export function ReconcileWorkspace({
                       className="segmented-action segmented-action--danger"
                       disabled={deleting || loading || count === 0}
                       title={`选择删除目录 ${side} 中 ${count} 个单侧文件的方式`}
-                      onClick={() => requestSideCleanup(side)}
+                      onClick={event => {
+                        const menu = event.currentTarget.closest('details');
+                        if (menu?.open) {
+                          menu.open = false;
+                          menu.querySelector('summary')?.focus();
+                        }
+                        requestSideCleanup(side);
+                      }}
                     >
                       <Trash2 size={15} />
                       清理 {side} 侧 {count}
