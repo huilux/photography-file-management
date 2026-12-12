@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Check, ChevronDown, FileText, Maximize2, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, ChevronDown, FileText, FolderOpen, Maximize2, Paperclip, Square } from 'lucide-react';
 import type { BrowserFile, ClassificationFileSortField, SortDirection } from '../../../shared/contracts';
 import { useKeyboardMode, useNavigationKey } from '../../lib/keyboard-mode';
 import { descriptorMetadata, fileReadKey, fileWithMetadataInfo } from '../../lib/metadata-file-info';
@@ -11,8 +11,10 @@ import { BrowserThumbnail } from '../BrowserThumbnail';
 import { FileLocator, type FileLocation } from '../FileLocator';
 import { FilePreviewDialog } from '../FilePreviewDialog';
 import { MediaKindFilter, type KindFilter } from '../MediaKindFilter';
+import { PathDetails } from '../PathDetails';
 import { MetadataDetails } from '../MetadataInspector';
 import { SingleFilePreview } from '../SingleFilePreview';
+import { ThumbnailCheck } from '../ThumbnailCheck';
 import { Thumbnail } from '../Thumbnail';
 import { Button, IconButton } from '../Ui';
 import { VirtualFilmstrip } from '../VirtualFilmstrip';
@@ -43,15 +45,17 @@ interface Props {
   captureErrors: Record<string, string>;
   status: ReactNode;
   empty: ReactNode;
-  editorFooter?: ReactNode;
-  children: ReactNode;
+  views?: ReactNode;
+  densityControl?: ReactNode;
+  folderRole: string;
+  inScope: boolean;
 }
 
 /** Viewing, marking files and including folders are independent operations. */
 export function SubjectBrowser({
   directory, folderName, files, loaded, expanded, setExpanded, mode, density, divider, showInspector,
   selected, eligible, onToggle, onSelectAll, onClear, sort, direction, reorder, roleFor, capture, captureErrors,
-  status, empty, editorFooter, children,
+  status, empty, views, densityControl, folderRole, inScope,
 }: Props) {
   const grid = useRef<HTMLDivElement>(null);
   const loupe = useRef<HTMLDivElement>(null);
@@ -71,16 +75,16 @@ export function SubjectBrowser({
   const target = loaded && expanded ? visible[index] : undefined;
   const previewIndex = preview === null ? -1 : visible.findIndex(file => file.path === preview);
   const shown = previewIndex >= 0;
-  const inspecting = info && Boolean(target);
-  const editing = !inspecting && Boolean(editorFooter);
   const metadataNeeded = !shown && (single || (showInspector && info));
   const media = target && ['image', 'raw', 'video'].includes(target.kind);
   const read = useFileMetadata(metadataNeeded && media ? target.path : undefined, undefined, fileReadKey(target));
   const metadata = target && (!metadataNeeded || !media) ? descriptorMetadata(target) : read.metadata;
   const { frame, waiting, showProgress } = usePreviewFrame({
     file: target ? fileWithMetadataInfo(target, metadata) : undefined, metadata,
-  }, shown ? null : single ? 2048 : showInspector && !editing ? 760 : null, files);
+  }, shown ? null : single ? 2048 : showInspector ? 760 : null, files);
   const { file, metadata: displayedMetadata } = frame;
+  const purpose = file ? roleFor(file) : null;
+  const showMetadata = info || single;
   const hidden = useMemo(() => {
     let count = 0;
     if (kind !== 'all') for (const path of selected) if (!visiblePaths.has(path)) count++;
@@ -209,34 +213,33 @@ export function SubjectBrowser({
                       detail={<span className={`purpose-file-role purpose-badge--${role.tone}`} title={role.reason}>{role.label}</span>} />
                     {time && <small className="purpose-file-time" title={captureErrors[item.path] || time}>{time}</small>}
                   </button>
-                  <label className="subject-check" title={eligible.has(item.path) ? '加入用途选择' : '已排除，保持原位'}>
-                    <input type="checkbox" aria-label={`选择文件 ${item.name}`} checked={chosen} disabled={!eligible.has(item.path)}
-                      tabIndex={current ? 0 : -1} onClick={event => mark(item.path, event.shiftKey)} onChange={() => {}} />
-                    <span aria-hidden="true">{chosen && <Check size={15} strokeWidth={2.8} />}</span>
-                  </label>
+                  <ThumbnailCheck className="subject-check" name={item.name} checked={chosen} tabIndex={current ? 0 : -1}
+                    disabled={!eligible.has(item.path)} onChange={(_, shift) => mark(item.path, shift)}
+                    title={eligible.has(item.path) ? chosen ? '取消勾选' : '加入用途选择' : '已排除，保持原位'} />
                 </div>;
               }} />}
         </>}
         {loaded && !files.length ? empty : null}
-      {loaded && expanded && files.length > 0 && <div className="subject-selection">
-        <span aria-live="polite"><span>本层文件 · </span>已选 {selected.size} / {files.length}{hidden > 0 && <em>（含筛选外 {hidden}）</em>}</span>
-        <small>空格勾选 · Shift 连选</small>
-        <Button tone="quiet" disabled={!visible.some(f => eligible.has(f.path))} onClick={() => onSelectAll(visible)}>
-          {kind === 'all' ? '全选本层文件' : '全选当前结果'}
-        </Button>
-        <Button tone="quiet" disabled={!selected.size} onClick={onClear}>清空选择</Button>
-      </div>}
       </div>
       {!expanded && <div className="inline-empty"><Button onClick={() => setExpanded(true)}>显示本层素材</Button></div>}
+      {loaded && expanded && files.length > 0 && <div className="subject-selection">
+        {views}
+        <span aria-live="polite"><span>本层文件 · </span>已选 {selected.size} / {files.length}
+          {hidden > 0 && <em>（含筛选外 {hidden}）</em>}
+        </span>
+        <Button tone="quiet" disabled={!visible.some(f => eligible.has(f.path))} onClick={() => onSelectAll(visible)}
+          aria-label={kind === 'all' ? '全选本层文件' : '全选当前结果'}>
+          全选<span className="visually-hidden">{kind === 'all' ? '本层文件' : '当前结果'}</span>
+        </Button>
+        <Button tone="quiet" disabled={!selected.size} onClick={onClear} aria-label="清空选择">清空<span className="visually-hidden">选择</span></Button>
+        {densityControl}
+      </div>}
     </section>
     {divider}
-    <aside id="classification-purpose-controls" className="media-inspector purpose-editor-controls" hidden={!showInspector}
-      aria-label="素材用途编辑" data-editing={editing || undefined} aria-busy={waiting || undefined}>
-      <header className="browser-inspector-heading">
-        <button type="button" data-purpose-tab aria-label="设置用途" aria-pressed={!inspecting} data-count={inspecting && selected.size ? selected.size : undefined} onClick={() => setInfo(false)}>设置用途</button>
-        <button type="button" aria-label="文件信息" aria-pressed={inspecting} disabled={!file} onClick={() => setInfo(true)}>文件信息</button>
-      </header>
-      {file && showInspector && !editing && <div className="subject-inspection">
+    <aside id="classification-inspector" className="media-inspector subject-inspector" hidden={!showInspector}
+      aria-label="素材检查器" aria-busy={waiting || undefined}>
+      <header className="browser-inspector-heading"><h2>检查器</h2></header>
+      {file && showInspector && <div className="subject-inspection">
         {!single && <div className="media-inspector__preview" onDoubleClick={() => !waiting && open(file.path)}>
           {file.kind === 'other' ? <FileText size={32} /> :
             <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={760} alt={file.name} progressive retryable />}
@@ -248,10 +251,25 @@ export function SubjectBrowser({
           <small>{formatBytes(file.size)} · {formatDate(file.mtimeMs)}</small>
         </div>
       </div>}
-      {info && file && <MetadataDetails embedded file={file} metadata={displayedMetadata}
-        onRetry={media ? read.retry : undefined} loading={waiting || read.loading} />}
-      <div hidden={inspecting} className="purpose-form">{children}</div>
-      {editing && editorFooter}
+      <dl className="subject-facts">
+        <div><dt>所在目录</dt><dd><PathDetails label="正在查看的目录" path={directory} /></dd></div>
+        <div>
+          <dt>{file ? '当前用途' : '目录用途'}</dt>
+          <dd className={`purpose-badge--${purpose?.tone ?? 'ordinary'}`} title={purpose?.reason}>{purpose?.label ?? folderRole}</dd>
+        </div>
+        {file?.sidecars?.length ? <div><dt>附属文件</dt><dd>{file.sidecars.map(path =>
+          <span className="subject-companion" key={path} title={path}><Paperclip size={13} />{path.split('/').at(-1)}</span>)}</dd></div> : null}
+        {file?.possibleSidecars?.length ? <div><dt>归属待核对</dt><dd>{file.possibleSidecars.length} 个附属文件</dd></div> : null}
+      </dl>
+      {!inScope && <p className="subject-outside"><FolderOpen size={16} />此目录尚未勾选</p>}
+      {file && showInspector && <>
+        {!single && <button type="button" className="subject-metadata-toggle" aria-label="文件信息"
+          aria-expanded={info} onClick={() => setInfo(value => !value)}>
+          拍摄参数与元数据<ChevronDown size={15} />
+        </button>}
+        {showMetadata && <MetadataDetails embedded file={file} metadata={displayedMetadata}
+          onRetry={media ? read.retry : undefined} loading={waiting || read.loading} />}
+      </>}
     </aside>
     {shown && <FilePreviewDialog file={visible[previewIndex]} index={previewIndex} total={visible.length}
       onClose={() => setPreview(null)} onMove={amount => setPreview(visible[Math.max(0, Math.min(visible.length - 1, previewIndex + amount))].path)} />}

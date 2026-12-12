@@ -1,8 +1,9 @@
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { PreparationStatus } from '../components/PreparationStatus';
-import { ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
+import { ArrowRight, ChevronUp, PencilLine } from 'lucide-react';
 import {
   useEffect,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -27,7 +28,6 @@ import { CopyRoute } from '../components/import/CopyRoute';
 import { ImportPathStep } from '../components/import/ImportPathStep';
 import { ImportPlanStep } from '../components/import/ImportPlanStep';
 import { ImportSelectionStep } from '../components/import/ImportSelectionStep';
-import { WorkflowStepper, type WorkflowStep } from '../components/WorkflowStepper';
 import { Button, Notice } from '../components/Ui';
 import { errorMessage, formatBytes } from '../lib/format';
 
@@ -39,13 +39,6 @@ export type ImportWorkspacePhase =
   | 'plan'
   | 'executing'
   | 'result';
-
-const importSteps: readonly WorkflowStep[] = [
-  { label: '选择路径', description: '设置来源与目标' },
-  { label: '挑选素材', description: '选择要复制的文件' },
-  { label: '检查计划', description: '核对复制明细' },
-  { label: '复制结果', description: '查看结果与下一步' },
-];
 
 interface ImportWorkspaceState {
   phase: ImportWorkspacePhase;
@@ -154,6 +147,13 @@ export function ImportWorkspace({
   const [recoverySummary, setRecoverySummary] = useState<ImportRecoverySummary | null>(null);
   const [stopping, setStopping] = useState(false);
   const [pathsExpanded, setPathsExpanded] = useState(false);
+  const pathToggleRef = useRef<HTMLButtonElement>(null);
+  const restorePathFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!restorePathFocus.current) return;
+    restorePathFocus.current = false;
+    pathToggleRef.current?.focus({ preventScroll: true });
+  }, [pathsExpanded]);
   const [folderTreeWidth, setFolderTreeWidth] = useState(210);
   const activeScanIdRef = useRef<string | null>(null);
   const scanStartGeneration = useRef(0);
@@ -374,34 +374,32 @@ export function ImportWorkspace({
     : state.phase === 'selection' || state.phase === 'planning' || state.phase === 'plan'
       ? 'selection'
       : 'paths';
-  const activeStep = state.phase === 'selection'
-    ? 2
-    : state.phase === 'planning' || state.phase === 'plan'
-      ? 3
-      : state.phase === 'executing' || state.phase === 'result'
-        ? 4
-        : 1;
   const canTogglePaths = state.phase === 'selection' || state.phase === 'planning' || state.phase === 'plan';
   const showPaths = state.phase === 'paths' || state.phase === 'scanning' || (canTogglePaths && pathsExpanded);
+  const pathToggle = (
+    <button ref={pathToggleRef} type="button" className="import-path-toggle" aria-expanded={pathsExpanded}
+      onClick={() => {
+        restorePathFocus.current = true;
+        setPathsExpanded(current => !current);
+      }}>
+      {pathsExpanded ? <ChevronUp size={15} /> : <PencilLine size={15} />}
+      {pathsExpanded ? '收起路径' : '更改路径'}
+    </button>
+  );
+  // The editor and the compact route describe the same two endpoints.
+  // During plan review the frozen route always wins over editable preferences.
+  const route = showPaths ? null : (
+    <CopyRoute source={state.phase === 'plan' && plan ? plan.sourceRoot : sourceRoot}
+      destination={state.phase === 'plan' && plan ? plan.destinationRoot : destinationRoot}>
+      {pathToggle}
+    </CopyRoute>
+  );
 
   return (
     <div className={`import-workspace import-workspace--${state.phase} ${showPaths ? 'has-paths' : ''}`}>
-      <div className="import-workspace__topline">
-        <WorkflowStepper steps={importSteps} currentStep={activeStep} label="素材导入步骤" />
-        {canTogglePaths ? (
-          <button
-            type="button"
-            className="import-path-toggle"
-            aria-expanded={pathsExpanded}
-            onClick={() => setPathsExpanded((current) => !current)}
-          >
-            {pathsExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-            {pathsExpanded ? '隐藏路径选择' : '显示路径选择'}
-          </button>
-        ) : null}
-      </div>
       {showPaths && state.phase !== 'executing' && state.phase !== 'result' ? (
         <ImportPathStep
+          tools={canTogglePaths ? pathToggle : null}
           preferences={preferences}
           sourceRoot={sourceRoot}
           destinationRoot={destinationRoot}
@@ -433,6 +431,7 @@ export function ImportWorkspace({
 
       {state.phase === 'selection' ? (
         <ImportSelectionStep
+          route={route}
           sourceRoot={sourceRoot}
           destinationRoot={destinationRoot}
           filesById={state.filesById}
@@ -463,7 +462,7 @@ export function ImportWorkspace({
 
       {state.phase === 'planning' ? (
         <div className="import-planning">
-          <CopyRoute source={sourceRoot} destination={destinationRoot} />
+          {route}
           <PreparationStatus label="复制计划检查" progress={preparation.progress} onCancel={() => {
             planRequestRef.current += 1;
             dispatch({ type: 'phase', phase: 'selection' });
@@ -476,6 +475,7 @@ export function ImportWorkspace({
 
       {state.phase === 'plan' && plan ? (
         <ImportPlanStep
+          route={route}
           plan={plan}
           onBack={() => {
             invalidatePlanOnly();

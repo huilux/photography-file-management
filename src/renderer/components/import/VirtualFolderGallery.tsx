@@ -18,6 +18,7 @@ import {
 import type { ImportProjectionIndex } from '../../lib/import-selection';
 import { formatBytes } from '../../lib/format';
 import { useNavigationKey } from '../../lib/keyboard-mode';
+import { ThumbnailCheck } from '../ThumbnailCheck';
 import type { FileLocation } from '../FileLocator';
 import { Thumbnail } from '../Thumbnail';
 import { VideoDuration } from './VideoDuration';
@@ -306,18 +307,8 @@ function ImportFileCard({
         }
       }}
     >
-      <label className="import-file-card__check" title={selected ? '取消选择文件' : '选择文件'} onDoubleClick={(event) => event.stopPropagation()}>
-        <input
-          type="checkbox"
-          aria-label={`选择文件 ${file.name}`}
-          checked={selected}
-          onChange={(event) => onSelectionChange(
-            event.target.checked,
-            event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey,
-          )}
-          onClick={(event) => event.stopPropagation()}
-        />
-      </label>
+      <ThumbnailCheck className="import-file-card__check" name={file.name} checked={selected}
+        title={selected ? '取消选择文件' : '选择文件'} onChange={onSelectionChange} />
       <div className="import-file-card__visual">
         {hasMediaPreview ? (
           <Thumbnail

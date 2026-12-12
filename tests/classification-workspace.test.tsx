@@ -212,15 +212,15 @@ test('收起归类面板与往返概览不改变来源、文件或未提交的�
   await input(name, '黄昏');
   const panel = document.querySelector('.classification-purpose-layout')!;
   await click(button('收起目录'));
-  await click(button('收起用途'));
+  await click(button('收起检查器'));
   expect(panel.getAttribute('data-folders')).toBe('false');
-  expect(panel.getAttribute('data-purpose')).toBe('false');
+  expect(panel.getAttribute('data-inspector')).toBe('false');
   await click(button('查看概览'));
   expect(document.activeElement?.getAttribute('aria-label')).toBe('已选来源用途统计');
   await click(button('返回素材选择'));
   expect(document.activeElement).toBe(panel);
   await click(button('展开目录'));
-  await click(button('展开用途'));
+  await click(button('展开检查器'));
   expect(folder.checked).toBe(true);
   expect(document.querySelector<HTMLInputElement>('[aria-label="延时拍摄名称"]')?.value).toBe('黄昏');
   expect(window.photography.listDirectory).toHaveBeenCalledOnce();
@@ -252,7 +252,8 @@ test('补充未分配的默认规则保留手工路径和已选后缀，不会�
 
 test('parent selection cascades, partial selection remains visible, and planning includes the exact chosen scope', async () => {
   await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
-  expect(document.querySelector('[aria-label="导入归类步骤"]')?.classList.contains('workflow-stepper')).toBe(true);
+  expect(document.querySelector('.workflow-stepper')).toBeNull();
+  expect(document.querySelector('.classification-journey')?.textContent).toContain('/photos');
   expect(document.body.textContent).toContain('素材目录');
   expect(document.body.textContent).not.toContain('相机导入目录');
   const parent = document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!;
@@ -265,7 +266,7 @@ test('parent selection cascades, partial selection remains visible, and planning
   expect(parent.indeterminate).toBe(true);
   expect(video.checked).toBe(true);
   await click(button('配置归类规则'));
-  expect(document.querySelector('[aria-current="step"]')?.textContent).toContain('归类规则');
+  expect(document.querySelector('.rule-composer h2')?.textContent).toContain('普通素材去向');
   await click(button('生成可编辑的建议'));
   const names = [...document.querySelectorAll<HTMLInputElement>('.rule-card__folder input')].map((item) => item.value);
   expect(names).toEqual(['JPG', 'MP4']);
@@ -309,7 +310,7 @@ test('更换归类来源失败时旧移动计划立即失效', async () => {
   vi.mocked(window.photography.scanSourceFolders).mockRejectedValueOnce(new Error('目录已经移走'));
   await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/missing" />));
   expect(document.body.textContent).toContain('无法读取所选素材目录：目录已经移走');
-  expect(document.querySelector('[aria-current="step"]')?.textContent).toContain('选择目录');
+  expect(document.querySelector('.class-start')).not.toBeNull();
   expect(document.body.textContent).not.toContain('确认并开始归类');
 });
 

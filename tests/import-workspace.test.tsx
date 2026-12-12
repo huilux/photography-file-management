@@ -374,7 +374,7 @@ describe('mounted-media import workspace', () => {
     const api = vi.mocked(window.photography);
     await choosePathsAndScan(api);
     await emit(completeEvent());
-    await click(button('显示路径选择'));
+    await click(button('更改路径'));
     let release!: () => void;
     api.invalidateImportPlan.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
     await click(button('重新扫描'));
@@ -388,7 +388,7 @@ describe('mounted-media import workspace', () => {
     const api = vi.mocked(window.photography);
     await choosePathsAndScan(api);
     await emit(completeEvent());
-    await click(button('显示路径选择'));
+    await click(button('更改路径'));
     let release!: () => void;
     api.invalidateImportPlan.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
     await click(button('重新扫描'));
@@ -403,7 +403,7 @@ describe('mounted-media import workspace', () => {
     const api = vi.mocked(window.photography);
     await choosePathsAndScan(api);
     await emit(completeEvent());
-    await click(button('显示路径选择'));
+    await click(button('更改路径'));
     let release!: () => void;
     api.invalidateImportPlan.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
     const rescan = button('重新扫描');
@@ -755,11 +755,8 @@ describe('mounted-media import workspace', () => {
       chooseDirectory: ReturnType<typeof vi.fn>;
       startImportScan: ReturnType<typeof vi.fn>;
     };
-    const steps = document.querySelector<HTMLOListElement>('[aria-label="素材导入步骤"]');
-    expect(steps?.classList.contains('workflow-stepper')).toBe(true);
-    expect(steps?.children).toHaveLength(4);
-    expect(steps?.querySelector('[aria-current="step"]')?.textContent).toContain('选择路径');
-    expect(steps?.textContent).toContain('设置来源与目标');
+    expect(document.querySelector('.workflow-stepper')).toBeNull();
+    expect(document.querySelector('.import-path-step h2')?.textContent).toContain('复制素材');
     await choosePathsAndScan(api);
 
     expect(api.startImportScan).toHaveBeenCalledWith({
@@ -780,8 +777,10 @@ describe('mounted-media import workspace', () => {
     await emit({ ...completeEvent(), scanId: '20202020-2020-4020-8020-202020202020' });
     expect(document.querySelector('.import-selection')).toBeNull();
     await emit(completeEvent());
-    expect(steps?.querySelector('[aria-current="step"]')?.textContent).toContain('挑选素材');
-    expect(steps?.querySelector('.is-complete')?.textContent).toContain('选择路径');
+    const route = document.querySelector('.import-selection-toolbar .copy-route')!;
+    expect(route.textContent).toContain('/media/CARD');
+    expect(route.textContent).toContain('/photos/2026-08-25-shoot');
+    expect(route.querySelector('.import-path-toggle')?.getAttribute('aria-expanded')).toBe('false');
 
     const mp4Control = [...document.querySelectorAll<HTMLElement>('.import-extension-chip')]
       .find((item) => item.textContent?.includes('MP4'));
@@ -919,13 +918,17 @@ describe('mounted-media import workspace', () => {
     await emit(completeEvent());
 
     expect(document.querySelector('.import-path-step')).toBeNull();
-    const pathToggle = button('显示路径选择');
+    const pathToggle = button('更改路径');
     expect(pathToggle.getAttribute('aria-expanded')).toBe('false');
     await click(pathToggle);
     expect(document.querySelectorAll('.import-path-step .path-picker')).toHaveLength(2);
-    expect(button('隐藏路径选择').getAttribute('aria-expanded')).toBe('true');
-    await click(button('隐藏路径选择'));
+    expect(button('收起路径').getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('.copy-route')).toBeNull();
+    expect(document.activeElement).toBe(button('收起路径'));
+    await click(button('收起路径'));
     expect(document.querySelector('.import-path-step')).toBeNull();
+    expect(document.querySelectorAll('.copy-route')).toHaveLength(1);
+    expect(document.activeElement).toBe(button('更改路径'));
 
     const separator = document.querySelector<HTMLElement>('[role="separator"][aria-label="调整文件树宽度"]');
     expect(separator?.getAttribute('aria-valuenow')).toBe('210');
@@ -996,7 +999,7 @@ describe('mounted-media import workspace', () => {
     await emit(completeEvent());
     await click(checkbox('选择格式 MP4（2 个文件）'));
 
-    await click(button('显示路径选择'));
+    await click(button('更改路径'));
     await click(checkbox('显示隐藏项目'));
 
     expect(api.cancelImportScan).toHaveBeenCalledWith(scanId);

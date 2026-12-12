@@ -105,6 +105,12 @@ check('对账实际展示两侧差异与命名冲突',js("document.querySelector
 click('全部');js("document.querySelector('.diff-row--matched .diff-file').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));true")
 waitfor("!!document.querySelector('.preview-overlay')");check('对账双图隔离背景',js("document.querySelector('.sidebar').inert"));inspect('reconcile-viewer');cli('press','Escape')
 cli('press','Alt+3');choose('import-source','[aria-label="选择素材来源 · 只读"]');choose('import-empty-target','[aria-label="选择拍摄批次目录 · 电脑"]');click('开始扫描');waitfor("!!document.querySelector('[aria-label=\"选择文件夹 来源根目录\"]')")
+check('导入只有一行折叠路径且无编号栏',js('!document.querySelector(".workflow-stepper") && document.querySelectorAll(".copy-route").length===1'))
+cli('click','.import-path-toggle')
+waitfor('!!document.querySelector(".import-path-step")')
+check('更改路径只显示一对来源和目标',js('!document.querySelector(".copy-route") && document.querySelectorAll(".import-path-step .path-picker").length===2'))
+cli('click','.import-path-toggle')
+waitfor('document.activeElement.matches(".copy-route .import-path-toggle")')
 cli('click','[aria-label="选择文件夹 来源根目录"]');cli('check','[aria-label="完整内容校验（SHA-256）"]');inspect('import-selection');click('检查复制计划');waitfor("!!document.querySelector('.import-plan')");inspect('import-plan')
 before=manifest(paths['import-source']);click('最终确认')
 check('确认图标与两行标题的中点对齐', js('''(()=>{
@@ -132,7 +138,22 @@ report=json.loads(exported.read_text());check('导出包含全部文件与校验
 check('报告导出不改变来源',manifest(paths['import-source'])==before);cli('press','Escape')
 cli('press','Alt+4');native('choose',fixture='classification');click('选择素材目录');waitfor("!!document.querySelector('.classification-purpose-layout')")
 inspect('classification-source')
-check('归类当前目录和下一步常驻',js("(()=>{const a=document.querySelector('.classification-source>.stage-actions').getBoundingClientRect(),p=document.querySelector('.classification-purpose-layout').getBoundingClientRect(),h=document.querySelector('.classification-journey>.path-picker').getBoundingClientRect();return a.bottom<=innerHeight+1&&p.bottom<=a.top+1&&h.top>=0&&h.bottom<=p.top+1})()"))
+check('归类检查器只负责查看，底栏保留用途与范围',js('''(()=>{
+ const actions=document.querySelector('.classification-source-actions');
+ return !document.querySelector('.workflow-stepper') && !!actions.querySelector('[aria-label=素材用途]') &&
+ !!actions.querySelector('[aria-label=修改用途的对象]') && !document.querySelector('.subject-inspector [aria-label=素材用途]');
+})()'''))
+cli('select','select[aria-label=素材用途]','new')
+waitfor('document.activeElement.ariaLabel==="延时拍摄名称"')
+check('新建延时组默认只需填写组名',js('!document.querySelector(".group-options").open && !document.querySelector("[aria-label=连续编号用于视频]").checked'))
+cli('fill','[aria-label=延时拍摄名称]','候选草稿')
+cli('press','Escape')
+waitfor('!document.querySelector(".group-popover")')
+cli('click','.group-pending')
+check('重新打开保留未提交的组名',js('document.querySelector("[aria-label=延时拍摄名称]").value==="候选草稿"'))
+cli('click','[aria-label=取消编辑延时组]')
+check('取消延时编辑不生成用途或执行计划',js('!document.querySelector(".group-browser,.plan-stage,.purpose-badge--timelapse")'))
+check('归类当前目录和下一步常驻',js("(()=>{const a=document.querySelector('.classification-source-actions').getBoundingClientRect(),p=document.querySelector('.classification-purpose-editor').getBoundingClientRect(),h=document.querySelector('.classification-journey>.path-picker').getBoundingClientRect();return a.bottom<=innerHeight+1&&p.bottom<=a.top+1&&h.top>=0&&h.bottom<=p.top+1})()"))
 before=manifest(paths['classification']);click('配置归类规则');click('生成可编辑的建议');click('检查移动计划');waitfor("document.body.textContent.includes('确认并开始归类')");inspect('classification-plan')
 click('确认并开始归类');cli('press','Escape');check('归类确认取消不移动文件',manifest(paths['classification'])==before)
 click('确认并开始归类');waitfor("[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='移动 2 个文件'&&!button.disabled)");click('移动 2 个文件');waitfor("document.body.textContent.includes('归类完成')");inspect('classification-result')

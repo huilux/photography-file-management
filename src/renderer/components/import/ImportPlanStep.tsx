@@ -83,11 +83,13 @@ function FinalCopyDialog({
 
 export function ImportPlanStep({
   plan,
+  route = <CopyRoute source={plan.sourceRoot} destination={plan.destinationRoot} />,
   onBack,
   onExecute,
 }: {
   plan: ImportPlan;
   onBack: () => void;
+  route?: React.ReactNode;
   onExecute: () => void;
 }) {
   const [filter, setFilter] = useState<PlanFilter>('all');
@@ -114,7 +116,7 @@ export function ImportPlanStep({
 
   return (
     <section className="import-plan" aria-label="检查复制计划">
-      <CopyRoute source={plan.sourceRoot} destination={plan.destinationRoot} />
+      {route}
       <div className="import-plan__body">
         <aside className="import-plan__summary" aria-label="计划统计">
           <header>

@@ -65,16 +65,16 @@ test('只查看不勾选，切换视图、面板与概览保留当前文件和�
   expect(get('.filmstrip .is-active').title).toBe('C.JPG');
   expect(get('.browser-single-view')).toBe(document.activeElement);
   await press('F9');
-  expect(get('.purpose-editor-controls').hidden).toBe(true);
+  expect(get('.subject-inspector').hidden).toBe(true);
   expect(get('.classification-purpose-layout').dataset.folders).toBe('false');
   await press('F9');
-  expect(get('.purpose-editor-controls').hidden).toBe(false);
+  expect(get('.subject-inspector').hidden).toBe(false);
   await press('ArrowRight');
   await press('g');
   expect(document.activeElement).toBe(byName('预览 B.JPG'));
   expect(document.querySelectorAll('.subject-check input:checked')).toHaveLength(2);
   const layout = get('.classification-purpose-layout');
-  await click(get('.classification-source-actions button.button--quiet'));
+  await click(get('.classification-next button.button--quiet'));
   expect(document.activeElement).toBe(get('.source-purpose-summary'));
   expect(layout.hidden).toBe(true);
   await click(get('.source-purpose-summary header button'));
@@ -89,11 +89,11 @@ test('勾选不跳出文件信息，按类型收窄后全选只追加匹配项�
   await mount();
   await click(byName('文件信息'));
   await click(byName('选择文件 B.JPG'));
-  expect(byName('文件信息').getAttribute('aria-pressed')).toBe('true');
+  expect(byName('文件信息').getAttribute('aria-expanded')).toBe('true');
   await click(get('button[data-kind="raw"]'));
   expect(document.querySelectorAll('.purpose-file-card')).toHaveLength(1);
   expect(get('.subject-selection').textContent).toContain('含筛选外 1');
-  await click(get('.subject-selection button'));
+  await click(byName('全选当前结果'));
   expect(get('.purpose-target').textContent).toContain('2 个文件');
   await click(byName('单图视图'));
   expect(get('.file-preview__identity strong').textContent).toBe('D.RW2');
@@ -141,7 +141,7 @@ test('Vim 目录树移动焦点不改变参与范围，网格保留 G 和 gg，F
   await press('F9');
   await press('F9');
   expect(get('.classification-purpose-layout').dataset.folders).toBe('false');
-  expect(get('.purpose-editor-controls').hidden).toBe(false);
+  expect(get('.subject-inspector').hidden).toBe(false);
   await click(byName('预览 C.JPG'));
   await press('G', { shiftKey: true });
   expect(document.activeElement).toBe(byName('预览 A.JPG'));
@@ -157,15 +157,15 @@ test('从检查器和单图打开大图分别返回原入口，输入和弹窗�
   input.focus();
   await press('F9');
   const layout = get('.classification-purpose-layout');
-  expect(layout.dataset.purpose).toBe('true');
+  expect(layout.dataset.inspector).toBe('true');
   await click(byName('全窗口预览'));
   await press('F9');
-  expect(layout.dataset.purpose).toBe('true');
+  expect(layout.dataset.inspector).toBe('true');
   await press('Escape');
   expect(document.activeElement).toBe(byName('全窗口预览'));
   await press('F9');
   expect(document.activeElement).toBe(get('.media-card.is-selected'));
-  expect(layout.dataset.purpose).toBe('false');
+  expect(layout.dataset.inspector).toBe('false');
   await press('F9');
   await press('e');
   await click(byName('全窗口预览'));
@@ -177,25 +177,94 @@ test('从检查器和单图打开大图分别返回原入口，输入和弹窗�
   expect(window.photography.executeClassification).not.toHaveBeenCalled();
 });
 
-test('在文件信息中点击目录用途会重新展开编辑栏，延时草稿显示单独提醒，不提前修改用途', async () => {
+test('收起检查器仍可从目录定位到底栏应用用途，延时草稿可收起且不提前应用', async () => {
   await mount();
   await click(byName('文件信息'));
-  await click(byName('收起用途'));
+  await click(byName('收起检查器'));
   const callback = vi.fn((handler: FrameRequestCallback) => { queueMicrotask(() => handler(0)); return 1; });
   vi.stubGlobal('requestAnimationFrame', callback);
   await click(byName('编辑 素材目录 的用途'));
-  expect(get('.purpose-editor-controls').hidden).toBe(false);
-  expect(byName('设置用途').getAttribute('aria-pressed')).toBe('true');
+  expect(get('.subject-inspector').hidden).toBe(true);
+  expect(document.activeElement).toBe(byName('素材用途'));
+  expect(get('.classification-source-actions').contains(byName('素材用途'))).toBe(true);
   const purpose = byName('素材用途') as HTMLSelectElement;
   await act(async () => {
     purpose.value = 'new';
     purpose.dispatchEvent(new Event('change', { bubbles: true }));
   });
   expect(document.activeElement).toBe(byName('延时拍摄名称'));
-  expect(get('.group-pending').textContent).toContain('延时设置未保存');
+  expect(get('.group-options').hasAttribute('open')).toBe(false);
+  await press('Escape');
+  expect(get('.purpose-scope-warning').textContent).toContain('延时设置未保存');
+  await click(get('.group-pending'));
+  expect(document.activeElement).toBe(byName('延时拍摄名称'));
   expect(byName('编辑 素材目录 的用途').textContent).toContain('普通素材');
   await click(byName('取消编辑延时组'));
   expect(document.activeElement).toBe(purpose);
   expect(document.querySelector('.group-pending')).toBeNull();
+  expect(window.photography.createClassificationPlan).not.toHaveBeenCalled();
+});
+
+test('延时组只填名称即可加入，忽略组合输入、修饰键和长按，不生成文件计划', async () => {
+  await mount();
+  const select = byName('素材用途') as HTMLSelectElement;
+  await act(async () => {
+    select.value = 'new';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const name = byName('延时拍摄名称') as HTMLInputElement;
+  expect(document.activeElement).toBe(name);
+  expect(get('.group-options').hasAttribute('open')).toBe(false);
+  await press('Enter');
+  expect(name.getAttribute('aria-invalid')).toBe('true');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, '云海日出');
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(get('.group-path code').textContent).toBe('TimeLapse/云海日出');
+  await press('Enter', { isComposing: true });
+  await press('Enter', { repeat: true });
+  await press('Enter', { ctrlKey: true });
+  expect(document.activeElement).toBe(name);
+  expect(document.querySelector('.group-browser')).toBeNull();
+  await press('Enter');
+  expect(document.activeElement).toBe(select);
+  expect(document.querySelector('.group-popover')).toBeNull();
+  expect(get('.classification-journey [role="status"]').textContent).toContain('已更新 1 个目录的用途');
+  expect(get('.classification-source-actions').querySelector('.purpose-feedback')).toBeNull();
+  expect(get('.purpose-file-role').textContent).toBe('云海日出');
+  await click(byName('管理延时组'));
+  expect(get('.timelapse-group-list').textContent).toContain('保留结构 · JPG / RAW 分目录');
+  expect(get('.timelapse-group-list').textContent).not.toContain('连续编号');
+  expect(window.photography.createClassificationPlan).not.toHaveBeenCalled();
+  expect(window.photography.executeClassification).not.toHaveBeenCalled();
+});
+
+test('折叠延时选项或收起浮层不会丢掉已填名称、格式和编号选择', async () => {
+  await mount();
+  const select = byName('素材用途') as HTMLSelectElement;
+  await act(async () => {
+    select.value = 'new';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const input = byName('延时拍摄名称') as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '晚霞');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(get('.group-options summary'));
+  await click(get('.group-toggle input'));
+  await click(byName('连续编号用于视频'));
+  expect((byName('延时组内结构') as HTMLSelectElement).value).toBe('flat');
+  await click(byName('收起延时设置'));
+  expect(document.querySelector('.group-popover')).toBeNull();
+  expect(document.activeElement).toBe(select);
+  await click(get('.group-pending'));
+  expect(get('.group-options').hasAttribute('open')).toBe(true);
+  expect((get('.group-toggle input') as HTMLInputElement).checked).toBe(false);
+  expect((byName('连续编号用于视频') as HTMLInputElement).checked).toBe(true);
+  expect((byName('延时拍摄名称') as HTMLInputElement).value).toBe('晚霞');
+  await click(byName('取消编辑延时组'));
+  expect(document.querySelector('.group-browser')).toBeNull();
   expect(window.photography.createClassificationPlan).not.toHaveBeenCalled();
 });

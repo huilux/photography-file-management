@@ -263,6 +263,35 @@ button.browser-tree-toggle:hover { color: var(--accent); background: var(--surfa
 .browser-batch-check { left: 5px; }
 .browser-batch-check.is-checked { background: var(--primary); color: var(--primary-contrast); }
 .comparison-check, .comparison-number { right: 5px; background: var(--accent); color: var(--accent-contrast); border-color: var(--accent-contrast); }
+
+.thumbnail-check {
+  position: absolute;
+  inset: 2px auto auto 2px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.thumbnail-check input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.thumbnail-check span {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: white;
+  border: 1.5px solid rgb(255 255 255 / 90%);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%);
+  background: rgb(20 22 25 / 68%);
+  border-radius: 4px;
+}
+.thumbnail-check:hover span { background: var(--overlay-badge-bg); }
+.thumbnail-check input:checked + span { background: var(--primary); border-color: white; }
+.thumbnail-check input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+.thumbnail-check input:disabled { cursor: not-allowed; }
+.thumbnail-check input:disabled + span { opacity: .5; border-style: dashed; }
+
 .browser-grid-loading { flex: 1; overflow: hidden; padding: 12px; color: var(--muted); }
 .browser-grid-skeleton { display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 12px; margin-top: 12px; }
 .browser-grid-skeleton > div { aspect-ratio: 1.5; background: var(--surface); }

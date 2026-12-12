@@ -44,7 +44,7 @@ test('user creates one shoot across camera folders while automatically detected 
   await click(document.querySelector<HTMLElement>('[aria-label="编辑 100CAM 的用途"]')!);
   await change(select('素材用途'), 'new');
   await change(document.querySelector<HTMLInputElement>('[aria-label="延时拍摄名称"]')!, '积雨云');
-  await click(button('创建并加入延时组'));
+  await click(button('创建并加入'));
   expect(document.querySelector('[aria-label="编辑 100CAM 的用途"]')?.textContent).toContain('积雨云');
   await click(document.querySelector<HTMLElement>('[aria-label="编辑 101CAM 的用途"]')!);
   const option = [...select('素材用途').options].find((item) => item.text === '加入：积雨云')!;
@@ -82,8 +82,9 @@ test('mixed-folder file selection supports shift range, group assignment and rem
   expect(document.body.textContent).toContain('已选 3 / 3');
   expect([...document.querySelectorAll<HTMLInputElement>('.purpose-file-card input')].every((item) => item.checked)).toBe(true);
   await change(select('素材用途'), 'new'); await change(document.querySelector<HTMLInputElement>('[aria-label="延时拍摄名称"]')!, '日落');
-  await click(button('创建并加入延时组'));
+  await click(button('创建并加入'));
   expect(latest).toHaveLength(3); expect(latest.every((item) => item.scope === 'file' && item.purpose === 'timelapse')).toBe(true);
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="管理延时组"]')!);
   await click(button('移除')); expect(latest).toEqual([]); expect(document.body.textContent).toContain('相关素材恢复继承或自动用途');
 });
 
@@ -99,6 +100,7 @@ test('continuous numbering forces a flat group and lets the user reorder camera 
       ]} groups={groups} config={DEFAULT_PURPOSE_CONFIG} onAssignments={vi.fn()} onGroups={setGroups} />;
   }
   await act(async () => root.render(<Harness />));
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="管理延时组"]')!);
   await click(button('编辑'));
   expect(select('延时组内结构').value).toBe('flat');
   expect(select('延时组内结构').querySelector<HTMLOptionElement>('option[value="preserve"]')?.disabled).toBe(true);
@@ -116,7 +118,7 @@ test('continuous numbering forces a flat group and lets the user reorder camera 
 test('folder names open their files without changing source selection', async () => {
   await act(async () => root.render(<ClassificationWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} initialRoot="/media" />));
   expect(window.photography.listDirectory).toHaveBeenCalledWith('/media', DEFAULT_PREFERENCES.sidecarExtensions, expect.any(String));
-  expect(document.querySelector('.purpose-files')?.textContent).toContain('本层文件');
+  expect(document.querySelector('.subject-selection')?.textContent).toContain('本层文件');
   const source = document.querySelector<HTMLInputElement>('[aria-label="选择 100CAM 及子文件夹"]')!;
   expect(source.checked).toBe(false);
   await click(document.querySelector<HTMLElement>('[aria-label="查看 100CAM 的文件"]')!);
@@ -246,7 +248,7 @@ test('root scope and global exclusions update the overview and prepared request'
   await click(document.querySelector<HTMLElement>('[aria-label="编辑 100CAM 的用途"]')!);
   expect(document.querySelector('[aria-label="排除 JPG"]')).toBeNull();
   expect(document.body.textContent).toContain('全局排除：JPG');
-  await change(select('素材用途'), 'new'); await change(document.querySelector<HTMLInputElement>('[aria-label="延时拍摄名称"]')!, '日落'); await click(button('创建并加入延时组'));
+  await change(select('素材用途'), 'new'); await change(document.querySelector<HTMLInputElement>('[aria-label="延时拍摄名称"]')!, '日落'); await click(button('创建并加入'));
   expect(document.querySelector('[aria-label="延时摄影统计"]')?.textContent).toContain('0 个文件');
   expect(document.querySelector('[aria-label="暂不处理统计"]')?.textContent).toContain('2 个文件');
   await click(button('配置归类规则')); await click(button('检查移动计划'));
@@ -345,7 +347,7 @@ test('mixed directory uses one purpose control and groups only the selected JPG 
   await click(document.querySelector<HTMLElement>('[aria-label="选择文件 2.ARW"]')!);
   await change(select('素材用途'), 'new');
   await change(document.querySelector<HTMLInputElement>('[aria-label="延时拍摄名称"]')!, '积雨云');
-  await click(button('创建并加入延时组'));
+  await click(button('创建并加入'));
   expect(latest.map((item) => item.path)).toEqual(['/media/mixed/1.JPG', '/media/mixed/2.ARW']);
   expect(latest.every((item) => item.scope === 'file' && item.purpose === 'timelapse')).toBe(true);
   expect(latestGroups[0].splitFormats).toBe(true);
@@ -365,7 +367,7 @@ test('ordinary and proxy file overrides remain visible under a timelapse directo
   await change(select('素材用途'), 'new');
   const groupName = '积雨云从清晨到日落的完整延时拍摄';
   await change(document.querySelector<HTMLInputElement>('[aria-label="延时拍摄名称"]')!, groupName);
-  await click(button('创建并加入延时组'));
+  await click(button('创建并加入'));
   await change(select('修改用途的对象'), 'files');
   await click(document.querySelector<HTMLElement>('[aria-label="选择文件 1.JPG"]')!);
   await change(select('素材用途'), 'ordinary');

@@ -13,7 +13,7 @@ import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
 import { ClassificationResult, ClassificationRunning } from '../components/classification/Execution';
 import { ClassificationPlanReview } from '../components/ClassificationPlanReview';
 import { ClassificationPurposeEditor, type PurposeEditorDraft } from '../components/ClassificationPurposeEditor';
-import { ClassificationJourney, ClassificationStart, ScopeFolders } from '../components/classification/Journey';
+import { ClassificationLocation, ClassificationStart, ScopeFolders } from '../components/classification/Journey';
 import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, createClassificationPurposeResolver } from '../../shared/classification-purpose';
 import type { ClassificationExclusion, ClassificationPurpose, TimeLapseGroup } from '../../shared/contracts';
 import {
@@ -329,12 +329,11 @@ export function ClassificationWorkspace({
   const canBrowse = step === 1 && sourceReady && !detecting && !executing;
   const {
     layoutRef: workbenchRef, tree, inspector,
-    showFolders, setShowFolders, showInspector: showPurpose, setShowInspector: setShowPurpose, togglePanels,
+    showFolders, setShowFolders, showInspector, setShowInspector, togglePanels,
   } = useBrowserPanels(root, canBrowse);
   const [mode, setMode] = useState<SubjectView>('grid');
   const [density, setDensity] = useState(172);
-  const groupDraft = draft.purposeEditor?.form;
-  const editingGroup = groupDraft?.choice === 'new' || Boolean(groupDraft?.editingGroup);
+  const [feedbackArea, setFeedbackArea] = useState<HTMLDivElement | null>(null);
   const overviewRef = useRef<HTMLElement | null>(null);
   const [overview, setOverview] = useState(false);
   const focusOverviewChange = useRef(false);
@@ -702,12 +701,9 @@ export function ClassificationWorkspace({
 
   function editPurpose(folderPath: string) {
     setActiveFolder(folderPath);
-    setShowPurpose(true);
     requestAnimationFrame(() => {
-      const tab = workbenchRef.current?.querySelector<HTMLButtonElement>('.purpose-editor-controls [data-purpose-tab]');
-      if (!tab || tab.closest('[inert], [hidden]')) return;
-      tab.click();
-      tab.focus({ preventScroll: true });
+      const control = workbenchRef.current?.querySelector<HTMLSelectElement>('.purpose-apply-row select');
+      if (control && !control.closest('[hidden], [inert]')) control.focus({ preventScroll: true });
     });
   }
 
@@ -729,10 +725,15 @@ export function ClassificationWorkspace({
     </button>;
   }
 
+  const configureRules = (
+    <Button tone="primary" disabled={(!includeRootFiles || rootExtensions.length === 0) && selectedFolders.size === 0}
+      onClick={() => setStep(2)}>配置归类规则<ArrowRight size={17} /></Button>
+  );
+
   if (executing) {
     const total = progress?.total ?? (executionOperation === 'undo' ? undo.moveCount : plan?.moves.length) ?? 0;
     return <>
-      <ClassificationJourney root={executionRoot} step={4} busy />
+      <ClassificationLocation root={executionRoot} />
       <ClassificationRunning operation={executionOperation} total={total} progress={progress}
         finished={Boolean(execution) || progress?.phase === 'complete'} stopping={stoppingClassification}
         error={error} onStop={() => void stopAndRollback()} />
@@ -741,18 +742,18 @@ export function ClassificationWorkspace({
 
   return (
     <>
-      <ClassificationJourney root={step === 4 ? executionRoot : root} step={step} busy={planning || detecting || confirming || undoConfirming}
-        onChoose={step === 1 && (detecting || root) ? () => void chooseRoot() : undefined}
-        goBack={next => { setStep(next); setPlan(null); setError(''); }}>
+      <ClassificationLocation root={step === 4 ? executionRoot : root}
+        onChoose={step === 1 && (detecting || root) ? () => void chooseRoot() : undefined}>
+        {canBrowse && !overview && <div className="classification-feedback-area" ref={setFeedbackArea} />}
         {canBrowse && !overview && <div className="browser-panel-tools" role="group" aria-label="归类面板">
           <IconButton label={showFolders ? '收起目录' : '展开目录'} aria-expanded={showFolders} aria-controls="classification-source-folders"
             onClick={() => setShowFolders(value => !value)}><PanelLeft size={17} /><span className="visually-hidden">{showFolders ? '收起目录' : '展开目录'}</span></IconButton>
-          <IconButton label={showPurpose ? '收起用途' : '展开用途'} aria-expanded={showPurpose} aria-controls="classification-purpose-controls"
-            onClick={() => setShowPurpose(value => !value)}><PanelRight size={17} /><span className="visually-hidden">{showPurpose ? '收起用途' : '展开用途'}</span></IconButton>
-          <IconButton label={showFolders || showPurpose ? '隐藏两侧面板' : '还原面板'} aria-keyshortcuts="F9" title="显示或隐藏两侧面板（F9）"
-            onClick={togglePanels}>{showFolders || showPurpose ? <Maximize size={16} /> : <Minimize size={16} />}</IconButton>
+          <IconButton label={showInspector ? '收起检查器' : '展开检查器'} aria-expanded={showInspector} aria-controls="classification-inspector"
+            onClick={() => setShowInspector(value => !value)}><PanelRight size={17} /><span className="visually-hidden">{showInspector ? '收起检查器' : '展开检查器'}</span></IconButton>
+          <IconButton label={showFolders || showInspector ? '隐藏两侧面板' : '还原面板'} aria-keyshortcuts="F9" title="显示或隐藏两侧面板（F9）"
+            onClick={togglePanels}>{showFolders || showInspector ? <Maximize size={16} /> : <Minimize size={16} />}</IconButton>
         </div>}
-      </ClassificationJourney>
+      </ClassificationLocation>
 
       {undo.available && step !== 4 && !executing ? (
         <div className="undo-banner">
@@ -788,10 +789,15 @@ export function ClassificationWorkspace({
             }} /></div>
           ) : root && sourceReady ? (
             <>
+              {scanWarnings.length > 0 ? (
+                <Notice tone={incompleteScanWarnings.length ? 'warning' : 'info'}>
+                  {incompleteScanWarnings.length ? `有 ${incompleteScanWarnings.length} 项未完整读取；另 ${scanWarnings.length - incompleteScanWarnings.length} 项按规则跳过` : `已按规则跳过 ${scanWarnings.length} 项符号链接或特殊文件`}：{scanWarnings.slice(0, 3).map((item) => item.path).join('、')}{scanWarnings.length > 3 ? ` 等 ${scanWarnings.length} 项` : ''}
+                </Notice>
+              ) : null}
               <div ref={workbenchRef} hidden={overview}
-                className={`browser-layout classification-purpose-layout ${showFolders ? '' : 'browser-layout--no-folders'} ${showPurpose ? '' : 'browser-layout--no-inspector'}`}
+                className={`browser-layout classification-purpose-layout ${showFolders ? '' : 'browser-layout--no-folders'} ${showInspector ? '' : 'browser-layout--no-inspector'}`}
                 style={{ '--browser-tree-width': `${tree.width}px`, '--browser-inspector-width': `${inspector.width}px` } as React.CSSProperties}
-                data-folders={showFolders} data-purpose={showPurpose} tabIndex={-1}>
+                data-folders={showFolders} data-inspector={showInspector} tabIndex={-1}>
               <div className="folder-rail source-selection" id="classification-source-folders">
                 <div className="folder-rail__toolbar">
                   <strong>参与目录</strong>
@@ -834,8 +840,24 @@ export function ClassificationWorkspace({
               </div>
               <BrowserPanelDivider side="left" controls="classification-source-folders" label="调整归类目录宽度" {...tree} />
               <ClassificationPurposeEditor purposeResolver={purposeResolver}
-                mode={mode} density={density} showInspector={showPurpose}
-                divider={showPurpose && <BrowserPanelDivider side="right" controls="classification-purpose-controls" label="调整用途栏宽度" {...inspector} />}
+                mode={mode} density={density} showInspector={showInspector} feedbackArea={feedbackArea}
+                views={<div className="browser-view-mode" role="group" aria-label="归类浏览视图">
+                  {([['grid', '网格', LayoutGrid], ['single', '单图', ImageIcon], ['list', '列表', List]] as const).map(([value, title, Icon]) =>
+                    <button key={value} type="button" aria-pressed={mode === value} aria-label={title + '视图'}
+                      title={title + '视图' + (keyboard !== 'standard' ? '' : value === 'grid' ? ' (G)' : value === 'single' ? ' (E)' : '')}
+                      onClick={() => setMode(value)}>
+                      <Icon size={15} /><span>{title}</span>
+                    </button>)}
+                </div>}
+                densityControl={mode === 'grid' && <label className="thumbnail-size">
+                  <span>缩略图</span><input type="range" aria-label="缩略图大小" min="132" max="260" value={density}
+                    onChange={event => setDensity(Number(event.target.value))} />
+                </label>}
+                actions={<>
+                  <Button tone="quiet" onClick={() => toggleOverview(true)}>查看概览 · {sourceSummary.categories.reduce((sum, item) => sum + item.count, 0)} 个文件</Button>
+                  {configureRules}
+                </>}
+                divider={showInspector && <BrowserPanelDivider side="right" controls="classification-inspector" label="调整检查器宽度" {...inspector} />}
                 emptyFolders={(activeFolder === root ? folderTree : nodeByPath.get(activeFolder)?.children)?.length
                   ? <ScopeFolders folders={activeFolder === root ? folderTree : nodeByPath.get(activeFolder)?.children ?? []}
                       onInspect={setActiveFolder} />
@@ -866,35 +888,10 @@ export function ClassificationWorkspace({
                   </div>)}
                 </div>
               </section>
-              {scanWarnings.length > 0 ? (
-                <Notice tone={incompleteScanWarnings.length ? 'warning' : 'info'}>
-                  {incompleteScanWarnings.length ? `有 ${incompleteScanWarnings.length} 项未完整读取；另 ${scanWarnings.length - incompleteScanWarnings.length} 项按规则跳过` : `已按规则跳过 ${scanWarnings.length} 项符号链接或特殊文件`}：{scanWarnings.slice(0, 3).map((item) => item.path).join('、')}{scanWarnings.length > 3 ? ` 等 ${scanWarnings.length} 项` : ''}
-                </Notice>
-              ) : null}
-              <div className="stage-actions classification-source-actions browser-statusbar">
-                <div hidden={overview} className="browser-view-mode" role="group" aria-label="归类浏览视图">
-                  {([['grid', '网格', LayoutGrid], ['single', '单图', ImageIcon], ['list', '列表', List]] as const).map(([value, title, Icon]) =>
-                    <button key={value} type="button" aria-pressed={mode === value} aria-label={title + '视图'}
-                      title={title + '视图' + (keyboard !== 'standard' ? '' : value === 'grid' ? ' (G)' : value === 'single' ? ' (E)' : '')}
-                      onClick={() => setMode(value)}>
-                      <Icon size={15} /><span>{title}</span>
-                    </button>)}
-                </div>
-                {editingGroup && !overview
-                  ? <button type="button" className="source-policy group-pending" onClick={() => editPurpose(activeFolder)}
-                    title="当前延时设置尚未应用，下步将使用已保存的用途">延时设置未保存</button>
-                  : <span className="source-policy" title="勾选父级会选中子目录，可逐项取消。排除后缀保持原位，隐藏项与链接跳过。">
-                    {(includeRootFiles ? 1 : 0) + selectedFolders.size} 处目录参与
-                  </span>}
-                {mode === 'grid' && !overview && <label className="thumbnail-size">
-                  <span>缩略图</span><input type="range" aria-label="缩略图大小" min="132" max="260" value={density}
-                    onChange={event => setDensity(Number(event.target.value))} />
-                </label>}
-                <Button tone="quiet" hidden={overview} onClick={() => toggleOverview(true)}>查看概览 · {sourceSummary.categories.reduce((sum, item) => sum + item.count, 0)} 个文件</Button>
-                <Button tone={editingGroup && !overview ? 'secondary' : 'primary'} disabled={(!includeRootFiles || rootExtensions.length === 0) && selectedFolders.size === 0} onClick={() => setStep(2)}>
-                  配置归类规则<ArrowRight size={17} />
-                </Button>
-              </div>
+              {overview && <div className="stage-actions classification-source-actions">
+                <span>概览只统计参与归类的主体文件</span>
+                {configureRules}
+              </div>}
             </>
           ) : (
             <ClassificationStart choose={() => void chooseRoot()} retry={root ? () => void loadRoot(root, draft) : undefined}
@@ -917,7 +914,8 @@ export function ClassificationWorkspace({
 
       {step === 3 && plan ? (
         <ClassificationPlanReview key={plan.id} plan={plan} timeLapseGroups={timeLapseGroups}
-          onResolve={resolveSidecar} onBack={() => setStep(2)} onConfirm={() => setConfirming(true)} />
+          onResolve={resolveSidecar} onSelectSources={() => { setPlan(null); setStep(1); setError(''); }}
+          onBack={() => { setPlan(null); setStep(2); setError(''); }} onConfirm={() => setConfirming(true)} />
       ) : null}
 
       {step === 4 && <ClassificationResult result={execution} operation={executionOperation}

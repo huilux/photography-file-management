@@ -5,6 +5,7 @@ import { errorMessage } from '../../lib/format';
 import { Button, Notice, PathPicker, Spinner } from '../Ui';
 
 export function ImportPathStep({
+  tools,
   preferences,
   sourceRoot,
   destinationRoot,
@@ -17,6 +18,7 @@ export function ImportPathStep({
   onScan,
   onCancel,
 }: {
+  tools?: React.ReactNode;
   preferences: AppPreferences;
   sourceRoot: string;
   destinationRoot: string;
@@ -102,6 +104,7 @@ export function ImportPathStep({
             {scanLabel}
           </Button>
         )}
+        {tools}
       </div>
       {choiceError ? <Notice tone="danger">{choiceError}</Notice> : null}
 

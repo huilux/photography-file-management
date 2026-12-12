@@ -110,6 +110,7 @@ function FolderBranch({
 export function ImportSelectionStep({
   sourceRoot,
   destinationRoot,
+  route = <CopyRoute source={sourceRoot} destination={destinationRoot} />,
   children,
   filesById,
   folders,
@@ -120,6 +121,7 @@ export function ImportSelectionStep({
   onTreeWidthChange,
   onSelectedChange,
 }: {
+  route?: ReactNode;
   sourceRoot: string;
   destinationRoot: string;
   children: ReactNode;
@@ -222,7 +224,7 @@ export function ImportSelectionStep({
           {showTree ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
           {showTree ? '收起文件夹' : '展开文件夹'}
         </Button>
-        <CopyRoute source={sourceRoot} destination={destinationRoot} />
+        {route}
         <span className="import-selection-count">{folders.length} 个顶层目录 · {extensions.length} 种格式 · 共 {filesById.size} 个文件</span>
         <Button tone="quiet" disabled={summary.files === filesById.size} onClick={() => changeMany(orderedFileIds, true)}>全选来源</Button>
         <Button tone="quiet" disabled={!summary.files} onClick={() => changeMany(orderedFileIds, false)}>清空选择</Button>

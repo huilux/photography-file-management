@@ -192,7 +192,7 @@ test('an unfinished timelapse group form keeps its input and file-only scope wit
   expect(field('延时拍摄名称').value).toBe('还没创建的延时');
   expect(field('连续编号用于视频').checked).toBe(true);
   expect(document.querySelector<HTMLSelectElement>('[aria-label="修改用途的对象"]')!.value).toBe('files');
-  expect(button('创建并加入延时组').disabled).toBe(true);
+  expect(button('创建并加入').disabled).toBe(true);
 });
 
 test('classification settings saving in the background releases its editing lock on return', async () => {

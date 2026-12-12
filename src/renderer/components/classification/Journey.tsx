@@ -1,42 +1,22 @@
-import { Check, ChevronRight, FolderInput, FolderOpen, FolderTree, Images, ListChecks, Settings2 } from 'lucide-react';
+import { ChevronRight, FolderInput, FolderOpen, FolderTree, Images, ListChecks, Settings2 } from 'lucide-react';
 import { PathDetails } from '../PathDetails';
 import { Button } from '../Ui';
 
-const steps = ['选择目录', '归类规则', '检查计划', '执行结果'];
-
-export function ClassificationJourney({ root, step, busy, onChoose, goBack, children }: {
+export function ClassificationLocation({ root, onChoose, children }: {
   children?: React.ReactNode;
   root: string;
-  step: number;
-  busy: boolean;
   onChoose?: () => void;
-  goBack?: (step: number) => void;
 }) {
+  if (!root && !onChoose) return null;
   return <header className="classification-journey">
     <div className="path-picker">
-      <FolderOpen size={19} aria-hidden="true" />
-      {root ? <div className="journey-path">
+      <FolderOpen size={18} aria-hidden="true" />
+      <div className="journey-path">
         <small className="visually-hidden">素材目录</small>
-        <PathDetails path={root} label="素材目录" />
-      </div> : <strong>本地素材归类</strong>}
-      {onChoose && <Button tone="quiet" aria-label="更换素材目录" title="更换素材目录" onClick={onChoose}>更换</Button>}
+        {root ? <PathDetails path={root} label="素材目录" /> : <span>正在读取目录…</span>}
+      </div>
+      {onChoose && <Button tone="quiet" aria-label="更换素材目录" onClick={onChoose}>更换</Button>}
     </div>
-    <ol className="workflow-stepper classification-steps" aria-label="导入归类步骤">
-      {steps.map((label, i) => {
-        const number = i + 1;
-        const prior = number < step;
-        const enabled = prior && !busy && step < 4 && goBack;
-        const content = <>
-          <span aria-hidden="true">{prior ? <Check size={15} /> : number}</span>
-          {label}
-        </>;
-        return <li key={label} aria-current={number === step ? 'step' : undefined} data-done={prior || undefined}>
-          {enabled
-            ? <button type="button" title={`返回${label}`} onClick={() => goBack(number)}>{content}</button>
-            : <span>{content}</span>}
-        </li>;
-      })}
-    </ol>
     {children}
   </header>;
 }

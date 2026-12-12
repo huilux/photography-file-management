@@ -123,12 +123,13 @@ interface Props {
   plan: ClassificationPlan;
   timeLapseGroups: TimeLapseGroup[];
   onResolve: (path: string, owner: string | null) => void;
+  onSelectSources: () => void;
   onBack: () => void;
   onConfirm: () => void;
 }
 
 /** Keep the frozen plan separate from the projection selected for review. */
-export function ClassificationPlanReview({ plan, timeLapseGroups, onResolve, onBack, onConfirm }: Props) {
+export function ClassificationPlanReview({ plan, timeLapseGroups, onResolve, onSelectSources, onBack, onConfirm }: Props) {
   const { summary, root } = plan;
   const issuesRef = useRef<HTMLElement>(null);
   const [gallery, setGallery] = useState<{ items: ClassificationMove[]; index: number } | null>(null);
@@ -271,6 +272,7 @@ export function ClassificationPlanReview({ plan, timeLapseGroups, onResolve, onB
       }))} />}
     <div className="stage-actions stage-actions--split">
       <Button tone="quiet" onClick={onBack}><ArrowLeft size={17} />返回修改规则</Button>
+      <Button tone="quiet" onClick={onSelectSources}>重选素材</Button>
       <div className="stage-actions__scope">
         {blocking ? <strong className="is-risk"><CircleAlert size={16} />请先解决全部阻止项</strong> :
           <span>{plan.keepEmptySourceFolders === false ? '清理已勾选的空来源目录' : '保留空来源目录'} · 移动不生成备份</span>}
