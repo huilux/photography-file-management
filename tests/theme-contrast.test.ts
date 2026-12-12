@@ -125,6 +125,7 @@ describe.each(cssFiles)('%s theme tokens and contrast', (fileName) => {
       ['--faint', '--surface'],
       ['--faint', '--surface-raised'],
       ['--faint', '--sunken'],
+      ['--faint', '--accent-soft'],
       ['--primary-contrast', '--primary'],
       ['--primary-contrast', '--primary-hover'],
       ['--primary-contrast', '--danger'],

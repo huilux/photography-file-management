@@ -266,3 +266,76 @@ test('素材浏览默认网格，可切换单图视图复用查看器与胶片�
   expect(document.querySelector('.browser-single-view')).toBeNull();
   expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('1.jpg');
 });
+
+async function press(key: string, modifiers: KeyboardEventInit = {}) {
+  await act(async () => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifiers }));
+  });
+  await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+}
+
+test('F9 恢复原有单侧面板及自定义宽度，分隔条支持方向键和双击复位', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  const divider = () => document.querySelector<HTMLElement>('[aria-label="调整检查器宽度"]')!;
+  const width = () => Number(divider().getAttribute('aria-valuenow'));
+  const initial = width();
+  divider().focus();
+  await press('ArrowLeft');
+  expect(width()).toBe(initial + 20);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="收起文件夹栏"]')!.click());
+  divider().focus();
+  await press('F9');
+  expect(document.querySelector('.media-inspector')).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector('.media-card.is-selected'));
+  await press('ArrowRight');
+  await press('F9');
+  expect(getComputedStyle(document.querySelector('#browser-folder-rail')!).display).toBe('none');
+  expect(document.querySelector('.media-inspector__title strong')?.textContent).toBe('1.jpg');
+  expect(width()).toBe(initial + 20);
+  await act(async () => divider().dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(width()).toBe(initial);
+  expect(window.photography.listDirectory).toHaveBeenCalledTimes(1);
+});
+
+test('搜索框保留字母输入，Esc 返回选片，单图换片和全选后仍可用键盘', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  document.querySelector<HTMLElement>('.media-card')!.focus();
+  await press('f', { ctrlKey: true });
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('搜索当前目录');
+  await press('e');
+  expect(document.querySelector('.browser-single-view')).toBeNull();
+  await press('Escape');
+  expect(document.activeElement).toBe(document.querySelector('.media-card.is-selected'));
+  await press('e');
+  expect(document.activeElement).toBe(document.querySelector('.browser-single-view'));
+  expect(document.querySelector('.media-inspector__preview')).toBeNull();
+  const next = document.querySelector<HTMLButtonElement>('.browser-single-view [aria-label="下一项"]')!;
+  await act(async () => { next.focus(); next.click(); });
+  expect(document.querySelector('.file-preview__position')?.textContent).toBe('2 / 2');
+  await press('ArrowLeft');
+  expect(document.querySelector('.file-preview__position')?.textContent).toBe('1 / 2');
+  await press('a', { ctrlKey: true });
+  expect(document.querySelectorAll('.browser-batch-check.is-checked')).toHaveLength(2);
+  expect(document.activeElement).toBe(document.querySelector('.media-card.is-selected'));
+  await press('e');
+  expect(document.querySelector('.browser-single-view')).toBeNull();
+  await press('Escape');
+  expect(document.querySelector('.browser-batch-check')).toBeNull();
+  await press('e');
+  await press('ArrowRight');
+  await press('g');
+  expect(document.activeElement?.textContent).toContain('1.jpg');
+});
+
+test('弹层打开期间，双侧面板、搜索和网格模式快捷键不影响背景', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  document.querySelector<HTMLElement>('.media-card')!.focus();
+  await press(' ');
+  await press('F9');
+  await press('e');
+  await press('f', { ctrlKey: true });
+  expect(document.querySelector('.media-inspector')).not.toBeNull();
+  expect(document.querySelector('.browser-single-view')).toBeNull();
+  expect(document.activeElement).not.toBe(document.querySelector('[aria-label="搜索当前目录"]'));
+  expect(document.querySelector('.file-preview-dialog')).not.toBeNull();
+});

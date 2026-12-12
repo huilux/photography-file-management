@@ -174,6 +174,97 @@ test('深层目录可以一键返回浏览起点并保留历史', async () => {
   expect(document.querySelector('.browser-current-path summary strong')?.textContent).toBe('one');
 });
 
+async function renderLocation(browserRoot: string, currentDirectory: string) {
+  vi.mocked(window.photography.listDirectory).mockImplementation(async directory => ({
+    ...listing(directory, directory === '/' ? [] : [file('IMG_0001.jpg', directory)]),
+    parent: directory === '/' ? null : directory.slice(0, directory.lastIndexOf('/')) || '/',
+  }));
+  const saved = { ...preferences, browser: { ...preferences.browser, root: browserRoot, currentDirectory } };
+  await act(async () => root.render(<BrowserWorkspace preferences={saved} setPreferences={vi.fn()} />));
+  return document.querySelector<HTMLDetailsElement>('.browser-current-path')!;
+}
+
+test('路径栏可跳转最近两级，展开后可进入起点以内的任一上级并沿历史返回', async () => {
+  const home = '/mnt/外拍素材';
+  const day = `${home}/第一天`;
+  const camera = `${day}/相机 A`;
+  const card = `${camera}/DCIM`;
+  const current = `${card}/100MEDIA`;
+  const details = await renderLocation(home, current);
+  const summary = details.querySelector('summary')!;
+  const breadcrumbs = [...document.querySelectorAll<HTMLButtonElement>('.browser-ancestor button')];
+  expect(breadcrumbs.map(node => node.textContent)).toEqual(['相机 A', 'DCIM']);
+  await act(async () => breadcrumbs[0].click());
+  expect(summary.title).toBe(camera);
+  expect(window.photography.updatePreferences).toHaveBeenLastCalledWith({ browser: { currentDirectory: camera } });
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="后退"]')!.click());
+  expect(summary.title).toBe(current);
+  await act(async () => summary.click());
+  const parents = [...details.querySelectorAll<HTMLButtonElement>('[aria-label="上级目录"] button')];
+  expect(parents.map(node => node.title)).toEqual([home, day, camera, card]);
+  await act(async () => parents[1].click());
+  expect(details.open).toBe(false);
+  expect(document.activeElement).toBe(summary);
+  expect(summary.title).toBe(day);
+  expect(document.querySelector<HTMLButtonElement>('[aria-label="前进"]')?.disabled).toBe(true);
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="后退"]')!.click());
+  expect(summary.title).toBe(current);
+});
+
+test('完整路径可全选，复制失败可重试，Esc 收起并返回路径入口', async () => {
+  const current = '/photos/长路径/机位 A/夜景';
+  window.photography.copyPath = vi.fn().mockRejectedValueOnce(new Error('剪贴板暂不可用')).mockResolvedValue(undefined);
+  const details = await renderLocation('/photos', current);
+  const summary = details.querySelector('summary')!;
+  await act(async () => summary.click());
+  expect(details.open).toBe(true);
+  const field = details.querySelector<HTMLTextAreaElement>('[aria-label="当前目录完整路径"]')!;
+  await act(async () => field.focus());
+  expect(field.readOnly).toBe(true);
+  expect(field.value).toBe(current);
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, current.length]);
+  const copy = [...details.querySelectorAll('button')].find(button => button.textContent === '复制目录路径')!;
+  await act(async () => copy.click());
+  expect(document.body.textContent).toContain('复制路径失败：剪贴板暂不可用');
+  await act(async () => copy.click());
+  expect(window.photography.copyPath).toHaveBeenLastCalledWith(current);
+  expect(document.body.textContent).not.toContain('剪贴板暂不可用');
+  expect(document.body.textContent).toContain('已复制完整路径');
+  await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(details.open).toBe(false);
+  expect(document.activeElement).toBe(summary);
+  expect(window.photography.updatePreferences).not.toHaveBeenCalled();
+});
+
+test.each(['/photos', '/'])('Alt+↑ 进入上级，在浏览起点 %s 禁止继续向上', async home => {
+  const current = home === '/' ? '/DCIM' : '/photos/DCIM';
+  const details = await renderLocation(home, current);
+  const up = document.querySelector<HTMLButtonElement>('[aria-label="上一级目录"]')!;
+  const pressUp = () => new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true, cancelable: true });
+  expect(up.disabled).toBe(false);
+  expect(details.querySelector<HTMLButtonElement>('[aria-label="上级目录"] button')?.title).toBe(home);
+  await act(async () => document.querySelector<HTMLInputElement>('[aria-label="搜索当前目录"]')!.dispatchEvent(pressUp()));
+  expect(details.querySelector('summary')?.title).toBe(current);
+  await act(async () => window.dispatchEvent(pressUp()));
+  expect(details.querySelector('summary')?.title).toBe(home);
+  expect(document.querySelector('.browser-ancestor')).toBeNull();
+  expect(details.querySelector('[aria-label="上级目录"]')).toBeNull();
+  expect(up.disabled).toBe(true);
+  vi.mocked(window.photography.listDirectory).mockClear();
+  await act(async () => window.dispatchEvent(pressUp()));
+  await act(async () => up.click());
+  expect(window.photography.listDirectory).not.toHaveBeenCalled();
+  expect(window.photography.updatePreferences).toHaveBeenCalledTimes(1);
+  expect(window.photography.updatePreferences).toHaveBeenCalledWith({ browser: { currentDirectory: home } });
+});
+
+test('与起点同前缀的相邻目录不恢复为当前位置，也不进入路径栏', async () => {
+  const details = await renderLocation('/photos', '/photos-archive/旧目录');
+  expect(details.querySelector('summary')?.title).toBe('/photos');
+  expect(document.querySelector('.browser-ancestor')).toBeNull();
+  expect(vi.mocked(window.photography.listDirectory).mock.calls.map(([path]) => path)).toEqual(['/photos']);
+});
+
 test('刷新当前目录保留仍存在的选择，显示读取警告，并在文件消失后选择首项', async () => {
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
   await act(async () => document.querySelectorAll<HTMLButtonElement>('.media-card')[1].click());

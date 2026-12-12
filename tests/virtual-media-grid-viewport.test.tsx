@@ -165,3 +165,15 @@ test('deletion keeps the old top photo while a later filter change resets the vi
   await act(async () => root.render(<Harness items={[...remaining].reverse()} revision={1} />));
   expect(document.querySelector<HTMLElement>('.media-grid')!.scrollTop).toBe(0);
 });
+
+test('末行照片随列数改变而换行后，方向键继续从原照片选片', async () => {
+  await act(async () => root.render(<Harness />));
+  document.querySelector<HTMLButtonElement>('[data-grid-index="0"]')!.focus();
+  await press('End');
+  for (const nextWidth of [1250, 810]) {
+    await act(async () => { width = nextWidth; resize(); });
+    expect(document.activeElement?.textContent).toBe(files.at(-1)!.path);
+  }
+  await press('ArrowLeft');
+  expect(document.activeElement?.textContent).toBe(files.at(-2)!.path);
+});

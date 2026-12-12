@@ -5,15 +5,15 @@ import { shareRead, type SharedRead } from '../../shared/shared-read';
 import {
   ArrowDown,
   ArrowUp,
-  ChevronDown,
+  SquareCheckBig,
+  PanelLeft,
+  PanelRight,
+  Maximize,
+  Minimize,
   ChevronLeft,
   ChevronRight,
-  PanelLeftClose,
-  PanelLeftOpen,
   PanelRightClose,
-  PanelRightOpen,
   SlidersHorizontal,
-  ShieldCheck,
   Columns2,
   Film,
   Check,
@@ -33,7 +33,9 @@ import {
   X,
   Trash2,
 } from 'lucide-react';
-import { createPortal } from 'react-dom';
+import { BrowserLocation } from '../components/BrowserLocation';
+import { BrowserPanelDivider } from '../components/BrowserPanelDivider';
+import { useBrowserPanels } from '../lib/use-browser-panels';
 import {
   useCallback,
   useEffect,
@@ -42,7 +44,6 @@ import {
   useState,
   type CSSProperties,
   type Dispatch,
-  type PointerEvent as ReactPointerEvent,
   type SetStateAction,
 } from 'react';
 import type {
@@ -174,7 +175,7 @@ export function BrowserWorkspace({
     completed: number;
     total: number;
   } | null>(null);
-  const [thumbSize, setThumbSize] = useState(184);
+  const [thumbSize, setThumbSize] = useState(172);
   const [viewMode, setViewMode] = useState<'grid' | 'single'>('grid');
   const [previewPath, setPreviewPath] = useState('');
   const [trashTarget, setTrashTarget] = useState<FileDescriptor[] | null>(null);
@@ -214,12 +215,8 @@ export function BrowserWorkspace({
       : current.length < 4 ? [...current, file] : current);
   };
   const [metadataExpanded, setMetadataExpanded] = useState(false);
-  const [showInspector, setShowInspector] = useState(true);
-  const [showFolders, setShowFolders] = useState(true);
-  const [headingHost, setHeadingHost] = useState<HTMLElement | null>(null);
-  useEffect(() => { setHeadingHost(document.getElementById('browser-heading-tools')); }, []);
-  const [treeWidth, setTreeWidth] = useState(() => window.innerWidth <= 1320 ? 232 : 252);
-  const [layoutWidth, setLayoutWidth] = useState(1000);
+  const { layoutRef, tree, inspector, showFolders, setShowFolders, showInspector, setShowInspector, togglePanels } = useBrowserPanels(root);
+  const panelsHidden = !showFolders && !showInspector;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -230,41 +227,47 @@ export function BrowserWorkspace({
   const gridRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const metadataInputRef = useRef<HTMLInputElement>(null);
-  const layoutRef = useRef<HTMLDivElement>(null);
-  const pathDetailsRef = useRef<HTMLDetailsElement>(null);
+  const singleViewActive = viewMode === 'single' && !multiMode && !compareMode;
+  const focusResults = useCallback(() => {
+    const layout = layoutRef.current;
+    if (!layout || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+    (gridRef.current ?? layout.querySelector<HTMLElement>('.browser-single-view')
+      ?? layout.querySelector<HTMLElement>('.media-grid-wrap'))?.focus({ preventScroll: true });
+  }, [layoutRef]);
+  const switchView = useCallback((mode: 'grid' | 'single') => {
+    if (mode === 'single' && (multiMode || compareMode)) return;
+    setViewMode(mode);
+    requestAnimationFrame(focusResults);
+  }, [compareMode, multiMode, focusResults]);
   useEffect(() => {
-    if (keyboardMode !== 'vim') return;
     const key = (event: KeyboardEvent) => {
-      if (modifiedShortcut(event) || event.shiftKey || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      if (event.key === '/' && !ownsPreviewKeys(event.target)) {
-        event.preventDefault(); searchInputRef.current?.focus();
-      } else if (event.key === 'Escape' && event.target === searchInputRef.current) {
+      if (!layoutRef.current || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey
+        || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (event.key === 'Escape' && event.target === searchInputRef.current && !modifiedShortcut(event)) {
         event.preventDefault();
-        (gridRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ?? gridRef.current ?? layoutRef.current?.querySelector<HTMLElement>('.media-grid-wrap'))?.focus();
+        focusResults();
+        return;
+      }
+      const searchShortcut = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f';
+      if (ownsPreviewKeys(event.target) && !(searchShortcut && event.target === searchInputRef.current)) return;
+      if (searchShortcut || (!modifiedShortcut(event) && keyboardMode === 'vim' && event.key === '/')) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (!modifiedShortcut(event) && event.key === 'F9') {
+        event.preventDefault();
+        togglePanels();
+        if (event.target instanceof Element && event.target.closest('.folder-rail, .media-inspector, [role="separator"]')) {
+          requestAnimationFrame(focusResults);
+        }
+      } else if (!modifiedShortcut(event) && keyboardMode === 'standard' && (event.key === 'g' || event.key === 'e')) {
+        event.preventDefault();
+        switchView(event.key === 'g' ? 'grid' : 'single');
       }
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [keyboardMode]);
-  useEffect(() => {
-    const dismissPath = (event: PointerEvent) => {
-      const details = pathDetailsRef.current;
-      if (details?.open && event.target instanceof Node && !details.contains(event.target)) details.open = false;
-    };
-    const closePath = (event: KeyboardEvent) => {
-      const details = pathDetailsRef.current;
-      if (event.key !== 'Escape' || !details?.open || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      event.preventDefault();
-      details.open = false;
-      details.querySelector('summary')?.focus();
-    };
-    document.addEventListener('pointerdown', dismissPath);
-    document.addEventListener('keydown', closePath);
-    return () => { document.removeEventListener('pointerdown', dismissPath); document.removeEventListener('keydown', closePath); };
-  }, []);
-  useEffect(() => { if (pathDetailsRef.current) pathDetailsRef.current.open = false; }, [listing?.directory]);
-  const draggingTreeRef = useRef(false);
-  const treeWidthCustomized = useRef(false);
+  }, [focusResults, keyboardMode, layoutRef, switchView, togglePanels]);
   const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, CaptureTime | null>; errors: Record<string, string>; complete: boolean }>({ listing: null, values: {}, errors: {}, complete: false });
   const metadataRequests = useRef<{
     listing: DirectoryListing | null;
@@ -388,28 +391,6 @@ export function BrowserWorkspace({
     cache.pending.delete(filePath);
   }
 
-  const reservedBrowserWidth = () => 6 + 310 + (showInspector ? window.innerWidth <= 1320 ? 276 : 296 : 0);
-  const maxTreeWidth = () => Math.max(180, layoutWidth - reservedBrowserWidth());
-  const setClampedTreeWidth = (width: number) => { treeWidthCustomized.current = true; setTreeWidth(Math.round(Math.min(maxTreeWidth(), Math.max(180, width)))); };
-  const handleTreePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!draggingTreeRef.current || !layoutRef.current) return;
-    setClampedTreeWidth(event.clientX - layoutRef.current.getBoundingClientRect().left);
-  };
-
-  useEffect(() => {
-    const layout = layoutRef.current;
-    if (!layout || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry?.contentRect.width ?? layout.clientWidth;
-      if (width <= 0) return;
-      setLayoutWidth(width);
-      const reserved = reservedBrowserWidth();
-      setTreeWidth((current) => Math.min(treeWidthCustomized.current ? current : window.innerWidth <= 1100 ? 216 : window.innerWidth <= 1320 ? 232 : 252, Math.max(180, width - reserved)));
-    });
-    observer.observe(layout);
-    return () => observer.disconnect();
-  }, [root, showInspector]);
-
   async function loadDirectory(directory: string, options: {
     saveRoot?: boolean;
     remember?: boolean;
@@ -480,13 +461,18 @@ export function BrowserWorkspace({
     }
   }
 
+  const parentDirectory = listing?.parent && listing.directory !== root && isWithinBrowserRoot(listing.parent, root)
+    ? listing.parent : null;
   useEffect(() => {
     const handleHistoryShortcut = (event: KeyboardEvent) => {
-      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || previewPath
-        || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || event.isComposing
+        || previewPath || ownsPreviewKeys(event.target) || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (event.key === 'ArrowUp' && parentDirectory) {
+        event.preventDefault();
+        void loadDirectory(parentDirectory);
+        return;
+      }
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-      const target = event.target;
-      if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable]')) return;
       event.preventDefault();
       const nextIndex = history.index + (event.key === 'ArrowLeft' ? -1 : 1);
       if (nextIndex >= 0 && nextIndex < history.entries.length) {
@@ -495,7 +481,7 @@ export function BrowserWorkspace({
     };
     window.addEventListener('keydown', handleHistoryShortcut);
     return () => window.removeEventListener('keydown', handleHistoryShortcut);
-  }, [history, previewPath]);
+  }, [history, parentDirectory, previewPath]);
 
   useEffect(() => {
     if (listing && selectedPath) selectedByDirectory.current.set(listing.directory, selectedPath);
@@ -612,10 +598,7 @@ export function BrowserWorkspace({
 
   function closePreview() {
     setPreviewPath('');
-    requestAnimationFrame(() => {
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      (gridRef.current ?? searchInputRef.current)?.focus({ preventScroll: true });
-    });
+    requestAnimationFrame(focusResults);
   }
 
   useEffect(() => {
@@ -878,7 +861,8 @@ export function BrowserWorkspace({
     setSelectedPath(path);
   }
   function selectAllVisible() {
-    if (loading || metadataFilterPending) return;
+    if (loading || metadataFilterPending || !visibleFiles.length) return;
+    switchView('grid');
     setMultiMode(true); setCompareMode(false); setSelectionNotice('');
     setBatchFiles(new Map(visibleFiles.map(file => [file.path, file])));
     selectionAnchor.current = selectedPath;
@@ -945,17 +929,18 @@ export function BrowserWorkspace({
   }
 
   const currentDirectory = listing?.directory ?? root;
-  const directoryName = currentDirectory.split('/').filter(Boolean).at(-1) || '/';
-  const singleViewActive = viewMode === 'single' && !multiMode && !compareMode;
   const selectedIndex = visibleFiles.findIndex(file => file.path === selectedPath);
   const currentSingleFile = selectedIndex >= 0 ? visibleFiles[selectedIndex] : visibleFiles[0];
   const currentSingleIndex = currentSingleFile ? visibleFiles.findIndex(file => file.path === currentSingleFile.path) : -1;
   const moveSingle = (delta: number) => {
     if (!visibleFiles.length || currentSingleIndex < 0) return;
     const next = visibleFiles[Math.max(0, Math.min(visibleFiles.length - 1, currentSingleIndex + delta))];
-    if (next) setSelectedPath(next.path);
+    if (next && next.path !== currentSingleFile?.path) {
+      // The controls belong to a keyed preview and unmount on a photo change.
+      focusResults();
+      setSelectedPath(next.path);
+    }
   };
-  const viewTools = <div className="browser-view-tools"><Button tone="quiet" aria-pressed={multiMode} onClick={() => { if (multiMode) exitMultiMode(); else { setViewMode('grid'); setMultiMode(true); setCompareMode(false); } }}>{multiMode ? '结束多选' : '多选素材'}</Button><Button tone="quiet" aria-pressed={compareMode} onClick={() => { setViewMode('grid'); exitMultiMode(); setCompareMode(value => !value); }}><Columns2 size={15} />{compareMode ? '结束挑选照片' : '挑选照片对比'}</Button><IconButton label="延时素材体检" disabled={!listing || loading} onClick={() => setShowTimelapseAudit(true)}><Film size={17} /></IconButton></div>;
   const clearFilters = () => { setSearch(''); setKindFilter('all'); setMetadataQuery(''); searchInputRef.current?.focus(); };
   const hasFilters = Boolean(search.trim() || kindFilter !== 'all' || metadataQuery.trim());
 
@@ -970,6 +955,10 @@ export function BrowserWorkspace({
             <IconButton label="前进" title="前进 (Alt+→)" aria-keyshortcuts="Alt+ArrowRight" disabled={history.index >= history.entries.length - 1} onClick={() => void loadDirectory(history.entries[history.index + 1], { historyIndex: history.index + 1 })}>
               <ChevronRight size={17} />
             </IconButton>
+            <IconButton label="上一级目录" title="上一级目录 (Alt+↑)" aria-keyshortcuts="Alt+ArrowUp"
+              disabled={!parentDirectory} onClick={() => { if (parentDirectory) void loadDirectory(parentDirectory); }}>
+              <ArrowUp size={17} />
+            </IconButton>
             <IconButton label="刷新当前目录" disabled={!listing} onClick={() => { if (listing) void loadDirectory(listing.directory, { refresh: true, remember: false }); }}>
               <RefreshCw size={17} />
             </IconButton>
@@ -977,19 +966,53 @@ export function BrowserWorkspace({
               <Home size={17} />
             </IconButton>
           </div>
-          <details className="browser-current-path" ref={pathDetailsRef} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}>
-            <summary title={currentDirectory} aria-label={`当前目录 ${currentDirectory}`}><FolderOpen size={15} /><span className="browser-location-bar__path">{currentDirectory.slice(0, -directoryName.length)}</span><strong>{directoryName}</strong><ChevronDown size={13} /></summary>
-            <div className="browser-path-popover"><strong>当前目录完整路径</strong><textarea aria-label="当前目录完整路径" readOnly value={currentDirectory} onFocus={event => event.target.select()} /><Button tone="quiet" onClick={() => { if (pathDetailsRef.current) { pathDetailsRef.current.open = false; pathDetailsRef.current.querySelector('summary')?.focus(); } }}>收起完整路径</Button></div>
-          </details>
-          <Button tone="quiet" className="browser-path-toggle" onClick={() => void chooseRoot()}>更换浏览起点</Button>
-        </div>
-        <div className="browser-toolbar__controls">
+          <BrowserLocation root={root} directory={currentDirectory}
+            onNavigate={directory => void loadDirectory(directory)}
+            onCopy={directory => void copySelectedPath(directory)} />
+          <Button tone="quiet" className="browser-path-toggle" onClick={() => void chooseRoot()}>
+            <FolderOpen size={15} />更换浏览起点
+          </Button>
           <div className="search-field">
             <Search size={16} />
-            <input ref={searchInputRef} aria-label="搜索当前目录" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索当前目录" />
+            <input ref={searchInputRef} aria-label="搜索当前目录" aria-keyshortcuts="Control+F" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索当前目录" />
+            {!search && <kbd>{keyboardMode === 'vim' ? '/' : 'Ctrl F'}</kbd>}
             {search ? <button type="button" className="search-field__clear" aria-label="清除文件名搜索" onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}><X size={14} /></button> : null}
           </div>
           <Button tone="quiet" className="browser-filter-toggle" aria-expanded={metadataExpanded} aria-controls="browser-metadata-filter" onClick={() => { setMetadataExpanded(value => !value); if (!metadataExpanded) requestAnimationFrame(() => metadataInputRef.current?.focus()); }}><SlidersHorizontal size={15} />元数据筛选{metadataQuery.trim() ? <span className="browser-filter-active" title={metadataQuery}>1</span> : null}</Button>
+        </div>
+        <div className="browser-toolbar__controls">
+          <div className="browser-view-mode" role="group" aria-label="浏览视图">
+            <button type="button" aria-label="网格视图" aria-pressed={!singleViewActive} onClick={() => switchView('grid')}
+              title={keyboardMode === 'standard' ? '网格视图 (G)' : '网格视图'}>
+              <LayoutGrid size={15} aria-hidden="true" /><span>网格</span>
+            </button>
+            <button type="button" aria-label="单图视图" aria-pressed={singleViewActive} disabled={multiMode || compareMode}
+              title={multiMode || compareMode ? '结束挑选后可切换单图' : keyboardMode === 'standard' ? '单图视图 (E)' : '单图视图'}
+              onClick={() => switchView('single')}>
+              <ImageIcon size={15} aria-hidden="true" /><span>单图</span>
+            </button>
+          </div>
+          <div className="browser-view-tools" role="group" aria-label="素材操作">
+            <Button tone="quiet" aria-pressed={multiMode} onClick={() => {
+              if (multiMode) exitMultiMode();
+              else { setViewMode('grid'); setMultiMode(true); setCompareMode(false); }
+              requestAnimationFrame(focusResults);
+            }}>
+              <SquareCheckBig size={15} />{multiMode ? '结束多选' : '多选素材'}
+            </Button>
+            <Button tone="quiet" aria-pressed={compareMode} onClick={() => {
+              setViewMode('grid');
+              exitMultiMode();
+              setCompareMode(value => !value);
+              requestAnimationFrame(focusResults);
+            }}>
+              <Columns2 size={15} />{compareMode ? '结束挑选照片' : '挑选照片对比'}
+            </Button>
+            <Button tone="quiet" aria-label="延时素材体检" title="延时素材体检"
+              disabled={!listing || loading} onClick={() => setShowTimelapseAudit(true)}>
+              <Film size={16} /><span>延时素材体检</span>
+            </Button>
+          </div>
           <span className="browser-toolbar-spacer" />
           <label className="browser-sort"><span>排序</span><select
             value={sortField}
@@ -1012,19 +1035,16 @@ export function BrowserWorkspace({
               <input type="range" aria-label="缩略图大小" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
             </label>
           ) : null}
-          <div className="browser-view-mode" role="group" aria-label="浏览视图">
-            <button type="button" aria-label="网格视图" aria-pressed={!singleViewActive} onClick={() => setViewMode('grid')}>
-              <LayoutGrid size={14} aria-hidden="true" /><span>网格</span>
-            </button>
-            <button type="button" aria-label="单图视图" aria-pressed={singleViewActive} disabled={multiMode || compareMode} onClick={() => setViewMode('single')}>
-              <ImageIcon size={14} aria-hidden="true" /><span>单图</span>
-            </button>
-          </div>
           <div className="browser-panel-tools" role="group" aria-label="浏览面板">
-          <IconButton label={showFolders ? '收起文件夹栏' : '展开文件夹栏'} aria-expanded={showFolders} aria-controls="browser-folder-rail" onClick={() => setShowFolders(value => !value)}>{showFolders ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}</IconButton>
-          <IconButton label={showInspector ? '收起检查器' : '展开检查器'} aria-pressed={showInspector} onClick={() => setShowInspector(value => !value)}>{showInspector ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</IconButton>
+            <IconButton label={showFolders ? '收起文件夹栏' : '展开文件夹栏'} aria-expanded={showFolders}
+              aria-controls="browser-folder-rail" onClick={() => setShowFolders(value => !value)}><PanelLeft size={17} /></IconButton>
+            <IconButton label={showInspector ? '收起检查器' : '展开检查器'} aria-pressed={showInspector}
+              onClick={() => setShowInspector(value => !value)}><PanelRight size={17} /></IconButton>
+            <IconButton label={panelsHidden ? '还原面板' : '隐藏两侧面板'} aria-keyshortcuts="F9"
+              title={panelsHidden ? '还原面板 (F9)' : '隐藏两侧面板 (F9)'} onClick={togglePanels}>
+              {panelsHidden ? <Minimize size={16} /> : <Maximize size={16} />}
+            </IconButton>
           </div>
-          {headingHost ? createPortal(viewTools, headingHost) : viewTools}
         </div>
         <div id="browser-metadata-filter" className="browser-metadata-filter search-field" hidden={!metadataExpanded}>
           <Search size={16} />
@@ -1087,7 +1107,7 @@ export function BrowserWorkspace({
         <Button tone="danger" disabled={!canTrash || !batchFiles.size} onClick={requestBatchTrash}>将所选素材移入回收站</Button>
       </div> : null}
       {selectionNotice ? <div className="browser-compare-notice" role="status">{selectionNotice}</div> : null}
-      <div ref={layoutRef} className={`browser-layout ${showInspector ? '' : 'browser-layout--no-inspector'} ${showFolders ? '' : 'browser-layout--no-folders'}`} style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}
+      <div ref={layoutRef} className={`browser-layout ${showInspector ? '' : 'browser-layout--no-inspector'} ${showFolders ? '' : 'browser-layout--no-folders'}`} style={{ '--browser-tree-width': `${tree.width}px`, '--browser-inspector-width': `${inspector.width}px` } as CSSProperties}
         onKeyDown={event => {
           if (document.querySelector('[role="dialog"][aria-modal="true"]') || !(event.target instanceof Element) || !event.target.closest('.media-grid, .media-inspector, .browser-single-view')) return;
           if (!ownsPreviewKeys(event.target) && !event.nativeEvent.isComposing) {
@@ -1105,47 +1125,15 @@ export function BrowserWorkspace({
         }}>
         <BrowserDirectoryTree root={root} listing={listing} sidecarExtensions={preferences.sidecarExtensions} onNavigate={directory => { if (directory !== listing?.directory) void loadDirectory(directory); }} />
 
-        <div
-          className="browser-tree-resizer"
-          role="separator"
-          aria-label="调整文件树宽度"
-          title="拖动调整文件树宽度"
-          aria-orientation="vertical"
-          aria-controls="browser-folder-rail"
-          aria-valuemin={180}
-          aria-valuemax={maxTreeWidth()}
-          aria-valuenow={treeWidth}
-          tabIndex={0}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            draggingTreeRef.current = true;
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={handleTreePointerMove}
-          onPointerUp={(event) => {
-            draggingTreeRef.current = false;
-            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            }
-          }}
-          onPointerCancel={() => { draggingTreeRef.current = false; }}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowLeft') setClampedTreeWidth(treeWidth - 20);
-            else if (event.key === 'ArrowRight') setClampedTreeWidth(treeWidth + 20);
-            else if (event.key === 'Home') setClampedTreeWidth(180);
-            else if (event.key === 'End') setClampedTreeWidth(maxTreeWidth());
-            else return;
-            event.preventDefault();
-          }}
-        />
+        <BrowserPanelDivider side="left" {...tree} />
 
         <section className="media-grid-wrap" tabIndex={-1} aria-label="素材浏览结果">
           <div className="media-grid-heading">
             <div className="browser-kind-filters" role="group" aria-label="文件类型">
               {kindFilters.map(({ value, label }) => <button key={value} type="button" data-kind={value} aria-pressed={kindFilter === value} onClick={() => setKindFilter(value)}><span>{label}</span><small>{metadataFilterPending ? '…' : kindCounts[value]}</small></button>)}
             </div>
+            <div className="browser-result-summary"><span role="status">{metadataFilterPending ? `正在按元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : `${visibleFiles.length} 个素材`}</span><small>{compareMode ? '照片与 RAW · 最多 4 张' : '仅当前目录 · 不含子文件夹'}</small></div>
           </div>
-          <div className="browser-result-summary"><span role="status">{metadataFilterPending ? `正在按元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : `${visibleFiles.length} 个素材`}</span><small>{compareMode ? '照片与 RAW · 最多 4 张' : '仅当前目录 · 不含子文件夹'}</small></div>
           {loading ? (
             <div className="browser-grid-loading"><Spinner label="正在读取目录" /><div className="browser-grid-skeleton" aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <div key={index} />)}</div></div>
           ) : metadataFilterPending ? (
@@ -1159,7 +1147,7 @@ export function BrowserWorkspace({
                 : '当前筛选下没有素材'
             }{listing?.files.length && (search || kindFilter !== 'all' || metadataQuery) ? <Button onClick={clearFilters}>清除筛选</Button> : null}</div>
           ) : singleViewActive && currentSingleFile ? (
-            <div className="browser-single-view" aria-label="单图浏览">
+            <div className="browser-single-view" tabIndex={-1} role="group" aria-label="单图浏览">
               {['image', 'raw', 'video'].includes(currentSingleFile.kind) ? (
                 <SingleFilePreview
                   key={currentSingleFile.path}
@@ -1259,16 +1247,17 @@ export function BrowserWorkspace({
           )}
         </section>
 
-        {showInspector ? <aside className="media-inspector">
+        {showInspector && <BrowserPanelDivider side="right" {...inspector} />}
+        {showInspector ? <aside className="media-inspector" id="browser-inspector">
           <div className="browser-inspector-heading"><h2>检查器</h2><IconButton label="收起检查器" onClick={() => { setShowInspector(false); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.browser-toolbar [aria-label="展开检查器"]')?.focus()); }}><PanelRightClose size={15} /></IconButton></div>
           {selected ? (
             <>
-              <div className="media-inspector__preview" onDoubleClick={() => setPreviewPath(selected.path)}>
+              {!singleViewActive && <div className="media-inspector__preview" onDoubleClick={() => setPreviewPath(selected.path)}>
                 {trashExecuting ? <Spinner label="正在移入回收站" /> : <Thumbnail path={selected.path} kind={selected.kind} identity={selected.identity} ctimeMs={selected.ctimeMs} size={760} alt={selected.name} retryable />}
                 <IconButton label="全窗口预览" onClick={() => setPreviewPath(selected.path)}>
                   <Maximize2 size={17} />
                 </IconButton>
-              </div>
+              </div>}
               {selected.kind === 'raw' ? <div className="browser-raw-note">RAW · 内嵌预览</div> : null}
               <div className="media-inspector__title">
                 <span className={`format-stamp format-stamp--${selected.kind}`}>{selected.extension || 'FILE'}</span>
@@ -1307,9 +1296,13 @@ export function BrowserWorkspace({
         </aside> : null}
       </div>
       <footer className="browser-statusbar" aria-label="浏览状态">
-        <span><ShieldCheck size={13} />浏览与清理</span><span>{visibleFiles.length} / {listing?.files.length ?? 0} 个素材</span><span>{compareMode ? `对比已选 ${compareFiles.length} 张` : selected ? `当前第 ${visibleFiles.findIndex(file => file.path === selectedPath) + 1} / ${visibleFiles.length} 项` : '未选择素材'}</span>
+        <span><Images size={14} />仅当前目录</span><span>{visibleFiles.length} / {listing?.files.length ?? 0} 个素材</span><span>{compareMode ? `对比已选 ${compareFiles.length} 张` : selected ? `当前第 ${visibleFiles.findIndex(file => file.path === selectedPath) + 1} / ${visibleFiles.length} 项` : '未选择素材'}</span>
         <span className="browser-statusbar__task" role="status">{loading ? '正在读取目录' : metadataFilterPending ? `元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : captureLoading ? '正在读取拍摄时间' : listing?.warnings.length ? '目录读取不完整' : error ? '目录状态需检查' : '目录已读取'}</span>
-        <span className="browser-statusbar__keys"><kbd>{keyboardMode === 'vim' ? 'hjkl' : '↑↓←→'}</kbd> 选片 {keyboardMode === 'vim' ? <><kbd>/</kbd> 搜索 </> : null}<kbd>空格</kbd> 大图</span>
+        <span className="browser-statusbar__keys">
+          <kbd>{keyboardMode === 'vim' ? 'hjkl' : singleViewActive ? '← →' : '↑↓←→'}</kbd> 选片
+          {singleViewActive ? <><kbd>1</kbd> 100%</> : <><kbd>空格</kbd> {multiMode || compareMode ? '勾选' : '大图'}</>}
+          <kbd>F9</kbd> {panelsHidden ? '还原面板' : '隐藏面板'}
+        </span>
       </footer>
       {copiedPath ? <span className="browser-copy-feedback" role="status">已复制完整路径</span> : null}
       {!previewPath ? trashFeedback : null}

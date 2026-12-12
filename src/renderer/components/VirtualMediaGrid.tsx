@@ -30,6 +30,7 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
   const selectedIndex = files.findIndex(file => file.path === selectedPath);
   const selectedMounted = selectedIndex >= firstRow * columns && selectedIndex < lastRow * columns;
   const pendingFocus = useRef<{ files: T[]; index: number } | null>(null);
+  const focusedBeforeResize = useRef<HTMLElement | null>(null);
 
   function navigate(index: number, extend = false) {
     const element = gridRef.current;
@@ -52,7 +53,10 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
   useLayoutEffect(() => {
     const element = gridRef.current;
     if (!element) return;
-    const measure = () => setViewport({ width: element.clientWidth || 760, height: element.clientHeight || 640 });
+    const measure = () => {
+      focusedBeforeResize.current = element.querySelector('[data-grid-index]:focus');
+      setViewport({ width: element.clientWidth || 760, height: element.clientHeight || 640 });
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
@@ -62,6 +66,8 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
   useLayoutEffect(() => {
     const element = gridRef.current;
     const previous = previousLayout.current;
+    const oldFocus = focusedBeforeResize.current;
+    focusedBeforeResize.current = null;
     previousLayout.current = { files, columns, rowHeight, revision: preserveAnchorRevision };
     if (!element) return;
     if (!previous || (previous.files !== files && previous.revision === preserveAnchorRevision)) {
@@ -80,6 +86,11 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     const rowOffset = Math.min(scrollAnchor.current.rowOffset, Math.max(0, rowHeight - 11));
     const nextTop = Math.min(maxScrollTop, Math.floor(anchor / columns) * rowHeight + rowOffset);
     element.scrollTop = nextTop;
+    // Changing columns can move a focused card to another row and unmount its button.
+    if (oldFocus && !oldFocus.isConnected && document.activeElement === document.body && previous.files === files) {
+      navigate(Number(oldFocus.dataset.gridIndex));
+      return;
+    }
     const focused = element.querySelector<HTMLElement>('[data-grid-index]:focus');
     if (focused) {
       const card = focused.getBoundingClientRect(), bounds = element.getBoundingClientRect();
@@ -91,7 +102,7 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     }
     programmaticScroll.current = element.scrollTop;
     setScrollTop(element.scrollTop);
-  }, [files, columns, rowHeight, viewport.height, maxScrollTop, gridRef, preserveAnchorRevision]);
+  }, [files, columns, rowHeight, viewport, maxScrollTop, gridRef, preserveAnchorRevision]);
 
   useLayoutEffect(() => {
     const pending = pendingFocus.current;

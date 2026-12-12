@@ -20,7 +20,7 @@
   --text: #f3f5f6;
   --text-soft: #cdd3d7;
   --muted: #a9b2b8;
-  --faint: #969fa6;
+  --faint: #a0aab1;
   --primary: #087468;
   --primary-hover: #087f71;
   --primary-active: #075f56;
@@ -81,7 +81,7 @@
   --text: #181b20;
   --text-soft: #3f4652;
   --muted: #565e6b;
-  --faint: #5f6876;
+  --faint: #58646f;
   --primary: #067365;
   --primary-hover: #056257;
   --primary-active: #044d45;
@@ -150,9 +150,15 @@ select {
   font: inherit;
 }
 
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--accent);
+}
+
 button,
 select,
 input[type="checkbox"],
+input[type="radio"],
 input[type="range"] {
   cursor: pointer;
 }
@@ -4361,6 +4367,8 @@ button.diff-file:hover {
   z-index: 100;
   inset: 0;
   display: grid;
+  /* Keep a virtual filmstrip's full scroll width inside the viewport. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
@@ -4370,7 +4378,7 @@ button.diff-file:hover {
 }
 
 .file-preview-dialog.has-footer {
-  grid-template-rows: minmax(0, 1fr) 64px;
+  grid-template-rows: minmax(0, 1fr) auto;
 }
 
 .file-preview-dialog__body {
@@ -5203,28 +5211,6 @@ button.diff-file:hover {
     grid-column: 1 / -1;
   }
 
-  .browser-layout {
-    display: block;
-  }
-
-  .folder-rail {
-    max-height: 210px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .media-grid-wrap {
-    min-height: 440px;
-  }
-
-  .media-inspector {
-    display: flex;
-  }
-
-  .media-inspector__preview {
-    min-height: 260px;
-  }
-
   .workflow-stepper { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workflow-stepper li { border-bottom: 1px solid var(--line); }
   .workflow-stepper li:nth-child(2n) { border-right: 0; }
@@ -5669,12 +5655,6 @@ button.diff-file:hover {
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
-}
-.file-preview-dialog--unified {
-  grid-template-rows: minmax(0, 1fr);
-}
-.file-preview-dialog--unified.has-footer {
-  grid-template-rows: minmax(0, 1fr) auto;
 }
 .compare-preview__panel.is-compact {
   grid-template-rows: 48px minmax(0, 1fr);
