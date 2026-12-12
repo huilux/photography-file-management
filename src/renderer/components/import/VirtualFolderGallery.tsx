@@ -31,7 +31,7 @@ export function VirtualFolderGallery({
   selected: ReadonlySet<string>;
   focusedFolderId: string | null;
   folderNavigationActivation: number;
-  onFileSelectionChange: (fileId: string, checked: boolean) => void;
+  onFileSelectionChange: (fileId: string, checked: boolean, shift: boolean) => void;
   onOpenPreview: (fileId: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -110,7 +110,7 @@ export function VirtualFolderGallery({
                   file={file}
                   selected={selected.has(file.id)}
                   galleryRef={containerRef}
-                  onSelectionChange={(checked) => onFileSelectionChange(file.id, checked)}
+                  onSelectionChange={(checked, shift) => onFileSelectionChange(file.id, checked, shift)}
                   onOpen={() => onOpenPreview(file.id)}
                 />
               ))}
@@ -132,7 +132,7 @@ function ImportFileCard({
   file: ImportSourceFile;
   selected: boolean;
   galleryRef: RefObject<HTMLDivElement | null>;
-  onSelectionChange: (checked: boolean) => void;
+  onSelectionChange: (checked: boolean, shift: boolean) => void;
   onOpen: () => void;
 }) {
   const hasMediaPreview = ['image', 'raw', 'video'].includes(file.kind);
@@ -147,18 +147,26 @@ function ImportFileCard({
         onOpen();
       }}
       onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
+        if (event.key === ' ' && event.target === event.currentTarget) {
+          event.preventDefault();
+          if (!event.repeat) onSelectionChange(!selected, event.shiftKey);
+        }
         if (event.key === 'Enter') {
           event.preventDefault();
           onOpen();
         }
       }}
     >
-      <label className="import-file-card__check" title={selected ? '取消选择文件' : '选择文件'}>
+      <label className="import-file-card__check" title={selected ? '取消选择文件' : '选择文件'} onDoubleClick={(event) => event.stopPropagation()}>
         <input
           type="checkbox"
           aria-label={`选择文件 ${file.name}`}
           checked={selected}
-          onChange={(event) => onSelectionChange(event.target.checked)}
+          onChange={(event) => onSelectionChange(
+            event.target.checked,
+            event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey,
+          )}
           onClick={(event) => event.stopPropagation()}
         />
       </label>

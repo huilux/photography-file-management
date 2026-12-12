@@ -25,6 +25,8 @@ import {
   Link2,
   Minus,
   PackageCheck,
+  PanelLeft,
+  PanelRight,
   Paperclip,
   Plus,
   RotateCcw,
@@ -374,6 +376,9 @@ export function ClassificationWorkspace({
   const [discardingUndo, setDiscardingUndo] = useState(false);
   const [error, setError] = useState('');
   const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const overviewRef = useRef<HTMLElement | null>(null);
+  const [showFolders, setShowFolders] = useState(true);
+  const [showPurpose, setShowPurpose] = useState(true);
   const supportsViewPreferencesRef = useRef(true);
   useClassificationViewport(workbenchRef, step === 1 && !!root && !detecting && !executing);
   const loadedInitialRootRef = useRef<string | undefined>(undefined);
@@ -507,10 +512,13 @@ export function ClassificationWorkspace({
   }
 
   function addSuggestedRules() {
-    const suggestions = suggestClassificationRules(available, preferences.classification?.defaultRules ?? DEFAULT_CLASSIFICATION_RULES)
-      .map((rule) => ({ ...rule, id: makeId() }));
-    setRules(suggestions);
-    setSuggestionMessage(suggestions.length ? '已按设置中的默认规则生成，可继续修改本次规则。' : '当前素材没有匹配的默认规则，请添加规则或在设置中配置对应后缀。');
+    if (!suggestions.length) {
+      setSuggestionMessage('当前素材没有匹配的默认规则，请添加规则或在设置中配置对应后缀。');
+      return;
+    }
+    const additions = suggestions.map((rule) => ({ ...rule, id: makeId() }));
+    setRules((existing) => [...existing, ...additions]);
+    setSuggestionMessage('已按设置中的默认规则补充未分配的后缀，可继续修改本次规则。');
   }
 
   async function buildPlan(nextResolutions = resolutions) {
@@ -675,6 +683,9 @@ export function ClassificationWorkspace({
   }, [rootExtensions, selectedFolders, nodeByPath, preferences.sidecarExtensions, root, purposeResolver, includeRootFiles, exclusions]);
   const incompleteScanWarnings = scanWarnings.filter(isIncompleteScanWarning);
   const available = sourceSummary.categories[0].extensions.filter((item) => item.extension !== '（无后缀）');
+  const assignedExtensions = new Set(rules.flatMap((rule) => rule.extensions));
+  const unassigned = available.filter((item) => !assignedExtensions.has(item.extension));
+  const suggestions = step === 2 ? suggestClassificationRules(unassigned, preferences.classification?.defaultRules ?? DEFAULT_CLASSIFICATION_RULES) : [];
 
   function toggleFolder(folderPath: string): void {
     const node = nodeByPath.get(folderPath);
@@ -812,10 +823,12 @@ export function ClassificationWorkspace({
             }} /></div>
           ) : root && sourceReady ? (
             <>
-              <div ref={workbenchRef} className="classification-purpose-layout"><div className="source-selection">
+              <div ref={workbenchRef} className="classification-purpose-layout"
+                data-folders={showFolders} data-purpose={showPurpose} tabIndex={-1}>
+              <div className="source-selection" id="classification-source-folders">
                 <div className="source-selection__root">
                   <FolderInput size={18} />
-                  <div><strong>素材来源</strong><small>勾选纳入 · 点击名称查看</small></div>
+                  <div><strong>参与归类的目录</strong><small>勾选纳入 · 点击名称查看</small></div>
                 </div>
                 <div className="source-selection__tree">
                   <div className="source-selection__tree-head">
@@ -825,7 +838,7 @@ export function ClassificationWorkspace({
                       <Button tone="quiet" onClick={clearFolders}>清空</Button>
                     </div> : null}
                   </div>
-                  <div className="source-selection__columns" aria-hidden="true"><span>目录</span><span>本层文件</span></div>
+                  <div className="source-selection__columns" aria-hidden="true"><span>目录</span><span>本层文件（含附属）</span></div>
                   <SourceFolderTree
                     nodes={folderTree}
                     selected={selectedFolders}
@@ -863,8 +876,15 @@ export function ClassificationWorkspace({
                 sidecarExtensions={preferences.sidecarExtensions} assignments={assignments} groups={timeLapseGroups} config={purposeConfig}
                 onAssignments={setAssignments} onGroups={setTimeLapseGroups} />
               </div>
-              <section className="source-purpose-summary" aria-label="已选来源用途统计">
-                <header><strong>已选素材概览</strong><small>随来源勾选和用途调整更新 · 数量不含附属文件，实际移动以计划为准</small></header>
+              <section ref={overviewRef} className="source-purpose-summary" aria-label="已选来源用途统计" tabIndex={-1}>
+                <header>
+                  <strong>已选素材概览</strong>
+                  <small>数量不含附属文件，实际移动以计划为准</small>
+                  <Button tone="quiet" onClick={() => {
+                    workbenchRef.current?.focus({ preventScroll: true });
+                    workbenchRef.current?.scrollIntoView?.({ block: 'start' });
+                  }}>返回素材选择</Button>
+                </header>
                 <div className="source-purpose-summary__grid">
                   {sourceSummary.categories.map(({ purpose, count, extensions }) => <div key={purpose} className={`source-purpose-summary__card source-purpose-summary__card--${purpose}`} aria-label={`${PURPOSE_LABELS[purpose]}统计`}>
                     <span className="eyebrow">{PURPOSE_LABELS[purpose]}</span><strong>{count} 个文件</strong>
@@ -883,7 +903,19 @@ export function ClassificationWorkspace({
               <Notice>
                 勾选父文件夹会包含全部子目录，可再取消个别子目录。目录第一层可单独取消；排除后缀的文件保持原位，隐藏文件与符号链接会跳过。
               </Notice>
-              <div className="stage-actions">
+              <div className="stage-actions classification-source-actions">
+                <Button tone="quiet" aria-expanded={showFolders} aria-controls="classification-source-folders"
+                  onClick={() => setShowFolders(!showFolders)}>
+                  <PanelLeft size={16} />{showFolders ? '收起目录' : '展开目录'}
+                </Button>
+                <Button tone="quiet" aria-expanded={showPurpose} aria-controls="classification-purpose-controls"
+                  onClick={() => setShowPurpose(!showPurpose)}>
+                  <PanelRight size={16} />{showPurpose ? '收起用途' : '展开用途'}
+                </Button>
+                <Button tone="quiet" onClick={() => {
+                  overviewRef.current?.focus({ preventScroll: true });
+                  overviewRef.current?.scrollIntoView?.({ block: 'start' });
+                }}>查看概览 · {sourceSummary.categories.reduce((sum, item) => sum + item.count, 0)} 个文件</Button>
                 <Button tone="primary" disabled={(!includeRootFiles || rootExtensions.length === 0) && selectedFolders.size === 0} onClick={() => setStep(2)}>
                   配置归类规则<ArrowRight size={17} />
                 </Button>
@@ -896,7 +928,7 @@ export function ClassificationWorkspace({
               action={root ? <Button tone="primary" onClick={() => void loadRoot(root, draft)}>重新核对草稿目录</Button>
                 : <Button tone="primary" onClick={() => void chooseRoot()}><FolderInput size={17} />选择素材目录</Button>}
             >
-              应用会先统计当前层的文件后缀。此时不会创建文件夹，也不会移动任何素材。
+              先检查本地素材和用途。确认后在同一文件系统内移动文件，不会生成备份。
             </EmptyState>
           )}
         </div>
@@ -916,11 +948,17 @@ export function ClassificationWorkspace({
               <p>目标路径相对于素材目录，用 / 分隔层级，例如 Photo/JPG。每个后缀只归入一个目录，默认规则可在设置中配置。</p>
             </div>
             <div>
-              {rules.length === 0 ? <Button tone="quiet" onClick={addSuggestedRules}>生成可编辑的建议</Button> : null}
+              {rules.length === 0 || suggestions.length > 0 ? (
+                <Button onClick={addSuggestedRules}>{rules.length ? '补充未分配的默认规则' : '生成可编辑的建议'}</Button>
+              ) : null}
               <Button tone="secondary" onClick={addRule}><Plus size={16} />添加规则</Button>
             </div>
           </div>
-          <Notice>延时组归入 {purposeConfig.timeLapseTarget}，代理归入 {purposeConfig.proxyTarget}；下方后缀规则只处理普通素材。可返回来源选择修改用途。</Notice>
+          <div className="classification-rule-scope">
+            <p>规则只处理普通素材。延时组归入 <code>{purposeConfig.timeLapseTarget}</code>，代理归入 <code>{purposeConfig.proxyTarget}</code>。</p>
+            <p aria-live="polite">{unassigned.length ? <>未分配的后缀将保持原位：<strong>{unassigned.map(item => `${item.extension} × ${item.count}`).join('、')}</strong></>
+              : available.length ? '本次可选的普通素材后缀已全部分配。' : '没有可分配的普通素材后缀，可直接检查移动计划。'}</p>
+          </div>
           {suggestionMessage ? <Notice>{suggestionMessage}</Notice> : null}
           {rules.length === 0 ? (
             <EmptyState icon={<FolderPlus />} title="还没有归类规则">

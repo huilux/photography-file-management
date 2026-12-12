@@ -777,6 +777,40 @@ describe('mounted-media import workspace', () => {
     expect(document.body.textContent).toContain('600 B');
   });
 
+  test('导入图库支持空格、Shift 跨文件夹连选与取消，批量选择会清除连选起点', async () => {
+    const api = vi.mocked(window.photography);
+    await choosePathsAndScan(api);
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    const card = document.querySelector<HTMLElement>('[data-file-id="A/clip.MP4"]')!;
+    const shiftClick = async (name: string) => act(async () => {
+      checkbox(`选择文件 ${name}`).dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+    });
+    await act(async () => {
+      card.focus();
+      card.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    });
+    expect(checkbox('选择文件 clip.MP4').checked).toBe(true);
+    await shiftClick('stem.RW2');
+    expect(checkbox('选择文件 stem.JPG').checked).toBe(true);
+    expect(checkbox('选择文件 second.MP4').checked).toBe(false);
+    expect(checkbox('选择文件夹 A').checked).toBe(true);
+    await shiftClick('stem.JPG');
+    expect(checkbox('选择文件 clip.MP4').checked).toBe(false);
+    expect(checkbox('选择文件 stem.JPG').checked).toBe(false);
+    expect(checkbox('选择文件 stem.RW2').checked).toBe(true);
+
+    await click(button('全选来源'));
+    expect(checkbox('选择文件夹 来源根目录').checked).toBe(true);
+    await click(button('清空选择'));
+    expect(button('检查复制计划').disabled).toBe(true);
+    await shiftClick('second.MP4');
+    expect(document.querySelector('.import-selection-summary')?.textContent).toContain('已选 1 个文件 · 300 B');
+    await click(button('检查复制计划'));
+    expect(api.createImportPlan).toHaveBeenCalledWith(expect.objectContaining({ selectedFileIds: [files.bVideo.id] }));
+    expect(api.executeImport).not.toHaveBeenCalled();
+  });
+
   test('selection gives gallery space back when paths are hidden and lets the file tree resize', async () => {
     const api = window.photography as unknown as { chooseDirectory: ReturnType<typeof vi.fn> };
     await choosePathsAndScan(api);
@@ -811,6 +845,12 @@ describe('mounted-media import workspace', () => {
     expect(body.style.getPropertyValue('--import-tree-width')).toBe('290px');
 
     await click(checkbox('选择文件 clip.MP4'));
+    await click(button('收起文件夹'));
+    expect(button('展开文件夹').getAttribute('aria-expanded')).toBe('false');
+    expect(checkbox('选择文件 clip.MP4').checked).toBe(true);
+    await click(button('展开文件夹'));
+    expect(separator.getAttribute('aria-valuenow')).toBe('290');
+    expect(checkbox('选择文件夹 A').checked).toBe(true);
     await click(button('检查复制计划'));
     await click(button('返回挑选'));
     expect(document.querySelector<HTMLElement>('.import-selection__body')?.style.getPropertyValue('--import-tree-width')).toBe('290px');
@@ -836,6 +876,8 @@ describe('mounted-media import workspace', () => {
     });
     const notice = document.querySelector<HTMLElement>('.import-selection > .notice');
     expect(notice).not.toBeNull();
+    expect(notice?.querySelector('summary')?.textContent).toContain('扫描注意事项 · 1 项');
+    expect(notice?.querySelector('.paginated-list')?.textContent).toContain('已跳过符号链接');
     expect(getComputedStyle(notice!).gridRow).toBe('3');
     expect(getComputedStyle(document.querySelector<HTMLElement>('.import-selection__body')!).gridRow).toBe('4');
     expect(getComputedStyle(document.querySelector<HTMLElement>('.import-selection-summary')!).gridRow).toBe('5');

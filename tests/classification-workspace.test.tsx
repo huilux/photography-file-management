@@ -193,6 +193,57 @@ test('启动时迟到的旧撤销摘要不能覆盖新归类的撤销入口', as
   expect(document.body.textContent).toContain('撤销本次归类');
 });
 
+test('收起归类面板与往返概览不改变来源、文件或未提交的延时草稿', async () => {
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
+  const folder = document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!;
+  await click(folder);
+  const purpose = document.querySelector<HTMLSelectElement>('[aria-label="素材用途"]')!;
+  await act(async () => {
+    purpose.value = 'new';
+    purpose.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const name = document.querySelector<HTMLInputElement>('[aria-label="延时拍摄名称"]')!;
+  await input(name, '黄昏');
+  const panel = document.querySelector('.classification-purpose-layout')!;
+  await click(button('收起目录'));
+  await click(button('收起用途'));
+  expect(panel.getAttribute('data-folders')).toBe('false');
+  expect(panel.getAttribute('data-purpose')).toBe('false');
+  await click(button('查看概览'));
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('已选来源用途统计');
+  await click(button('返回素材选择'));
+  expect(document.activeElement).toBe(panel);
+  await click(button('展开目录'));
+  await click(button('展开用途'));
+  expect(folder.checked).toBe(true);
+  expect(document.querySelector<HTMLInputElement>('[aria-label="延时拍摄名称"]')?.value).toBe('黄昏');
+  expect(window.photography.listDirectory).toHaveBeenCalledOnce();
+  expect(window.photography.createClassificationPlan).not.toHaveBeenCalled();
+});
+
+test('补充未分配的默认规则保留手工路径和已选后缀，不会主动创建移动计划', async () => {
+  await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
+  await click(document.querySelector<HTMLInputElement>('[aria-label="选择 DCIM 及子文件夹"]')!);
+  await click(button('配置归类规则'));
+  await click(button('添加规则'));
+  await input(document.querySelector('.rule-card__folder input')!, '航拍/成片');
+  const jpg = [...document.querySelectorAll('label')].find(label => label.textContent?.includes('JPG'))!;
+  await click(jpg.querySelector('input')!);
+  await click(button('补充未分配的默认规则'));
+  const paths = [...document.querySelectorAll<HTMLInputElement>('.rule-card__folder input')].map(item => item.value);
+  expect(paths).toEqual(['航拍/成片', 'RAW', 'MP4']);
+  expect(document.querySelector('.classification-rule-scope')?.textContent).toContain('TXT × 1');
+  expect(window.photography.createClassificationPlan).not.toHaveBeenCalled();
+  await click(button('检查移动计划'));
+  expect(window.photography.createClassificationPlan).toHaveBeenCalledWith(expect.objectContaining({
+    rules: [
+      expect.objectContaining({ folderName: '航拍/成片', extensions: ['JPG'] }),
+      expect.objectContaining({ folderName: 'RAW', extensions: ['RW2'] }),
+      expect.objectContaining({ folderName: 'MP4', extensions: ['MP4'] }),
+    ],
+  }));
+});
+
 test('parent selection cascades, partial selection remains visible, and planning includes the exact chosen scope', async () => {
   await act(async () => root.render(<ClassificationWorkspace preferences={preferences} initialRoot="/photos" />));
   expect(document.querySelector('[aria-label="导入归类步骤"]')?.classList.contains('workflow-stepper')).toBe(true);

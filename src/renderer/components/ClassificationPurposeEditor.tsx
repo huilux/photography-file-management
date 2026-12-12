@@ -81,11 +81,15 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   const captureRetryPaths = useRef<Set<string> | null>(null);
   const captureBusy = useRef(false);
   const [page, setPage] = useState(0);
+  const filesRef = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (filesRef.current) filesRef.current.scrollTop = 0;
+  }, [page]);
   const [preview, setPreview] = useState<string | null>(null);
   const current = purposeResolver.resolve(directory);
   const inScope = directory === root ? includeRootFiles : selectedFolders.has(directory);
   const effectiveExclusions = useMemo(() => classificationExcludedExtensions(directory, exclusions), [directory, exclusions]);
-  const editorRef = useRef<HTMLElement | null>(null);
+  const editorRef = useRef<HTMLDivElement | null>(null);
   const groupFormRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if ((choice === 'new' || editingGroup) && editorRef.current && groupFormRef.current) {
@@ -269,13 +273,13 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   }
 
   const previewIndex = ordered.findIndex((file) => file.path === preview);
-  return <aside ref={editorRef} className="classification-purpose-editor" aria-label="素材用途编辑">
-    <header><span className="eyebrow">用途与分组</span><h2>{directory === root ? '素材目录根层' : directory.split('/').at(-1)}</h2>
+  return <aside className="classification-purpose-editor" aria-label="素材用途编辑">
+    <header><h2>{directory === root ? '素材目录根层' : directory.split('/').at(-1)}</h2>
       <code>{directory}</code><p><strong>{current.purpose === 'timelapse' ? `延时 · ${groupById.get(current.timeLapseGroupId!)?.name}` : PURPOSE_LABELS[current.purpose]}</strong> · {current.reason}</p>
+      {!inScope ? <Notice>{scope === 'files' ? '此目录尚未勾选，请先勾选来源目录，才能应用单个文件的用途。' : '此目录尚未勾选，用途可以预先设置，勾选后才会参与归类。'}</Notice> : null}
     </header>
-    {!inScope ? <Notice>{scope === 'files' ? '此目录尚未勾选，请先在左侧勾选，才能应用单个文件的用途。' : '此目录尚未勾选，用途可以预先设置，勾选后才会参与归类。'}</Notice> : null}
-    <details open={showFiles} onToggle={(event) => setShowFiles(event.currentTarget.open)} className="purpose-files">
-      <summary>本层文件 · {loading ? '读取中' : loaded ? `${listing.length} 个` : fileError ? '读取失败' : '点击查看'}</summary>
+    <details ref={filesRef} open={showFiles} onToggle={(event) => setShowFiles(event.currentTarget.open)} className="purpose-files">
+      <summary>本层文件 · {loading ? '读取中' : loaded ? `${listing.length} 个主体` : fileError ? '读取失败' : '点击查看'}</summary>
       {loading ? <Spinner label="读取当前目录文件" /> : null}
       {fileError ? <Notice tone="danger">{fileError}</Notice> : null}
       {loaded ? <>
@@ -284,7 +288,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
             {sortDirection === 'asc' ? <ArrowUp size={16} /> : <ArrowDown size={16} />}
           </IconButton>
           <Button tone="quiet" disabled={loading || !loaded} onClick={() => { setChosen(new Set(eligiblePaths)); setScope('files'); }}>全选本层文件</Button><Button tone="quiet" onClick={() => { setChosen(new Set()); anchor.current = undefined; }}>清空选择</Button>
-        </div><p>已选 {selectedFiles.length} / {listing.length} · 点击缩略图预览，勾选文件可单独修改用途；Shift 连选。附属文件跟随主体。</p>
+        </div><p>已选 {selectedFiles.length} / {listing.length} · 点图预览，Shift 连选。附属文件跟随主体。</p>
         {scope === 'files' ? <p>未选文件仍按原用途处理；需要留在原位时，将它们设为“暂不处理”。切换目录会清空尚未应用的选择，已应用的用途会保留。</p> : null}
         {readingTimes ? <Spinner label={`${captureRetryPaths.current ? '正在重试拍摄时间' : '正在读取拍摄时间'} ${captureProgress.completed} / ${captureProgress.total}${captureReady ? '；保留当前顺序，完成后统一排序' : `；期间按修改时间${sortDirection === 'desc' ? '倒序' : '正序'}显示，仍可选择文件`}`} /> : null}
         {sort === 'capture' && failedCapturePaths.length > 0 ? <div role="status" aria-live="polite"><Notice tone="warning">
@@ -304,14 +308,15 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
             {sort === 'capture' ? <small title={captureErrors[file.path]}>{!captureReady ? '读取拍摄时间中' : captureErrors[file.path] ? `拍摄时间读取失败${times[file.path] == null ? '' : ` · ${formatCaptureTime(times[file.path]!)}`}` : times[file.path] == null ? '无拍摄时间' : formatCaptureTime(times[file.path]!)}</small> : null}
           </div>;
         })}</div>
-        {ordered.length > 60 ? <div className="purpose-file-tools"><Button tone="quiet" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</Button><span>{page + 1} / {Math.ceil(ordered.length / 60)}</span><Button tone="quiet" disabled={(page + 1) * 60 >= ordered.length} onClick={() => setPage(page + 1)}>下一页</Button></div> : null}</> : <p className="purpose-files__empty">本层没有文件。点击左侧子文件夹名称查看其中的文件。</p>}
+        {ordered.length > 60 ? <div className="purpose-file-tools purpose-file-pagination"><Button tone="quiet" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</Button><span>{page + 1} / {Math.ceil(ordered.length / 60)}</span><Button tone="quiet" disabled={(page + 1) * 60 >= ordered.length} onClick={() => setPage(page + 1)}>下一页</Button></div> : null}</> : <p className="purpose-files__empty">本层没有主体文件。点击左侧子文件夹名称查看其中的文件。</p>}
       </> : null}
     </details>
-    <div className="purpose-editor__heading"><strong>设置素材用途</strong><small>目录默认用途与单个文件用途分别设置</small></div>
-    <label className="field"><span>这次修改谁的用途</span><select aria-label="修改用途的对象" value={scope} onChange={(event) => { const value = event.target.value as typeof scope; setScope(value); if (value === 'files') setShowFiles(true); setMessage(''); }}>
+    <div className="purpose-editor-controls" id="classification-purpose-controls" ref={editorRef}>
+    <h3>设置素材用途</h3>
+    <label className="field"><span>修改范围</span><select aria-label="修改用途的对象" value={scope} onChange={(event) => { const value = event.target.value as typeof scope; setScope(value); if (value === 'files') setShowFiles(true); setMessage(''); }}>
       <option value="folder">{directory === root ? '仅目录第一层文件' : '当前文件夹及子目录'}</option><option value="selected">左侧已勾选的 {selectedFolders.size} 个子目录</option><option value="files">挑选部分文件（仅当前目录）</option>
     </select></label>
-    <p className="purpose-scope-help">左侧勾选决定哪些目录参与归类；这里选择哪些项目要改用途。{scope === 'files' ? '先在文件列表中勾选，再选择素材用途并应用。未选文件保留原用途。' : scope === 'selected' ? '将修改左侧全部已勾选子目录，不包含目录第一层。' : directory === root ? '只修改目录第一层的文件，不影响子目录。' : '将修改当前文件夹及其后代，已有的单独文件或子目录用途继续优先。'}</p>
+    <p className="purpose-scope-help">{scope === 'files' ? '只修改本层勾选的文件。未选文件保留原用途。' : scope === 'selected' ? '修改已勾选的全部子目录，不包含目录第一层。' : directory === root ? '只修改目录第一层的文件，不影响子目录。' : '修改当前文件夹及其后代，已有的单独文件或子目录用途继续优先。'}</p>
     <div className={`purpose-apply-row${scope === 'files' ? ' purpose-apply-row--files' : ''}`}><label className="field"><span>素材用途</span><select aria-label="素材用途" value={choice} onChange={(event) => { const value = event.target.value; setChoice(value); setEditingGroup(null); setMessage('');
       if (value === 'new') { setName(''); setLayout(initialTimeLapseLayout); setSplitFormats(true); setSequenceNaming(false); setSourceOrder([]); }
     }}>
@@ -353,6 +358,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
       <Button tone="quiet" onClick={() => editGroup(group)}>编辑</Button>
       <Button tone="quiet" onClick={() => { onGroups(groups.filter((item) => item.id !== group.id)); onAssignments(assignments.filter((item) => item.timeLapseGroupId !== group.id)); setChoice('ordinary'); setEditingGroup(null); setMessage('已移除分组，相关素材恢复继承或自动用途。'); }}>移除</Button>
     </div>; })}</div> : null}
+    </div>
     {previewIndex >= 0 ? <FilePreviewDialog file={ordered[previewIndex]} index={previewIndex} total={ordered.length} onClose={() => setPreview(null)} onMove={(amount) => setPreview(ordered[Math.max(0, Math.min(ordered.length - 1, previewIndex + amount))].path)} /> : null}
   </aside>;
 }

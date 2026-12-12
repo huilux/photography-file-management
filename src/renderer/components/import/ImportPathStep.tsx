@@ -1,4 +1,4 @@
-import { Eye, EyeOff, RefreshCw, ScanSearch, Square } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, HardDriveDownload, RefreshCw, ScanSearch, Square } from 'lucide-react';
 import { useState } from 'react';
 import type { AppPreferences } from '../../../shared/contracts';
 import { errorMessage } from '../../lib/format';
@@ -60,13 +60,21 @@ export function ImportPathStep({
 
   return (
     <section className={`import-path-step import-path-step--${phase}`} aria-label="导入路径与扫描范围">
+      {phase === 'paths' ? (
+        <header className="import-path-step__intro">
+          <HardDriveDownload size={24} aria-hidden="true" />
+          <div>
+            <h2>从存储卡或文件夹复制素材</h2>
+            <p>扫描后手动挑选文件。复制时保留原目录结构，已有文件不会被覆盖。</p>
+          </div>
+        </header>
+      ) : null}
       <div className="import-path-step__bench">
         <PathPicker label="素材来源 · 只读" path={sourceRoot} onChoose={() => void chooseSource()} />
-        <span className="import-path-step__transfer" aria-hidden="true">→</span>
+        <ArrowRight className="import-path-step__transfer" aria-hidden="true" size={20} />
         <PathPicker label="拍摄批次目录 · 电脑" path={destinationRoot} onChoose={() => void chooseDestination()} />
       </div>
-      {choiceError ? <Notice tone="danger">{choiceError}</Notice> : null}
-
+      {phase === 'paths' ? <p className="import-path-step__hint">请选择已挂载的来源和电脑上的目标目录，两者不能相同或互相包含。</p> : null}
       <div className="import-path-step__controls">
         <label className="switch-control import-hidden-toggle">
           <input
@@ -79,7 +87,7 @@ export function ImportPathStep({
           {includeHidden ? <Eye size={15} /> : <EyeOff size={15} />}
           显示隐藏项目
         </label>
-        <p>只扫描真实普通文件；符号链接与设备文件始终跳过。</p>
+        <p>{phase === 'selection' ? '更改扫描范围或重新扫描将清空挑选。' : '递归扫描普通文件，跳过符号链接和设备文件。'}</p>
         {phase === 'scanning' ? (
           <Button tone="quiet" onClick={onCancel}>
             <Square size={15} />取消扫描
@@ -95,6 +103,7 @@ export function ImportPathStep({
           </Button>
         )}
       </div>
+      {choiceError ? <Notice tone="danger">{choiceError}</Notice> : null}
 
       {phase === 'scanning' ? (
         <div className="import-scan-line">

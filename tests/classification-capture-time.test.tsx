@@ -174,7 +174,10 @@ test('retry keeps the current page and selection when the recovered time changes
   vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => filePath === files[0].path ? warning(filePath) : metadata(filePath, '2026:09:17 12:00:01'));
   await render(); await changeSort('capture');
   const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!;
+  const gallery = document.querySelector<HTMLDetailsElement>('.purpose-files')!;
+  gallery.scrollTop = 540;
   await act(async () => button('下一页').click());
+  expect(gallery.scrollTop).toBe(0);
   expect(names()).toEqual(['选择文件 1.JPG']);
   await act(async () => document.querySelector<HTMLInputElement>('[aria-label="选择文件 1.JPG"]')!.click());
   vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(metadata(files[0].path, '2026:09:17 12:00:03'));

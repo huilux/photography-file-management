@@ -1,4 +1,4 @@
-import { Folder } from 'lucide-react';
+import { ArrowRight, Folder, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   type Dispatch,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type SetStateAction,
 } from 'react';
 import type {
@@ -25,7 +26,8 @@ import {
 } from '../../lib/import-selection';
 import { buildGalleryRows } from '../../lib/import-gallery';
 import { formatBytes } from '../../lib/format';
-import { Notice } from '../Ui';
+import { Button, Notice } from '../Ui';
+import { PaginatedList } from '../PaginatedList';
 import { ImportPreview } from './ImportPreview';
 import { VirtualFolderGallery } from './VirtualFolderGallery';
 
@@ -78,7 +80,7 @@ function FolderBranch({
           label={`选择文件夹 ${folder.name}`}
           onChange={(checked) => onSelectionChange(ids, checked)}
         />
-        <button type="button" onClick={() => onNavigate(folder.id)}>
+        <button type="button" title={folder.path} onClick={() => onNavigate(folder.id)}>
           <Folder size={14} />
           <span>{folder.name}</span>
           <small>{folder.directFileIds.length} / {folder.totalFileCount}</small>
@@ -105,6 +107,8 @@ function FolderBranch({
 
 export function ImportSelectionStep({
   sourceRoot,
+  destinationRoot,
+  children,
   filesById,
   folders,
   extensions,
@@ -115,6 +119,8 @@ export function ImportSelectionStep({
   onSelectedChange,
 }: {
   sourceRoot: string;
+  destinationRoot: string;
+  children: ReactNode;
   filesById: ReadonlyMap<string, ImportSourceFile>;
   folders: readonly ImportSourceFolderNode[];
   extensions: readonly ExtensionCount[];
@@ -125,6 +131,9 @@ export function ImportSelectionStep({
   onSelectedChange: (selected: Set<string>) => void;
 }) {
   const [folderNavigation, setFolderNavigation] = useState({ id: '', activation: 0 });
+  const [showTree, setShowTree] = useState(true);
+  const hasBlockingIssue = issues.some((issue) => issue.severity === 'blocking');
+  const rangeAnchor = useRef<string | null>(null);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const [bodyWidth, setBodyWidth] = useState(537);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -182,17 +191,38 @@ export function ImportSelectionStep({
     [projection],
   );
   const changeMany = (ids: readonly string[], checked: boolean) => {
+    rangeAnchor.current = null;
     onSelectedChange(setSelected(selected, ids, checked));
+  };
+  const changeFile = (id: string, checked: boolean, shift: boolean) => {
+    if (shift && rangeAnchor.current !== null) {
+      const start = orderedFileIds.indexOf(rangeAnchor.current);
+      const end = orderedFileIds.indexOf(id);
+      if (start >= 0 && end >= 0) {
+        const range = orderedFileIds.slice(Math.min(start, end), Math.max(start, end) + 1);
+        onSelectedChange(setSelected(selected, range, checked));
+        return;
+      }
+    }
+    rangeAnchor.current = id;
+    onSelectedChange(setSelected(selected, [id], checked));
   };
 
   return (
     <section className="import-selection" aria-label="选择要复制的素材">
-      <div className="import-contact-rail" aria-label="本次接触印样范围">
-        <span><small>SOURCE</small><strong>{folders.length} 个顶层目录</strong></span>
-        <span><small>FORMAT</small><strong>{extensions.length} 种实际格式</strong></span>
-        <span className={summary.files > 0 ? 'is-live' : ''}>
-          <small>SELECTED</small><strong>{summary.files} / {filesById.size}</strong>
-        </span>
+      <div className="import-selection-toolbar">
+        <Button tone="quiet" aria-expanded={showTree} aria-controls="import-folder-tree" onClick={() => setShowTree(!showTree)}>
+          {showTree ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+          {showTree ? '收起文件夹' : '展开文件夹'}
+        </Button>
+        <div className="import-selection-route" aria-label="复制路径">
+          <strong title={sourceRoot}>{sourceRoot.split('/').at(-1) || sourceRoot}</strong>
+          <ArrowRight size={15} aria-hidden="true" />
+          <strong title={destinationRoot}>{destinationRoot.split('/').at(-1) || destinationRoot}</strong>
+        </div>
+        <span>{folders.length} 个顶层目录 · {extensions.length} 种格式 · 共 {filesById.size} 个文件</span>
+        <Button tone="quiet" disabled={summary.files === filesById.size} onClick={() => changeMany(orderedFileIds, true)}>全选来源</Button>
+        <Button tone="quiet" disabled={!summary.files} onClick={() => changeMany(orderedFileIds, false)}>清空选择</Button>
       </div>
 
       <div className="import-extension-strip" aria-label="按实际格式选择">
@@ -217,18 +247,26 @@ export function ImportSelectionStep({
       </div>
 
       {issues.length > 0 ? (
-        <Notice tone={issues.some((issue) => issue.severity === 'blocking') ? 'danger' : 'warning'} title="扫描注意事项">
-          本次扫描记录了 {issues.length} 个问题；阻止项需要解决后重新扫描。
+        <Notice tone={hasBlockingIssue ? 'danger' : 'warning'}>
+          <details className="import-scan-issues">
+            <summary>扫描注意事项 · {issues.length} 项{hasBlockingIssue ? '，需解决阻止项后重新扫描' : ''}</summary>
+            <PaginatedList items={issues} label="导入扫描问题">{visible => visible.map(issue => (
+              <p key={issue.id}>
+                <strong>{issue.severity === 'blocking' ? '阻止复制' : '提示'} · </strong>
+                {issue.message}{issue.path ? <code>{issue.path}</code> : null}
+              </p>
+            ))}</PaginatedList>
+          </details>
         </Notice>
       ) : null}
 
       <div
         ref={bodyRef}
-        className="import-selection__body"
+        className={`import-selection__body${showTree ? '' : ' is-tree-hidden'}`}
         style={{ '--import-tree-width': `${treeWidth}px` } as CSSProperties}
       >
         <aside id="import-folder-tree" className="import-folder-tree" aria-label="来源文件夹">
-          <header><span className="eyebrow">按文件夹挑选</span><strong>文件夹范围</strong></header>
+          <header><strong>来源文件夹</strong><span>本层 / 全部</span></header>
           <ul>
             <FolderBranch
               folder={rootFolder}
@@ -283,15 +321,17 @@ export function ImportSelectionStep({
           selected={selected}
           focusedFolderId={folderNavigation.id}
           folderNavigationActivation={folderNavigation.activation}
-          onFileSelectionChange={(fileId, checked) => changeMany([fileId], checked)}
+          onFileSelectionChange={changeFile}
           onOpenPreview={setPreviewFileId}
         />
       </div>
 
-      <footer className="import-selection-summary" aria-live="polite">
-        <span><small>当前挑选</small><strong>已选 {summary.files} 个文件</strong></span>
-        <span><small>复制体积</small><strong>{formatBytes(summary.bytes)}</strong></span>
-        <p>尚未复制。选择完成后将检查无覆盖复制计划。</p>
+      <footer className="import-selection-summary">
+        <div aria-live="polite">
+          <strong>已选 {summary.files} 个文件 · {formatBytes(summary.bytes)}</strong>
+          <small>空格勾选，Shift 连选，双击或 Enter 预览</small>
+        </div>
+        {children}
       </footer>
 
       {previewFileId ? (

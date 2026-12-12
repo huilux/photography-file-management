@@ -1,6 +1,6 @@
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { PreparationStatus } from '../components/PreparationStatus';
-import { ArrowRight, ChevronDown, ChevronUp, HardDriveDownload } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   useEffect,
   useReducer,
@@ -27,7 +27,7 @@ import { ImportPathStep } from '../components/import/ImportPathStep';
 import { ImportPlanStep } from '../components/import/ImportPlanStep';
 import { ImportSelectionStep } from '../components/import/ImportSelectionStep';
 import { WorkflowStepper, type WorkflowStep } from '../components/WorkflowStepper';
-import { Button, EmptyState, Notice, Spinner } from '../components/Ui';
+import { Button, Notice } from '../components/Ui';
 import { errorMessage, formatBytes } from '../lib/format';
 
 export type ImportWorkspacePhase =
@@ -430,28 +430,22 @@ export function ImportWorkspace({
         </div>
       ) : null}
 
-      {state.phase === 'paths' ? (
-        <EmptyState icon={<HardDriveDownload />} title="把这一组拍摄素材安全带回电脑">
-          先选择已挂载介质中的来源目录与电脑上的拍摄批次目录。扫描不会写入来源，完整统计后所有文件仍保持未勾选。
-        </EmptyState>
-      ) : null}
-
       {state.phase === 'selection' ? (
-        <div className="import-selection-stage">
-          <ImportSelectionStep
-            sourceRoot={sourceRoot}
-            filesById={state.filesById}
-            folders={state.folders}
-            extensions={state.extensions}
-            issues={state.issues}
-            selected={selected}
-            treeWidth={folderTreeWidth}
-            onTreeWidthChange={setFolderTreeWidth}
-            onSelectedChange={(nextSelected) => {
-              setSelected(nextSelected);
-              invalidatePlanOnly();
-            }}
-          />
+        <ImportSelectionStep
+          sourceRoot={sourceRoot}
+          destinationRoot={destinationRoot}
+          filesById={state.filesById}
+          folders={state.folders}
+          extensions={state.extensions}
+          issues={state.issues}
+          selected={selected}
+          treeWidth={folderTreeWidth}
+          onTreeWidthChange={setFolderTreeWidth}
+          onSelectedChange={(nextSelected) => {
+            setSelected(nextSelected);
+            invalidatePlanOnly();
+          }}
+        >
           <div className="import-plan-launch">
             <div className="import-verification-option">
               <label><input type="checkbox" aria-label="完整内容校验（SHA-256）" checked={verification === 'sha256'} onChange={event => {
@@ -463,7 +457,7 @@ export function ImportWorkspace({
               检查复制计划<ArrowRight size={17} />
             </Button>
           </div>
-        </div>
+        </ImportSelectionStep>
       ) : null}
 
       {state.phase === 'planning' ? (
