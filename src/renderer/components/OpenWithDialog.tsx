@@ -1,3 +1,4 @@
+import { isolateDialog } from '../lib/modal-focus';
 import { AppWindow, Check, Search, Monitor, Film, Image, Wrench, Briefcase, Globe, Code, Grid2X2 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { OpenWithChoices } from '../../shared/contracts';
@@ -27,23 +28,10 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
   const requestGeneration = useRef(0);
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
-    const background: Array<{ node: HTMLElement; inert: boolean; hidden: string | null }> = [];
-    let branch: HTMLElement = dialogRef.current!;
-    while (branch.parentElement) {
-      const parent = branch.parentElement;
-      for (const node of parent.children) if (node !== branch && node instanceof HTMLElement) {
-        background.push({ node, inert: node.inert === true, hidden: node.getAttribute('aria-hidden') });
-        node.inert = true; node.setAttribute('aria-hidden', 'true');
-      }
-      if (parent === document.body) break;
-      branch = parent;
-    }
     dialogRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    const restoreBackground = isolateDialog(dialogRef.current!);
     return () => {
-      for (const { node, inert, hidden } of background) {
-        node.inert = inert;
-        if (hidden === null) node.removeAttribute('aria-hidden'); else node.setAttribute('aria-hidden', hidden);
-      }
+      restoreBackground();
       if (opener?.isConnected) opener.focus();
     };
   }, []);
@@ -108,7 +96,7 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
         {error ? <div role="alert"><Notice tone="danger">{error}</Notice>
           {!choices ? <Button tone="quiet" onClick={() => setLoadAttempt(value => value + 1)}>重新读取应用</Button> : null}
         </div> : null}
-        <label className="application-picker__search">
+        <label className="application-picker__search search-field">
           <Search size={18} aria-hidden="true" />
           <input type="search" aria-label="搜索应用" placeholder="搜索中文或英文应用名" value={search} disabled={busy} onChange={(event) => setSearch(event.target.value)} />
         </label>
@@ -122,7 +110,7 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
               </button>;
             })}
           </nav>
-          <div className="application-picker__results" aria-label="应用列表">
+          <div className="application-picker__results" role="group" aria-label="应用列表">
             <button type="button" className="application-picker__item application-picker__default" aria-label="选择应用 系统默认应用" aria-pressed={applicationId === ''} disabled={!choices || busy} onClick={() => setApplicationId('')}>
               <Monitor size={23} aria-hidden="true" /><span><strong>系统默认应用</strong><small>使用系统设置的打开方式</small></span>{applicationId === '' ? <Check size={18} aria-hidden="true" /> : null}
             </button>
@@ -142,7 +130,7 @@ export function OpenWithDialog({ path, onClose }: { path: string; onClose: () =>
         <div className="modal-actions">
           <span className="application-picker__selection">已选：{selectedName ?? '应用不可用'}</span>
           <Button data-confirmation-cancel tone="quiet" onClick={onClose}>取消</Button>
-          <Button data-confirmation-confirm disabled={!choices || busy || !selectedAvailable} onClick={() => void open()}>{busy ? '正在打开…' : '打开'}</Button>
+          <Button tone="primary" data-confirmation-confirm disabled={!choices || busy || !selectedAvailable} onClick={() => void open()}>{busy ? '正在打开…' : '打开'}</Button>
         </div>
       </div>
     </div>

@@ -141,7 +141,7 @@ test.each(['success', 'failure'])('归类规则保存期间锁定全部编辑，
     });
     const save = [...host.querySelectorAll<HTMLButtonElement>('button')].find(e => e.textContent?.includes('保存归类设置'))!;
     await act(async () => save.click());
-    const controls = [...host.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.classification-default-rules input,.classification-default-rules button')];
+    const controls = [...host.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.classification-default-rules input,.classification-default-rules textarea,.classification-default-rules button')];
     expect(controls.every(control => control.disabled)).toBe(true);
     const count = host.querySelectorAll('.classification-default-rules__row').length;
     await act(async () => controls.filter(control => control instanceof HTMLButtonElement).forEach(control => control.click()));

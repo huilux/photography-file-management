@@ -19,12 +19,11 @@ import type {
 } from '../src/shared/contracts';
 import { App } from '../src/renderer/App';
 import { ImportWorkspace } from '../src/renderer/screens/ImportWorkspace';
+import { ImportExecutionStep } from '../src/renderer/components/import/ImportExecutionStep';
 
 const rendererStyleSheet = document.createElement('style');
-rendererStyleSheet.textContent = fs.readFileSync(
-  path.join(process.cwd(), 'src/renderer/styles.css'),
-  'utf8',
-);
+rendererStyleSheet.textContent = ['styles.css', 'shell.css', 'workbench.css', 'viewer.css', 'ingest.css']
+  .map(file => fs.readFileSync(path.join(process.cwd(), 'src/renderer', file), 'utf8')).join('\n');
 document.head.append(rendererStyleSheet);
 
 const scanId = '10101010-1010-4010-8010-101010101010';
@@ -416,9 +415,32 @@ describe('mounted-media import workspace', () => {
     expect(document.querySelector(action === 'cancel' ? '.import-workspace--paths' : '.import-workspace--scanning')).not.toBeNull();
   });
 
+  test.each([
+    [0, undefined, '失败0未开始2'],
+    [1, 'copy', '失败0未开始1'],
+    [1, 'second', '失败1未开始0'],
+  ] as const)('任务错误和失败文件分开计数，已发布 %i 份，当前条目 %s', async (copied, currentEntryId, expected) => {
+    const source = importPlan();
+    const plan = importPlan({
+      entries: [source.entries[0], { ...source.entries[0], id: 'second', relativePath: 'B/second.MP4' }],
+      summary: { ...source.summary, copy: 2, skipped: 0, conflicts: 0, selected: 2 },
+    });
+    root ??= createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root!.render(<ImportExecutionStep plan={plan} progress={null} recoverySummary={null}
+      stopping={false} onStop={vi.fn()} onOpenDestination={vi.fn()} onOpenClassification={vi.fn()} onReplan={vi.fn()}
+      result={{ status: 'failed', message: '复制流程出错', destinationRoot: plan.destinationRoot,
+        copied, currentEntryId, skipped: 0, failed: 1, issues: [] }} />));
+    expect(document.querySelector('.import-result__counts')?.textContent).toContain(expected);
+    expect(document.body.textContent).toContain('复制流程出错');
+  });
+
   test('locks full verification into the plan and shows cancellable verification progress', async () => {
     const api = window.photography as unknown as { chooseDirectory: ReturnType<typeof vi.fn>; createImportPlan: ReturnType<typeof vi.fn>; executeImport: ReturnType<typeof vi.fn>; stopImport: ReturnType<typeof vi.fn> };
-    const plan = importPlan({ verification: 'sha256', summary: { ...importPlan().summary, copy: 1, skipped: 0, conflicts: 0, blocking: 0 } });
+    const plan = importPlan({
+      verification: 'sha256',
+      entries: [importPlan().entries[0]],
+      summary: { ...importPlan().summary, selected: 1, copy: 1, skipped: 0, conflicts: 0, blocking: 0, selectedBytes: 100, sourceFolders: 1 },
+    });
     api.createImportPlan.mockResolvedValueOnce(plan);
     let finish!: (result: ImportExecutionResult) => void;
     api.executeImport.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -437,8 +459,10 @@ describe('mounted-media import workspace', () => {
     expect(document.body.textContent).toContain('正在进行 SHA-256 完整校验');
     await click(button('停止导入'));
     expect(api.stopImport).toHaveBeenCalledTimes(1);
-    await act(async () => finish({ status: 'stopped', copied: 0, skipped: 0, failed: 0, issues: [], message: '已停止', destinationRoot: plan.destinationRoot, verification: 'sha256', verified: 0 }));
+    await act(async () => finish({ status: 'stopped', copied: 0, skipped: 0, failed: 0, issues: [], currentEntryId: plan.entries[0].id, message: '已停止', destinationRoot: plan.destinationRoot, verification: 'sha256', verified: 0 }));
     expect(document.body.textContent).toContain('完整校验通过：0 个');
+    expect(document.querySelector('.import-result__counts')?.textContent).toContain('中途停止1未开始0');
+    expect(document.querySelector('.import-result__issue')?.textContent).toContain(plan.entries[0].relativePath);
   });
   test('路径偏好保存晚到的失败不把正在扫描的页面退回选择路径', async () => {
     const api = window.photography as unknown as {
@@ -811,6 +835,43 @@ describe('mounted-media import workspace', () => {
     expect(api.executeImport).not.toHaveBeenCalled();
   });
 
+  test('导入图库重排后焦点仍在原文件或它的复选框，不改变选择或抢走其他控件焦点', async () => {
+    let resize!: (width: number) => void;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.classList.contains('import-gallery')) {
+          resize = width => this.callback([{ target, contentRect: { width, height: 500 } } as ResizeObserverEntry], this);
+        }
+      }
+      disconnect() {}
+      unobserve() {}
+    });
+    await choosePathsAndScan(vi.mocked(window.photography));
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    const card = () => document.querySelector<HTMLElement>('[data-file-id="A/sub/stem.RW2"]')!;
+    await act(async () => card().focus());
+    await act(async () => resize(300));
+    expect(document.activeElement).toBe(card());
+    await act(async () => checkbox('选择文件 stem.RW2').focus());
+    await act(async () => resize(760));
+    expect(document.activeElement).toBe(checkbox('选择文件 stem.RW2'));
+    expect(checkbox('选择文件 stem.RW2').checked).toBe(false);
+    await act(async () => {
+      card().focus();
+      card().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await act(async () => resize(300));
+    expect(document.activeElement?.closest('[role=dialog]')).toBeTruthy();
+    await click(document.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')!);
+    expect(document.activeElement).toBe(card());
+    const all = button('全选来源');
+    await act(async () => all.focus());
+    await act(async () => resize(760));
+    expect(document.activeElement).toBe(all);
+  });
+
   test('selection gives gallery space back when paths are hidden and lets the file tree resize', async () => {
     const api = window.photography as unknown as { chooseDirectory: ReturnType<typeof vi.fn> };
     await choosePathsAndScan(api);
@@ -1065,6 +1126,7 @@ describe('mounted-media import workspace', () => {
     expect(document.activeElement).toBe(closeButton);
     expect(background?.inert).toBe(true);
     expect(background?.getAttribute('aria-hidden')).toBe('true');
+    expect(dialog!.querySelector('[aria-hidden="true"][tabindex="0"]')).toBeNull();
     expect(checkbox('选择文件 clip.MP4').checked).toBe(false);
 
     await act(async () => {

@@ -1,7 +1,7 @@
 import type { ClassificationDraft } from './lib/classification-draft';
 import { KeyboardModeContext } from './lib/keyboard-mode';
 import type { CaptureTime } from '../shared/capture-time';
-import { ArchiveRestore } from 'lucide-react';
+import { RecoveryFrame } from './components/RecoveryFrame';
 import { WorkbenchHeader } from './components/WorkbenchHeader';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
@@ -190,6 +190,7 @@ export function App() {
     return (
       <main className="startup-state">
         <Spinner label="正在读取本地状态" />
+        <small>检查活动任务、恢复记录与设置</small>
       </main>
     );
   }
@@ -216,20 +217,24 @@ export function App() {
 
   if (startupError || !preferences || !recovery || !importRecovery) {
     return (
-      <main className="startup-state">
-        <ArchiveRestore size={34} />
-        <h1>{preferencesRecovery?.required ? '本地设置需要处理' : '无法启动素材工作区'}</h1>
-        <p role="alert">{startupError || '本地状态尚未完整读取，请重试。'}</p>
-        {preferencesRecovery?.path ? <code className="startup-state__path">{preferencesRecovery.path}</code> : null}
-        {preferencesRecovery?.canReset ? <p className="startup-state__explanation">恢复默认值会重置归类规则、排除后缀、附属文件后缀、应用关联、目录选择、键位与外观偏好。操作会先保存一份原设置备份，成功后显示备份位置。</p> : null}
-        {preferencesBackup ? <Notice tone="success">原设置已备份至：{preferencesBackup}</Notice> : null}
-        <div className="startup-state__actions">
+      <RecoveryFrame
+        label="启动检查"
+        title={preferencesRecovery?.required ? '本地设置需要处理' : '无法启动素材工作区'}
+        lead="请先核对下列本地状态。重新读取成功后，应用会按检查结果继续。"
+        warning={preferencesRecovery?.canReset
+          ? '恢复默认值会重置归类规则、排除和附属后缀、应用关联、目录选择、键位与外观偏好。应用会先备份原设置，成功后显示备份位置。'
+          : undefined}
+        actions={<>
           <Button disabled={resettingPreferences} onClick={() => void loadStartup()}>重新读取本地状态</Button>
-          {preferencesRecovery?.canReset ? <Button tone="primary" disabled={resettingPreferences} onClick={() => void resetPreferences()}>
+          {preferencesRecovery?.canReset && <Button tone="primary" disabled={resettingPreferences} onClick={() => void resetPreferences()}>
             {resettingPreferences ? '正在备份并恢复设置…' : '备份原设置并恢复默认值'}
-          </Button> : null}
-        </div>
-      </main>
+          </Button>}
+        </>}
+      >
+        <Notice tone="danger">{startupError || '本地状态尚未完整读取，请重试。'}</Notice>
+        {preferencesRecovery?.path && <code className="startup-state__path">{preferencesRecovery.path}</code>}
+        {preferencesBackup && <Notice tone="success">原设置已备份至：{preferencesBackup}</Notice>}
+      </RecoveryFrame>
     );
   }
 

@@ -142,6 +142,17 @@ export function SettingsWorkspace({
     keyboard: keyboardDirty,
   };
 
+  const savingModules: Partial<Record<SettingsModule, boolean>> = {
+    classification: classification.saving,
+    sidecars: saving,
+    keyboard: form.keyboardSaving,
+  };
+  const moduleErrors: Partial<Record<SettingsModule, string>> = {
+    classification: classification.error,
+    sidecars: error,
+    keyboard: form.keyboardError,
+  };
+
   function clearFeedback() {
     setError('');
     setMessage('');
@@ -216,13 +227,15 @@ export function SettingsWorkspace({
                 <button key={id} type="button" aria-pressed={activeModule === id} onClick={() => setActiveModule(id)}>
                   <Icon size={16} aria-hidden="true" />
                   {label}
-                  {unsaved[id] ? <small className="settings-unsaved">未保存</small> : null}
+                  {savingModules[id] ? <small className="settings-saving">保存中</small>
+                    : moduleErrors[id] ? <small className="settings-unsaved is-error">需检查</small>
+                    : unsaved[id] ? <small className="settings-unsaved">未保存</small> : null}
                 </button>
               ))}
             </div>
           ))}
         </nav>
-        <p>目录对账与重复文件扫描的后缀范围在各自工作区调整。</p>
+        <p>每个模块独立保存。<br />切换工作区会保留本次草稿，重启后只保留已保存的设置。</p>
       </aside>
 
       <section ref={content} className="settings-main" aria-label="设置内容">
@@ -248,10 +261,11 @@ export function SettingsWorkspace({
           <header className="settings-module__heading">
             <h2>附属文件</h2>
             <p>
-              附属文件不单独展示或归类。有唯一主体时，归类会将两者移动到同一目录。有多个候选主体时，需先在归类计划中确认归属。
+              归类时，附属文件跟随唯一主体。有多个候选时，请在移动计划中确认归属。导入时，附属文件仍需单独勾选。
             </p>
           </header>
           <section className="settings-card settings-card--sidecars" id="settings-sidecars">
+            <div className="preference-form">
             <header>
               <div>
                 <h3>附属文件后缀</h3>
@@ -295,6 +309,7 @@ export function SettingsWorkspace({
               </div>
               <small>按 Enter 或逗号添加。忽略开头的点、大小写和重复项，保存时统一为大写。</small>
             </div>
+            </div>
             <SettingsSaveBar
               label="保存更改"
               saving={saving}
@@ -326,6 +341,7 @@ export function SettingsWorkspace({
             <p>保存后立即生效，重启后保留。Vim 模式仍可使用原有快捷键。输入框和原生媒体控件保留自身键位。</p>
           </header>
           <section className="settings-card settings-card--keyboard">
+            <div className="preference-form">
             <fieldset className="keyboard-mode-options" aria-label="选择键位方式" disabled={form.keyboardSaving}>
               {(['standard', 'vim'] as const).map((mode) => (
                 <label key={mode}>
@@ -347,6 +363,9 @@ export function SettingsWorkspace({
                 </label>
               ))}
             </fieldset>
+            <SettingsKeyboardGuide />
+            <p>用 Tab 切换焦点，Enter 或空格激活控件。按 Alt+1～6 切换工作区，Ctrl+S 保存当前设置模块。</p>
+            </div>
             <SettingsSaveBar
               label="保存键位设置"
               saving={form.keyboardSaving}
@@ -358,8 +377,6 @@ export function SettingsWorkspace({
               onSave={saveKeyboardMode}
             />
           </section>
-          <SettingsKeyboardGuide />
-          <p>用 Tab 切换焦点，Enter 或空格激活控件。按 Alt+1～6 切换工作区，Ctrl+S 保存当前设置模块。</p>
         </div>
 
         {activeModule === 'reports' ? <TaskReportSettings /> : null}

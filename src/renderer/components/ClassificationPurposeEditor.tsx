@@ -6,10 +6,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import type { BrowserFile, ClassificationExclusion, ClassificationAssignment, ClassificationFileSortField, ClassificationPurpose, ClassificationPurposeConfig, SortDirection, TimeLapseGroup } from '../../shared/contracts';
 import { classificationExcludedExtensions, PURPOSE_LABELS, createClassificationPurposeResolver, type ClassificationPurposeResolver, validateTimeLapseGroups, withinFolder } from '../../shared/classification-purpose';
+import { PathDetails } from './PathDetails';
 import { Button, IconButton, Notice, Spinner } from './Ui';
 import { Thumbnail } from './Thumbnail';
 import { FilePreviewDialog } from './FilePreviewDialog';
-import { errorMessage, naturalCollator } from '../lib/format';
+import { errorMessage, formatBytes, naturalCollator } from '../lib/format';
 
 const captureTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit',
@@ -274,8 +275,8 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
 
   const previewIndex = ordered.findIndex((file) => file.path === preview);
   return <aside className="classification-purpose-editor" aria-label="素材用途编辑">
-    <header><h2>{directory === root ? '素材目录根层' : directory.split('/').at(-1)}</h2>
-      <code>{directory}</code><p><strong>{current.purpose === 'timelapse' ? `延时 · ${groupById.get(current.timeLapseGroupId!)?.name}` : PURPOSE_LABELS[current.purpose]}</strong> · {current.reason}</p>
+    <header><span>正在查看</span><h2>{directory === root ? '素材目录根层' : directory.split('/').at(-1)}</h2>
+      <PathDetails label="正在查看的目录" path={directory} /><p><strong>{current.purpose === 'timelapse' ? `延时 · ${groupById.get(current.timeLapseGroupId!)?.name}` : PURPOSE_LABELS[current.purpose]}</strong> · {current.reason}</p>
       {!inScope ? <Notice>{scope === 'files' ? '此目录尚未勾选，请先勾选来源目录，才能应用单个文件的用途。' : '此目录尚未勾选，用途可以预先设置，勾选后才会参与归类。'}</Notice> : null}
     </header>
     <details ref={filesRef} open={showFiles} onToggle={(event) => setShowFiles(event.currentTarget.open)} className="purpose-files">
@@ -303,9 +304,10 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
           const role = purposeResolver.resolve(directory, file.path);
           return <div className={`purpose-file-card ${chosen.has(file.path) ? 'is-selected' : ''}`} key={file.path}>
             <button type="button" aria-label={`预览 ${file.name}`} onClick={() => setPreview(file.path)}><Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={160} lazy /><span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span></button>
-            <label><input type="checkbox" aria-label={`选择文件 ${file.name}`} checked={selectedFiles.includes(file.path)} disabled={effectiveExclusions.has(file.extension)} onClick={(event) => { toggleFile(file.path, event.shiftKey); }} onChange={() => {}} /><span title={file.path}>{file.name}</span></label>
-            <small title={effectiveExclusions.has(file.extension) ? '后缀已排除，保持原位' : role.reason}>{effectiveExclusions.has(file.extension) ? '已排除' : role.purpose === 'timelapse' ? groupById.get(role.timeLapseGroupId!)?.name : PURPOSE_LABELS[role.purpose]}</small>
-            {sort === 'capture' ? <small title={captureErrors[file.path]}>{!captureReady ? '读取拍摄时间中' : captureErrors[file.path] ? `拍摄时间读取失败${times[file.path] == null ? '' : ` · ${formatCaptureTime(times[file.path]!)}`}` : times[file.path] == null ? '无拍摄时间' : formatCaptureTime(times[file.path]!)}</small> : null}
+            <label><input type="checkbox" aria-label={`选择文件 ${file.name}`} checked={chosen.has(file.path) && eligiblePaths.has(file.path)} disabled={effectiveExclusions.has(file.extension)} onClick={(event) => { toggleFile(file.path, event.shiftKey); }} onChange={() => {}} /><span title={file.path} className="end-ellipsis"><bdi dir="ltr">{file.name}</bdi></span></label>
+            <small className={`purpose-file-role purpose-badge--${effectiveExclusions.has(file.extension) ? 'skip' : role.purpose}`} title={effectiveExclusions.has(file.extension) ? '后缀已排除，保持原位' : role.reason}>{effectiveExclusions.has(file.extension) ? '已排除' : role.purpose === 'timelapse' ? groupById.get(role.timeLapseGroupId!)?.name : PURPOSE_LABELS[role.purpose]}</small>
+            <small className="purpose-file-size">{formatBytes(file.size)}</small>
+            {sort === 'capture' ? <small className="purpose-file-time" title={captureErrors[file.path]}>{!captureReady ? '读取拍摄时间中' : captureErrors[file.path] ? `拍摄时间读取失败${times[file.path] == null ? '' : ` · ${formatCaptureTime(times[file.path]!)}`}` : times[file.path] == null ? '无拍摄时间' : formatCaptureTime(times[file.path]!)}</small> : null}
           </div>;
         })}</div>
         {ordered.length > 60 ? <div className="purpose-file-tools purpose-file-pagination"><Button tone="quiet" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</Button><span>{page + 1} / {Math.ceil(ordered.length / 60)}</span><Button tone="quiet" disabled={(page + 1) * 60 >= ordered.length} onClick={() => setPage(page + 1)}>下一页</Button></div> : null}</> : <p className="purpose-files__empty">本层没有主体文件。点击左侧子文件夹名称查看其中的文件。</p>}
@@ -313,6 +315,10 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
     </details>
     <div className="purpose-editor-controls" id="classification-purpose-controls" ref={editorRef}>
     <h3>设置素材用途</h3>
+    <div className="purpose-target" aria-live="polite">
+      {scope === 'files' ? `本层已选 ${selectedFiles.length} 个文件` : scope === 'selected'
+        ? `已勾选 ${selectedFolders.size} 个子目录` : directory === root ? '仅素材目录第一层' : directory.slice(root.length + 1)}
+    </div>
     <label className="field"><span>修改范围</span><select aria-label="修改用途的对象" value={scope} onChange={(event) => { const value = event.target.value as typeof scope; setScope(value); if (value === 'files') setShowFiles(true); setMessage(''); }}>
       <option value="folder">{directory === root ? '仅目录第一层文件' : '当前文件夹及子目录'}</option><option value="selected">左侧已勾选的 {selectedFolders.size} 个子目录</option><option value="files">挑选部分文件（仅当前目录）</option>
     </select></label>
@@ -323,7 +329,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
       <option value="ordinary">普通素材</option><option value="proxy">代理视频</option><option value="skip">暂不处理</option><option value="auto">恢复继承 / 自动识别</option>
       <optgroup label="延时拍摄">{groups.map((group) => <option key={group.id} value={`group:${group.id}`}>加入：{group.name}</option>)}<option value="new">新建一次延时</option></optgroup>
     </select></label>
-    {choice !== 'new' && !editingGroup ? <Button tone="primary" disabled={!canApply} onClick={() => apply(choice)}>{scope === 'files' ? `应用到所选 ${selectedFiles.length} 个文件` : scope === 'selected' ? `应用用途到 ${selectedFolders.size} 个目录` : '应用用途到当前目录'}</Button> : null}</div>
+    {choice !== 'new' && !editingGroup ? <Button tone="primary" disabled={!canApply} title={!canApply ? (scope === 'files' ? '请检查参与范围并选择本层文件' : '请先勾选子目录') : undefined} onClick={() => apply(choice)}>{scope === 'files' ? `应用到所选 ${selectedFiles.length} 个文件` : scope === 'selected' ? `应用用途到 ${selectedFolders.size} 个目录` : '应用用途到当前目录'}</Button> : null}</div>
     {scope === 'files' ? <p className="purpose-file-help">选中的文件可单独设为普通素材、延时、代理或暂不处理，未选文件保留原用途。例如，目录已设为延时组时，可只选普通照片并设为“普通素材”。需要归入延时的 JPG 和 RAW 请一并勾选。</p> : <small>文件用途优先于文件夹；子目录的手动指定优先于父级。这里仅修改用途，未勾选的目录不会移动。</small>}
     {choice === 'new' || editingGroup ? <div ref={groupFormRef} className="timelapse-group-form">
       <label className="field"><span>延时拍摄名称</span><input aria-label="延时拍摄名称" value={name} placeholder="例如：积雨云" onChange={(event) => setName(event.target.value)} /></label>

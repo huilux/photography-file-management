@@ -23,6 +23,7 @@ import type {
   ImportVerificationMode,
 } from '../../shared/contracts';
 import { ImportExecutionStep } from '../components/import/ImportExecutionStep';
+import { CopyRoute } from '../components/import/CopyRoute';
 import { ImportPathStep } from '../components/import/ImportPathStep';
 import { ImportPlanStep } from '../components/import/ImportPlanStep';
 import { ImportSelectionStep } from '../components/import/ImportSelectionStep';
@@ -423,7 +424,7 @@ export function ImportWorkspace({
 
       {state.phase === 'scanning' ? (
         <div className="import-scan-stage" aria-live="polite">
-          <div className="import-scan-stage__meter"><span /></div>
+          <progress aria-label="扫描素材来源" />
           <strong>已发现 {state.scannedFiles} 个文件</strong>
           <span>{formatBytes(state.scannedBytes)}</span>
           <code>{state.currentPath || sourceRoot}</code>
@@ -451,9 +452,9 @@ export function ImportWorkspace({
               <label><input type="checkbox" aria-label="完整内容校验（SHA-256）" checked={verification === 'sha256'} onChange={event => {
                 setVerification(event.target.checked ? 'sha256' : 'size'); invalidatePlanOnly();
               }} />完整内容校验（SHA-256）</label>
-              <small>{verification === 'sha256' ? '发布前重新读取来源与副本，耗时会增加；校验时仍可停止。' : '默认验证写入与大小；可开启 SHA-256 完整内容校验。'}</small>
+              <small>{verification === 'sha256' ? '发布前重读并比较来源与副本，耗时更长，可停止。' : '默认核对写入与大小。开启后会重读来源和副本。'}</small>
             </div>
-            <Button tone="primary" disabled={selected.size === 0} onClick={() => void buildPlan()}>
+            <Button tone="primary" title={selected.size ? undefined : '请先勾选要复制的文件'} disabled={selected.size === 0} onClick={() => void buildPlan()}>
               检查复制计划<ArrowRight size={17} />
             </Button>
           </div>
@@ -462,6 +463,7 @@ export function ImportWorkspace({
 
       {state.phase === 'planning' ? (
         <div className="import-planning">
+          <CopyRoute source={sourceRoot} destination={destinationRoot} />
           <PreparationStatus label="复制计划检查" progress={preparation.progress} onCancel={() => {
             planRequestRef.current += 1;
             dispatch({ type: 'phase', phase: 'selection' });

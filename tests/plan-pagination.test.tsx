@@ -23,10 +23,13 @@ test('ten thousand plan entries mount only one hundred, filters reset pagination
   await act(async () => root.render(<ImportPlanStep plan={value} onBack={vi.fn()} onExecute={execute} />));
   expect(document.querySelectorAll('.import-plan-entry')).toHaveLength(100);
   expect(document.querySelectorAll('*').length).toBeLessThan(1200);
+  const scrollToPageStart = vi.fn();
+  document.querySelector<HTMLElement>('.import-plan__sheet .paginated-list')!.scrollIntoView = scrollToPageStart;
   await click('复制计划明细下一页');
+  expect(scrollToPageStart).toHaveBeenCalledWith({ block: 'start' });
   expect(document.querySelector('.import-plan-entry')?.textContent).toContain('100.JPG');
   expect(document.activeElement?.getAttribute('aria-label')).toBe('复制计划明细分页');
-  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.import-plan__filters button')].find(b => b.textContent === '相同跳过')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.import-plan__filters button')].find(b => b.getAttribute('aria-label') === '相同跳过')!.click());
   expect(document.querySelectorAll('.import-plan-entry')).toHaveLength(1);
   expect(document.querySelector('.import-plan-entry')?.textContent).toContain('9999.JPG');
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === '最终确认')!.click());
@@ -68,4 +71,35 @@ test('Vim import confirmation defaults to cancel, supports n/y, and obeys a newl
   await key('y'); expect(execute).not.toHaveBeenCalled();
   await act(async () => render(value)); expect(execute).not.toHaveBeenCalled();
   await key('y'); expect(execute).toHaveBeenCalledOnce();
+});
+
+test('同名来源按目录分组，打开明细可核对两个绝对路径，折叠不影响确认范围', async () => {
+  const value = plan(2);
+  value.entries = value.entries.map((entry, index) => ({
+    ...entry,
+    relativePath: `相机${index}/IMG_0001.JPG`,
+    source: `/source/相机${index}/IMG_0001.JPG`,
+    target: `/target/相机${index}/IMG_0001.JPG`,
+  }));
+  await act(async () => root.render(<ImportPlanStep plan={value} onBack={vi.fn()} onExecute={vi.fn()} />));
+  expect(document.querySelectorAll('.import-plan-folder')).toHaveLength(2);
+  const line = document.querySelector<HTMLDetailsElement>('.import-plan-entry')!;
+  await act(async () => { line.open = true; line.dispatchEvent(new Event('toggle')); });
+  expect(line.querySelector('.transfer-detail')?.textContent).toContain(value.entries[0].source);
+  expect(line.querySelector('.transfer-detail')?.textContent).toContain(value.entries[0].target);
+  expect(document.querySelector('.import-plan__actions')?.textContent).toContain('复制 2 份');
+});
+
+test('即使统计缺少冲突，页外冲突条目仍禁止执行，并可直接定位核对', async () => {
+  const value = plan(101);
+  value.entries[100].action = 'conflict';
+  const execute = vi.fn();
+  await act(async () => root.render(<ImportPlanStep plan={value} onBack={vi.fn()} onExecute={execute} />));
+  const confirm = document.querySelector<HTMLButtonElement>('.import-plan__actions .button--primary')!;
+  expect(confirm.disabled).toBe(true);
+  await click('受阻文件');
+  expect(document.querySelectorAll('.import-plan-entry')).toHaveLength(1);
+  expect(document.querySelector('.import-plan-entry')?.textContent).toContain('100.JPG');
+  expect(confirm.disabled).toBe(true);
+  expect(execute).not.toHaveBeenCalled();
 });

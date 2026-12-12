@@ -57,7 +57,7 @@ export function WorkbenchHeader({ workspace, theme, locked, onNavigate, onToggle
     <>
       <header className="sidebar workspace-heading">
         <div className="brand" title="摄影素材台 · 素材保留在本机">
-          <Aperture size={25} strokeWidth={1.8} aria-hidden="true" />
+          <Aperture size={23} strokeWidth={1.8} aria-hidden="true" />
           <strong>摄影素材台</strong>
         </div>
         <h1 className="visually-hidden">{current.label}</h1>
@@ -73,14 +73,14 @@ export function WorkbenchHeader({ workspace, theme, locked, onNavigate, onToggle
             </button>
           ))}
         </nav>
-        <div className="workspace-heading__safety" title={current.safety}>
+        <div className={`workspace-heading__safety ${locked ? 'is-busy' : ''}`} title={current.safety}>
           <ShieldCheck size={15} aria-hidden="true" />
-          <span>{current.safety}</span>
+          <span>{locked ? '文件操作中 · 暂停切换' : current.safety}</span>
         </div>
         <div className="workbench-utilities">
-          <IconButton label="快捷键速查" title="快捷键速查 (F1)" aria-keyshortcuts="F1"
+          <IconButton className="shortcuts-toggle" label="快捷键速查" title="快捷键速查 (F1)" aria-keyshortcuts="F1"
             aria-haspopup="dialog" disabled={locked} onClick={() => setShowKeys(true)}>
-            <Keyboard size={18} />
+            <Keyboard size={18} /><span aria-hidden="true">F1</span>
           </IconButton>
           <IconButton label="切换主题" className="theme-toggle" disabled={locked}
             onClick={onToggleTheme} title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}>

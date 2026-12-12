@@ -230,6 +230,9 @@ test('完整路径可全选，复制失败可重试，Esc 收起并返回路径�
   expect(window.photography.copyPath).toHaveBeenLastCalledWith(current);
   expect(document.body.textContent).not.toContain('剪贴板暂不可用');
   expect(document.body.textContent).toContain('已复制完整路径');
+  await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true })));
+  expect(details.open).toBe(true);
+  expect(document.activeElement).toBe(field);
   await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(details.open).toBe(false);
   expect(document.activeElement).toBe(summary);

@@ -23,7 +23,8 @@ export function BrowserLocation({ root, directory, onNavigate, onCopy }: Props) 
       if (event.target instanceof Node && !detailsRef.current?.contains(event.target)) close();
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !detailsRef.current?.open || document.querySelector('[aria-modal="true"]')) return;
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented
+        || !detailsRef.current?.open || document.querySelector('[aria-modal="true"]')) return;
       event.preventDefault();
       event.stopPropagation();
       close(true);

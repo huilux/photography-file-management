@@ -52,3 +52,16 @@ test.each(['import', 'classification'] as const)('%s recovery paginates 10,000 p
   expect(document.querySelector('.recovery-paths')?.textContent).toContain(paths[0]);
   expect(document.querySelector('.preparation-status')).toBeNull();
 });
+
+test('损坏的导入记录给出原因与路径，未知份数不会表示为 0 / 0', async () => {
+  window.photography = {} as PhotographyApi;
+  const reason = '复制计划与进度记录不一致';
+  await act(async () => root.render(<ImportRecoveryWorkspace
+    summary={{ required: true, needsAttention: true, reason, paths: ['/fixture/checkpoint.json'] }}
+    onRecovered={vi.fn()} />));
+  expect(document.querySelector('.recovery-body')?.textContent).toContain(reason);
+  expect(document.querySelector('.recovery-paths')?.textContent).toContain('/fixture/checkpoint.json');
+  expect(document.querySelector('.recovery-facts')?.textContent).not.toContain('0 / 0');
+  expect(document.querySelector('.recovery-body .recovery-actions')).toBeNull();
+  expect(document.querySelector('.recovery-actions')?.textContent).toContain('放弃恢复记录');
+});

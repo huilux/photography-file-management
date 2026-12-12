@@ -39,6 +39,7 @@ test('a late grant after closing 100% is released without rendering', async () =
 test('RAW explicitly uses the embedded preview and never claims sensor original pixels', async () => {
   await act(async () => root.render(<SingleFilePreview file={{ ...file, kind: 'raw', extension: 'RW2', path: '/photos/a.RW2' }} />));
   await click('100%'); expect(window.photography.openOriginal).not.toHaveBeenCalled(); expect(document.querySelector('.compare-preview__zoom-readout')!.textContent).toContain('RAW 内嵌预览');
+  expect(document.querySelector('.compare-preview__zoom-readout')!.textContent).toContain('缓存图');
 });
 test('changed observation revokes the old original and requests the new file identity', async () => {
   await click('100%');

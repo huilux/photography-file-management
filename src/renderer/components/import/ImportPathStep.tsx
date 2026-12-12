@@ -65,7 +65,7 @@ export function ImportPathStep({
           <HardDriveDownload size={24} aria-hidden="true" />
           <div>
             <h2>从存储卡或文件夹复制素材</h2>
-            <p>扫描后手动挑选文件。复制时保留原目录结构，已有文件不会被覆盖。</p>
+            <p>扫描后逐份挑选素材，保留来源的相对路径。已有文件不会被覆盖。</p>
           </div>
         </header>
       ) : null}
@@ -74,7 +74,7 @@ export function ImportPathStep({
         <ArrowRight className="import-path-step__transfer" aria-hidden="true" size={20} />
         <PathPicker label="拍摄批次目录 · 电脑" path={destinationRoot} onChoose={() => void chooseDestination()} />
       </div>
-      {phase === 'paths' ? <p className="import-path-step__hint">请选择已挂载的来源和电脑上的目标目录，两者不能相同或互相包含。</p> : null}
+      {phase === 'paths' ? <p className="import-path-step__hint">来源须为已挂载的目录。两端不能相同或互相包含。</p> : null}
       <div className="import-path-step__controls">
         <label className="switch-control import-hidden-toggle">
           <input

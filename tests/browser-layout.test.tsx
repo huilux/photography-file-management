@@ -8,7 +8,8 @@ import { BrowserWorkspace } from '../src/renderer/screens/BrowserWorkspace';
 import type { AppPreferences, BrowserFile, PhotographyApi } from '../src/shared/contracts';
 
 const rendererStyleSheet = document.createElement('style');
-rendererStyleSheet.textContent = ['styles.css', 'workbench.css'].map(file => fs.readFileSync(path.join(process.cwd(), 'src/renderer', file), 'utf8')).join('\n');
+rendererStyleSheet.textContent = ['styles.css', 'shell.css', 'workbench.css', 'viewer.css', 'ingest.css']
+  .map(file => fs.readFileSync(path.join(process.cwd(), 'src/renderer', file), 'utf8')).join('\n');
 document.head.append(rendererStyleSheet);
 
 const files: BrowserFile[] = [0, 1].map((index) => ({
@@ -238,8 +239,14 @@ test('对比选择条使用主进程支持的缩略图尺寸并能直接移除�
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(e => e.textContent === '挑选照片对比')!.click());
   await act(async () => document.querySelectorAll<HTMLButtonElement>('.media-card').forEach(e => e.click()));
   expect(document.querySelectorAll('img.comparison-chip__thumbnail')).toHaveLength(2);
+  const indices = (selector: string) => [...document.querySelectorAll(selector)].map(node => node.textContent);
+  expect(indices('.comparison-check')).toEqual(['1', '2']);
+  expect(indices('.comparison-number')).toEqual(['1', '2']);
+  expect(document.querySelectorAll('.media-card[aria-current=true]')).toHaveLength(1);
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="移除对比照片 0.jpg"]')!.click());
   expect(document.querySelectorAll('img.comparison-chip__thumbnail')).toHaveLength(1);
+  expect(indices('.comparison-check')).toEqual(['1']);
+  expect(indices('.comparison-number')).toEqual(['1']);
   expect(document.querySelector('.browser-comparison-tools')?.textContent).toContain('已选 1 / 4');
 });
 
@@ -247,7 +254,9 @@ test('素材浏览默认网格，可切换单图视图复用查看器与胶片�
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
   expect(document.querySelector('[aria-label="网格视图"]')?.getAttribute('aria-pressed')).toBe('true');
   expect(document.querySelector('.browser-single-view')).toBeNull();
-  expect(document.querySelector('.thumbnail-size')).not.toBeNull();
+  expect(document.querySelector('.browser-statusbar .thumbnail-size')).not.toBeNull();
+  expect(document.querySelector('.media-card__visual .format-stamp')).toBeNull();
+  expect(document.querySelector('.media-card__facts .format-stamp')?.textContent).toBe('JPG');
 
   await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="单图视图"]')!.click());
   expect(document.querySelector('.browser-single-view')).not.toBeNull();

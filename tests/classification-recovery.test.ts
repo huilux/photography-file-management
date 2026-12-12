@@ -43,6 +43,7 @@ test('recovery returns a file moved just before its completion checkpoint was wr
   const restarted = new ClassificationService(path.join(base, 'state'));
   const progress: RecoveryProgress[] = [];
   expect((await restarted.rollbackRecovery(value => progress.push(value))).status).toBe('rolled-back');
+  expect(progress.find(event => event.scope)?.scope).toEqual({ root: plan.root });
   expect(progress).toContainEqual(expect.objectContaining({ phase: 'checking', completed: 1, total: 1 }));
   expect(progress).toContainEqual(expect.objectContaining({ phase: 'restoring', completed: 1, total: 1 }));
   expect(progress.at(-1)?.phase).toBe('finalizing');

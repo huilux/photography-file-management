@@ -122,9 +122,9 @@ export function PreviewPanel({
   if (!file) {
     return (
       <div className="compare-preview__panel compare-preview__panel--missing">
-        <X size={34} />
+        <X size={22} />
         <strong>{label} 缺少对应文件</strong>
-        <span>当前磁盘上没有同名主体</span>
+        <span>该目录没有参与配对的同名主体</span>
       </div>
     );
   }
@@ -192,14 +192,21 @@ export function PreviewPanel({
         >
           {view.mode === 'actual' && file.kind === 'image' ? <OriginalImage key={fileReadKey(file)} file={file} onReturnToFit={() => { canvasRef.current?.focus(); onViewChange(current => ({ ...initialCompareView('fit'), rotation: current.rotation })); }} /> : <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={2048} alt={file.name} retryable />}
         </div>}
-        {file.kind !== 'video' ? <span className="compare-preview__zoom-readout">
-          {view.mode === 'fit' ? '适应' : file.kind === 'raw' ? 'RAW 内嵌预览' : '原图'} · {Math.round(view.scale * 100)}%{view.rotation ? ` · ${view.rotation}°` : ''}
-        </span> : null}
       </div>
-      {hasExposure ? <div className="preview-exposure-strip">
-        <ExposureSummary metadata={metadata} compact />
-        {metadata?.warning ? <span title={metadata.warning}>参数未完整确认</span> : null}
-      </div> : null}
+      {file.kind !== 'video' && <div className="preview-readouts">
+        {hasExposure && <div className="preview-exposure-strip">
+          <ExposureSummary metadata={metadata} compact />
+          {metadata?.warning && <span title={metadata.warning}>参数未完整确认</span>}
+        </div>}
+        <span className="compare-preview__zoom-readout" title={file.kind === 'raw'
+          ? 'RAW 仅显示内嵌预览，按 1 查看缓存图像像素，最长边 2048 px'
+          : view.mode === 'fit'
+          ? '相对于适应窗口画面的缩放比例。按 1 查看实际像素。'
+          : '相对于原图的实际像素'}>
+          {file.kind === 'raw' ? 'RAW 内嵌预览 · ' : ''}
+          {view.mode === 'fit' ? '适应比例' : file.kind === 'image' ? '原图' : '缓存图'} {Math.round(view.scale * 100)}%{view.rotation ? ` · ${view.rotation}°` : ''}
+        </span>
+      </div>}
       {!hideCaption ? <div className="compare-preview__caption">
         {toolbar ?? <div>
           <span className="eyebrow">{label ? `目录 ${label}` : file.kind === 'video' ? '视频海报帧 · 不自动播放' : file.kind === 'raw' ? 'RAW 内嵌预览' : '图片预览'}</span>

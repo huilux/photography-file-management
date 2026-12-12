@@ -29,7 +29,7 @@ export function PreviewFileActions({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing && !event.repeat) {
         const modal = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1);
         if (modal && !modal.contains(rootRef.current)) return;
         event.preventDefault();
@@ -47,7 +47,22 @@ export function PreviewFileActions({
   }, [open]);
 
   return (
-    <div ref={rootRef} className="compare-preview__actions preview-actions-wrap">
+    <div ref={rootRef} className="compare-preview__actions preview-actions-wrap"
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        event.preventDefault();
+        event.stopPropagation();
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        setOpen(true);
+        requestAnimationFrame(() => {
+          const items = [...(rootRef.current?.querySelectorAll<HTMLButtonElement>('[role=menuitem]') ?? [])];
+          if (!items.length) return;
+          const index = items.findIndex(item => item === document.activeElement);
+          items[index < 0 ? (direction > 0 ? 0 : items.length - 1) : (index + direction + items.length) % items.length]?.focus();
+        });
+      }}>
       <button
         ref={triggerRef}
         type="button"
@@ -68,6 +83,7 @@ export function PreviewFileActions({
             aria-label="在文件管理器中显示"
             onClick={() => {
               setOpen(false);
+              triggerRef.current?.focus();
               onError('');
               void window.photography.showInFolder(path).catch((error) => onError(`无法定位文件：${errorMessage(error)}`));
             }}
@@ -97,6 +113,7 @@ export function PreviewFileActions({
             aria-label="用默认应用打开"
             onClick={() => {
               setOpen(false);
+              triggerRef.current?.focus();
               onError('');
               void window.photography.openPath(path).then((error) => {
                 if (error) onError(error);

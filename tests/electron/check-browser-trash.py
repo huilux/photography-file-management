@@ -81,6 +81,10 @@ try:
  check('系统回收站保留已移入文件字节', all(any(p.read_bytes() == before[name] for p in private_trash if p.is_file()) for name in ['shot-001.JPG','shot-001.JPG.xmp']))
  check('大图保留筛选并显示真实结果', js('document.querySelector("input[aria-label=\\"搜索当前目录\\"]").value==="shot-"&&document.querySelector(".file-preview-dialog .browser-trash-result").textContent.includes("2 个文件")'))
  inspect('preview-after-trash'); click('查看任务报告'); waitfor('!!document.querySelector(".task-report-dialog")')
+ check('报告显示在大图之上并且关闭按钮能收到点击', js("""(()=>{
+ const b=document.querySelector('.task-report-dialog [data-viewer-close]'),r=b.getBoundingClientRect();
+ return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
+ })()"""))
  check('浏览清理报告包含真实主体和附属结果', js('document.querySelector(".viewer-dialog").textContent.includes("浏览清理 · 完成")&&document.querySelector(".viewer-dialog").textContent.includes("附属文件")'))
  press('Escape'); press('Escape'); waitfor('!document.querySelector(".file-preview-dialog")')
  press('Alt+6'); cli('find', 'role', 'button', 'click', '--name', '键位方式'); cli('click', 'input[name="keyboard-mode"][value="vim"]'); click('保存键位设置'); waitfor('document.body.textContent.includes("键位设置已保存并生效")'); press('Alt+2')

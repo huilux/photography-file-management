@@ -20,6 +20,7 @@ export class FileTask {
       const result = await start();
       task.outcome = {
         message: result.message, failed: ['failed', 'blocked', 'needs-attention'].includes(result.status),
+        interrupted: result.status === 'stopped' || (result.status === 'rolled-back' && kind !== 'classification-recovery'),
         reportId: result.reportId, reportError: result.reportError,
       };
       return result;
@@ -32,7 +33,10 @@ export class FileTask {
   }
 
   progress(progress: NonNullable<FileTaskSnapshot['progress']>): void {
-    if (this.snapshot?.running) this.snapshot.progress = progress;
+    if (!this.snapshot?.running) return;
+    // Carry only the validated roots forward. A later stage may have no current file.
+    const scope = progress.scope ?? this.snapshot.progress?.scope;
+    this.snapshot.progress = scope ? { ...progress, scope } : progress;
   }
 
   stopping(): void {

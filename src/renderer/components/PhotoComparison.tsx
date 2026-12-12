@@ -17,7 +17,10 @@ function ComparisonPane({ file, view, change, number, active, report }: { file: 
   const { metadata, loading, retry } = useFileMetadata(file.path, undefined, fileReadKey(file));
   const key = fileReadKey(file);
   useEffect(() => report(key, { metadata, loading, retry }), [key, metadata, loading, retry, report]);
-  return <PreviewPanel file={file} metadata={metadata} metadataLoading={loading} onRetryMetadata={retry} view={view} onViewChange={change} compact externalInspector toolbar={<><span className="photo-comparison__index">{number}{active ? ' · 当前' : ''}</span><div className="photo-comparison__identity" title={file.path}><strong>{file.name}</strong><small>{file.path.slice(0, file.path.lastIndexOf('/')) || '/'}</small></div></>} />;
+  return <PreviewPanel file={file} metadata={metadata} metadataLoading={loading} onRetryMetadata={retry} view={view} onViewChange={change} compact externalInspector toolbar={<><span className="photo-comparison__index">{number}{active ? ' · 当前' : ''}</span><div className="photo-comparison__identity" title={file.path}>
+    <strong className="end-ellipsis"><bdi dir="ltr">{file.name}</bdi></strong>
+    <small className="end-ellipsis"><bdi dir="ltr">{file.path.slice(0, file.path.lastIndexOf('/')) || '/'}</bdi></small>
+  </div></>} />;
 }
 
 export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; onClose: () => void }) {
@@ -70,7 +73,7 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
   const activeFile = files[Math.min(active, files.length - 1)];
   const activeMetadata = metadataByFile[fileReadKey(activeFile)];
   return <ViewerDialog title="照片同步对比" onClose={onClose} className="photo-comparison" toolbar={<>
-    <div className="photo-comparison__navigation" aria-label="选择当前对比照片">
+    <div className="photo-comparison__navigation" role="group" aria-label="选择当前对比照片">
       <IconButton label="上一张对比照片" title="上一张对比照片（←）" disabled={active === 0} onClick={() => activate(activeRef.current - 1, true)}><ChevronLeft size={17} /></IconButton>
       <span className="photo-comparison__current" aria-live="polite">当前 {active + 1} / {files.length}</span>
       <IconButton label="下一张对比照片" title="下一张对比照片（→）" disabled={active === files.length - 1} onClick={() => activate(activeRef.current + 1, true)}><ChevronRight size={17} /></IconButton>
@@ -90,12 +93,12 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
     <div className="photo-comparison__hint">{files.length} 张照片 · {keyboardMode === 'vim' ? 'h/k 上一张 · j/l 下一张 · gg/G 首尾 · q 关闭' : '点击画面或用 ← → 选择当前照片'} · 滚轮缩放、拖动平移 · 旋转仅作用于当前照片 · RAW 使用内嵌图</div>
     <div className={`photo-comparison__workspace ${showInspector ? 'has-inspector' : ''}`}>
     <div ref={ref} className={`photo-comparison__grid ${files.length > 2 ? 'has-four-cells' : ''}`}>
-      {files.map((file, index) => <section key={fileReadKey(file)} className={`photo-comparison__cell ${index === active ? 'is-active' : ''}`} aria-label={`对比照片 ${index + 1}：${file.path}`} onPointerDownCapture={() => activate(index)} onFocusCapture={() => activate(index)}>
+      {files.map((file, index) => <section key={fileReadKey(file)} className={`photo-comparison__cell ${index === active ? 'is-active' : ''}`} aria-current={index === active || undefined} aria-label={`对比照片 ${index + 1}：${file.path}`} onPointerDownCapture={() => activate(index)} onFocusCapture={() => activate(index)}>
         <ComparisonPane file={file} number={index + 1} active={index === active} view={views[index]} change={updater => change(index, updater)} report={report} />
       </section>)}
     </div>
     {showInspector ? <MetadataInspector file={activeFile} metadata={activeMetadata?.metadata ?? null} loading={activeMetadata?.loading ?? true} onRetry={activeMetadata?.retry} onClose={() => {
-      setShowInspector(false); document.querySelector<HTMLButtonElement>('.photo-comparison__metadata-toggle')?.focus();
+      setShowInspector(false); ref.current?.closest('.photo-comparison')?.querySelector<HTMLButtonElement>('.photo-comparison__metadata-toggle')?.focus();
     }} /> : null}
     </div>
   </ViewerDialog>;

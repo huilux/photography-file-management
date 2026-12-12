@@ -65,7 +65,7 @@ export function ClassificationDefaultsSettings({
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   const pendingFocus = useRef<string | null>(null);
-  function focusNewRule(id: string, input: HTMLInputElement | null) {
+  function focusNewRule(id: string, input: HTMLInputElement | HTMLTextAreaElement | null) {
     if (input && pendingFocus.current === id) {
       pendingFocus.current = null;
       input.focus();
@@ -154,11 +154,12 @@ export function ClassificationDefaultsSettings({
 
   return (
     <div className="classification-defaults-settings">
+      <div className="preference-form">
       <section className="settings-card settings-card--rules" id="settings-classification-rules">
         <header>
           <div>
             <h3>默认归类规则</h3>
-            <p>在归类时点击“生成可编辑的建议”，应用会按文件后缀匹配下方规则。</p>
+            <p>在归类时点击“生成可编辑的建议”，按后缀匹配下方规则。保存后不会立即移动文件。</p>
           </div>
         </header>
         <div className="classification-default-rules">
@@ -173,7 +174,9 @@ export function ClassificationDefaultsSettings({
               <span className="classification-default-rules__number" aria-hidden="true">
                 {String(index + 1).padStart(2, '0')}
               </span>
-              <input
+              <textarea
+                rows={1}
+                spellCheck={false}
                 ref={(input) => focusNewRule(row.id, input)}
                 className="classification-default-rules__extensions-input"
                 title={row.extensionInput}
@@ -210,7 +213,7 @@ export function ClassificationDefaultsSettings({
           </Button>
         </div>
         <p className="classification-defaults-help">
-          后缀用逗号或空格分隔。目录可用 / 分层，如 Photo/RAW 或 Video/Original/MOV。未匹配的普通素材保持原位。
+          用逗号、空格或换行分隔后缀。用 / 划分目录层级，例如 Photo/RAW。未匹配的普通素材保持原位。
         </p>
       </section>
       <section className="settings-card settings-card--exclusions" id="settings-exclusions">
@@ -349,6 +352,7 @@ export function ClassificationDefaultsSettings({
           </span>
         </label>
       </section>
+      </div>
       <SettingsSaveBar
         label="保存归类设置"
         saving={saving}

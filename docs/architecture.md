@@ -91,21 +91,24 @@ App 仅在当前会话内持有设置与归类的编辑草稿，`workspace-draft
 
 ## 界面维护
 
-应用内确认通过 `ConfirmationModal` / `useConfirmationKeys` 复用焦点、最上层归属和 Vim y/n/Escape 处理。确认键只点击明确标记的真实按钮，沿用其禁用状态与校验，不另建文件授权路径；应用选择复用按键并保留自身搜索焦点和隔离背景逻辑。
+应用内确认通过 `ConfirmationModal` / `useConfirmationKeys` 复用焦点、最上层归属和 Vim y/n/Escape 处理。确认键只点击明确标记的真实按钮，沿用其禁用状态与校验，不另建文件授权路径。确认、查看和应用选择弹层共用 [modal-focus.ts](../src/renderer/lib/modal-focus.ts)，逐层隔离背景，关闭时恢复原来的 `inert` 和 `aria-hidden`。Tab 边界跳过禁用、隐藏和收起详情中的控件，仍允许访问详情自身的标题。应用选择先聚焦搜索框，文件操作先聚焦取消或返回。
 
 键位偏好由主进程验证并持久保存；渲染器通过 [keyboard-mode.ts](../src/renderer/lib/keyboard-mode.ts) 的上下文提供标准 / Vim 模式，在拥有焦点的导航区域解析按键并调用已有动作，不合成或转发 DOM 键盘事件。gg 前缀属于当前导航区域，失焦及模式变化后清除；预览沿用原有模态、输入控件和全屏边界，键位切换不参与文件计划授权。
 
-[styles.css](../src/renderer/styles.css) 定义深浅主题令牌和基础样式。[main.tsx](../src/renderer/main.tsx) 随后依次加载 [workbench.css](../src/renderer/workbench.css) 的共用控件与看图布局、[shell.css](../src/renderer/shell.css) 的导航与速查表，以及对账查重、导入归类和设置的专用样式。修改控件或面板时优先复用语义变量，深浅主题一起调整；危险、警告、成功与焦点有独立语义，不能只靠颜色表达状态。
+[main.tsx](../src/renderer/main.tsx) 先加载 [styles.css](../src/renderer/styles.css) 的深浅主题、基础控件和路径浮层，再依次加载 [shell.css](../src/renderer/shell.css) 的导航、弹层、分页和恢复框架，[workbench.css](../src/renderer/workbench.css) 的素材浏览布局和 [viewer.css](../src/renderer/viewer.css) 的共用查看器。最后按对账与查重、导入、归类、设置依次加载 [matching.css](../src/renderer/matching.css)、[ingest.css](../src/renderer/ingest.css)、[classification.css](../src/renderer/classification.css) 和 [preferences.css](../src/renderer/preferences.css)。修改控件或面板时优先复用语义变量，深浅主题一起调整。危险、警告、成功与焦点各有文字或图形标识。
 
 默认采用目录树、接触表和可收起检查器，优先支持跨目录定位及一次扫描多张照片；另提供显式的网格/单图视图切换以就地复用共享查看器，逐张全屏与多图对比仍交给共用弹层。借鉴的是摄影软件的中性背景、工具位置稳定和面板可隐藏原则，不引入素材库、评分、编辑工具或它们的快捷键。默认启动视图仍保持网格接触表。
 
-[WorkbenchHeader](../src/renderer/components/WorkbenchHeader.tsx) 将六个工作区、键位速查和主题开关放在同一行，工作区顺序对应 Alt+1 至 Alt+6。顶栏通常高 52px，窄窗口为 44px。浏览路径行和工具行各高 46px，面板标题高 36px，状态栏高 28px。正文使用 13px 中文无衬线字体和 1.5 倍行高，常规按钮最小高度 32px。具体响应式覆盖以样式源码为准；确认等关键操作使用更大的点击区域。
+[WorkbenchHeader](../src/renderer/components/WorkbenchHeader.tsx) 将六个工作区、键位速查和主题开关放在同一行，工作区顺序对应 Alt+1 至 Alt+6。顶栏高 44px。浏览路径、搜索和挑选工具共用一行，默认高 40px。面板标题默认高 40px，网格密度与范围共用底栏。中栏按实际可用宽度调整视图切换、格式计数和单图参数的排列。正文使用 13px 中文无衬线字体和 1.5 倍行高，辅助文字为 12px，常规按钮最小高度 32px。
 
 - [useBrowserPanels](../src/renderer/lib/use-browser-panels.ts) 分开记录两侧面板的目标宽度和窗口可用宽度。F9 在当前工作区内恢复上次收起的面板组合。面板收起时保留目录树状态，宽度和显隐不写入偏好。
-- [VirtualMediaGrid.tsx](../src/renderer/components/VirtualMediaGrid.tsx) 的行高计算与 3:2 照片框、卡片文字和间距耦合。修改 CSS 时同步核对计算及顶部照片锚点，避免虚拟项重叠、跳动或滚动后无法访问。
+- [VirtualMediaGrid.tsx](../src/renderer/components/VirtualMediaGrid.tsx) 的 `mediaGridLayout` 根据实测宽度和期望密度计算列数，用 3:2 照片框、边框、两行文字和间隔推导行高。几何常量通过 CSS 自定义属性传入网格。键盘翻页、顶部照片锚点和可见区使用同一几何模型。[BrowserThumbnail](../src/renderer/components/BrowserThumbnail.tsx) 仅呈现已有选择和文件观察。
+- [VirtualFolderGallery](../src/renderer/components/import/VirtualFolderGallery.tsx) 用分组行偏移定位视口，列宽变化时按文件 ID 或文件夹 ID 恢复顶部锚点。原焦点所在行重新挂载后，区分卡片与复选框恢复焦点。点击目录名发出的定位命令优先于尺寸重排。
 - [PreviewPanel.tsx](../src/renderer/components/PreviewPanel.tsx) 管理画布，[ExposureSummary.tsx](../src/renderer/components/ExposureSummary.tsx) 复用已有参数，[MetadataFields.tsx](../src/renderer/components/MetadataFields.tsx) 管理概要/全部字段。拍摄参数条不增加读取，不遮挡画面；错误与加载不继承旋转和缩放。
 - [ConfirmationModal.tsx](../src/renderer/components/ConfirmationModal.tsx) 处理确认层的焦点限制、Esc 与关闭返回；[ViewerDialog.tsx](../src/renderer/components/ViewerDialog.tsx) 处理查看弹层，媒体控件保留自己的方向键和 Tab。不要用工作区全局查询恢复其他查看器的焦点。
-- 导入计划内容独立滚动，底部主要操作保持可达；路径浮层、设置保存栏及恢复入口也需在长中文内容下检查。视觉修改不能改变确认、停止、恢复或主进程文件授权。
+- [复制计划](../src/renderer/components/import/ImportPlanStep.tsx) 与 [移动计划](../src/renderer/components/ClassificationPlanReview.tsx) 分别投影各自的只读计划。明细可筛选、展开和分页，统计、阻止判断及确认始终依据全计划。分页后以列表自身定位页首，避免吸顶分页条留在屏内却仍显示新页中段。执行与恢复不从可见行重建计划。
+- 对账结果的 `cleanupCompanions` 来自主进程扫描时已有的附属匹配，仅用于展示清理体积、随行和保留路径。执行请求仍只引用计划 ID、主体路径、方式和任务标识。主进程保留身份、归属与执行前复核。导入恢复摘要的 `reason` 仅解释需要核对的原因。
+- [RecoveryFrame](../src/renderer/components/RecoveryFrame.tsx) 共用锁定提示、滚动正文、风险说明和底部操作区。任务接回、归类恢复、导入恢复与设置异常分别决定可用操作和重试路径。恢复顺序、停止边界及重新检查仍由原工作区与主进程控制。
 
 4px 间距基线、字重、分隔线和表面层级共同组织信息；使用系统中文字体，无需联网字体。常规面板不加装饰渐变、重阴影或持续动画，悬停不改变布局；选中与键盘焦点独立，保留 prefers-reduced-motion 的降级覆盖。正文与次要信息的设计对比度目标均为至少 4.5:1，照片叠字、透明表面及深浅主题需按实际背景复核，不能仅以令牌色对比或自动检查无明确违规作为全部通过的证明。
 
@@ -129,7 +132,7 @@ App 仅在当前会话内持有设置与归类的编辑草稿，`workspace-draft
 
 ## 界面重建与活动文件任务
 
-[file-task.ts](../src/main/file-task.ts) 只在内存保留最近任务的 UUID、轻量进度和简短终态。启动时优先接回仍在执行的导入、归类、撤销或恢复，按 UUID 轮询进度；任务结束后重读恢复状态。该观察不授予写权限，不能跨主进程重启续跑；详见 [ADR-0017](adr/0017-in-memory-file-task-reattachment.md)。
+[file-task.ts](../src/main/file-task.ts) 只在内存保留最近任务的 UUID、轻量进度和简短终态。启动时优先接回仍在执行的导入、归类、撤销或恢复，按 UUID 轮询进度。执行器从计划或有效恢复记录取得范围后随进度提供目录，任务快照仅在同一任务内沿用这些根路径，不保留完整文件清单。当前文件和阶段计数每次以新进度为准。任务结束后重读恢复状态。该观察不授予写权限，不能跨主进程重启续跑，详见 [ADR-0017](adr/0017-in-memory-file-task-reattachment.md)。
 
 `sidecars.ts` 的同目录主体索引由归类、对账与重复清理共享。匹配仍保留完整名和 darktable 版本候选、唯一 RAW 优先与歧义；归类在索引之上应用当前计划的手动指定和保持原位，准备任务继续按批次响应取消。
 

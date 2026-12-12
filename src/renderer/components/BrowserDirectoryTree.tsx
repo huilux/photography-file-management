@@ -386,5 +386,6 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
         >{root ? renderNode(root, rootName, 0) : null}</div>
       )}
     </div>
+    <div className="folder-rail__scope">仅统计本层 · 文件含附属文件</div>
   </aside>;
 }

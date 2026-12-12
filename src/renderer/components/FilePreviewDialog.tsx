@@ -1,3 +1,4 @@
+import { canTabTo, isolateDialog } from '../lib/modal-focus';
 import { ChevronLeft, ChevronRight, File, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
@@ -62,7 +63,7 @@ export function FilePreviewDialog({
   const focusBoundary = (last: boolean) => {
     const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>(
       'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, video[controls], [tabindex]:not([tabindex="-1"]):not([data-preview-focus-guard])',
-    ) ?? [])];
+    ) ?? [])].filter(canTabTo);
     (last ? controls.at(-1) : controls[0])?.focus();
   };
 
@@ -93,31 +94,11 @@ export function FilePreviewDialog({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const background: Array<{ element: HTMLElement; inert: boolean; ariaHidden: string | null }> = [];
-    let branch: HTMLElement = dialog;
-    while (branch.parentElement) {
-      const parent = branch.parentElement;
-      for (const sibling of parent.children) {
-        if (sibling === branch || !(sibling instanceof HTMLElement)) continue;
-        background.push({
-          element: sibling,
-          inert: sibling.inert === true,
-          ariaHidden: sibling.getAttribute('aria-hidden'),
-        });
-        sibling.inert = true;
-        sibling.setAttribute('aria-hidden', 'true');
-      }
-      if (parent === document.body) break;
-      branch = parent;
-    }
     dialog.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')?.focus();
+    const restoreBackground = isolateDialog(dialog);
     return () => {
-      for (const item of background) {
-        item.element.inert = item.inert;
-        if (item.ariaHidden === null) item.element.removeAttribute('aria-hidden');
-        else item.element.setAttribute('aria-hidden', item.ariaHidden);
-      }
-      if (openerRef.current?.isConnected) openerRef.current.focus();
+      restoreBackground();
+      if (openerRef.current?.isConnected) openerRef.current.focus({ preventScroll: true });
     };
   }, []);
 
@@ -147,7 +128,7 @@ export function FilePreviewDialog({
     ? displayPath.slice(0, -file.name.length)
     : '';
   const identity = <div className="file-preview__identity" title={displayPath}>
-    <code>{prefix ? <span>{prefix}</span> : null}<strong>{file.name}</strong></code>
+    <code>{prefix ? <span className="end-ellipsis"><bdi dir="ltr">{prefix}</bdi></span> : null}<strong className="end-ellipsis"><bdi dir="ltr">{file.name}</bdi></strong></code>
     <span className="file-preview__stat">{formatBytes(observedFile.size)}</span>
     {details}
     <span className="file-preview__stat">{formatDate(observedFile.mtimeMs)}</span>
@@ -158,7 +139,7 @@ export function FilePreviewDialog({
 
   return <div ref={dialogRef} className={`file-preview-dialog file-preview-dialog--unified ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览"
     onFocusCapture={event => { navigationFocus.current = event.target.dataset.previewStep; }}>
-    <span tabIndex={0} aria-hidden="true" data-preview-focus-guard="start" onFocus={() => focusBoundary(true)} />
+    <span tabIndex={0} data-preview-focus-guard="start" onFocus={() => focusBoundary(true)} />
     <div className="file-preview-dialog__body">
       {!suspended && canPreview ? (
         <SingleFilePreview
@@ -200,6 +181,6 @@ export function FilePreviewDialog({
       )}
     </div>
     {footer}
-    <span tabIndex={0} aria-hidden="true" data-preview-focus-guard="end" onFocus={() => focusBoundary(false)} />
+    <span tabIndex={0} data-preview-focus-guard="end" onFocus={() => focusBoundary(false)} />
   </div>;
 }

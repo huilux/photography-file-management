@@ -43,7 +43,7 @@ def waitfor(code):
  raise AssertionError('Timed out: '+code)
 def choose(name,selector):native('choose',fixture=name);cli('click',selector);time.sleep(.2)
 def inspect(name):
- for width,height in [(1440,900),(1280,800)]:
+ for width,height in [(1440,900),(1280,800),(1080,680)]:
   native('size',width=width,height=height)
   check(f'{name} {width} 无横向溢出',js('document.documentElement.scrollWidth<=document.documentElement.clientWidth+1'))
  (output/f'{name}.png').write_bytes(native('capture',width=1280,height=800))
@@ -138,7 +138,7 @@ check('撤销完整恢复路径内容和修改时间',manifest(paths['classifica
 cli('press','Alt+5');choose('duplicates','button[aria-label$="扫描目录（包含子目录）"]');click('开始扫描');waitfor("document.querySelectorAll('[aria-label^=\"选择清理 /\"]').length===2");inspect('duplicates-results')
 click('勾选待清理副本');check('保留带附属文件的副本',js("document.querySelector('[aria-label$=\"/a/COPY.JPG\"]').checked&&!document.querySelector('[aria-label$=\"/b/COPY.JPG\"]').checked"))
 click('移入回收站');cli('press','Escape');check('取消重复清理保留两份',(paths['duplicates']/'a/COPY.JPG').exists() and (paths['duplicates']/'b/COPY.JPG').exists())
-cli('press','Alt+6');inspect('settings-defaults');cli('fill','.classification-default-rules__row input','JPG');check('设置显示未保存状态',js("document.querySelector('.settings-save-bar').textContent.includes('未保存')"))
+cli('press','Alt+6');inspect('settings-defaults');cli('fill','[aria-label="规则 1 文件后缀"]','JPG');check('设置显示未保存状态',js("document.querySelector('.settings-save-bar').textContent.includes('未保存')"))
 check('设置保存栏在视口内',js("document.querySelector('.settings-save-bar').getBoundingClientRect().bottom<=innerHeight+1"))
 click('恢复归类默认值');js("document.querySelectorAll('.settings-sidebar button')[1].click();true")
 cli('fill','[aria-label="新增附属文件后缀"]','.cos,COS');click('添加');check('附属后缀去重',js("document.querySelectorAll('[aria-label=\"删除 COS\"]').length===1"));click('保存更改');waitfor("document.body.textContent.includes('附属文件后缀已保存')");inspect('settings-sidecars')
@@ -158,14 +158,22 @@ for name in ['import-source','classification','reconcile-a','duplicates']:
 cli('press','Alt+3');choose('import-source','[aria-label="选择素材来源 · 只读"]');choose('import-empty-target','[aria-label="选择拍摄批次目录 · 电脑"]');click('开始扫描');waitfor("!!document.querySelector('[aria-label=\"选择文件夹 来源根目录\"]')")
 cli('click','[aria-label="选择文件夹 来源根目录"]');click('检查复制计划');waitfor("!!document.querySelector('.import-plan')")
 check('大复制计划只挂载100项',js("document.querySelectorAll('.import-plan-entry').length===100"));inspect('import-large-plan')
+js("document.querySelector('.import-plan__sheet').scrollTop=2000;true")
 cli('click','[aria-label="复制计划明细下一页"]');check('大复制计划翻页保留完整统计',js("document.querySelectorAll('.import-plan-entry').length===100&&document.querySelector('.import-plan__summary').textContent.includes('209')"))
+check('从深处翻页回到复制计划首项并保留分页焦点',js("document.querySelector('.import-plan__sheet').scrollTop===0&&document.activeElement.matches('.list-pagination')"))
 click('最终确认');waitfor("!!document.querySelector('[role=dialog]')");check('复制确认仍覆盖205个新文件',js("document.querySelector('[role=dialog]').textContent.includes('复制 205 个文件')"));cli('press','Escape')
 
 cli('press','Alt+4');native('choose',fixture='classification')
 js("(()=>{const b=document.querySelector('[aria-label=\"更换素材目录\"]')||[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='选择素材目录');b.click();return true})()")
 waitfor("!!document.querySelector('.classification-purpose-layout')");click('配置归类规则');click('生成可编辑的建议');click('检查移动计划');waitfor("document.body.textContent.includes('确认并开始归类')")
 check('大归类计划只挂载100项',js("document.querySelectorAll('.plan-transfer').length===100"));inspect('classification-large-plan')
+js("document.querySelector('.plan-scroll').scrollTop=2000;true")
 cli('click','[aria-label="归类移动明细下一页"]');check('大归类计划可跨页核对',js("document.querySelectorAll('.plan-transfer').length===100"))
+check('从深处翻页后首项未被归类表头与分页遮挡',js("""(()=>{
+ const first=document.querySelector('.plan-transfer').getBoundingClientRect();
+ const nav=document.querySelector('.plan-tree .list-pagination');
+ return document.activeElement===nav&&first.top>=nav.getBoundingClientRect().bottom-1&&first.bottom<=innerHeight
+})()"""))
 
 cli('press','Alt+1');waitfor("!document.querySelector('.extension-chips[aria-busy=true]')")
 waitfor("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='开始对账'&&!b.disabled)")
@@ -210,6 +218,7 @@ js("photography.executeImport(window.crashPlan.id).catch(()=>undefined);true")
 waitfor("(async()=>!!(await photography.getFileTask())?.running)()")
 native('crash-renderer');native('reload-renderer')
 waitfor("document.body?.textContent.includes('素材导入仍在执行')")
+check('接回显示原计划的只读来源与批次目录',js("document.querySelector('.recovery-facts').innerText.includes('task-source')&&document.querySelector('.recovery-facts').innerText.includes('task-target')"))
 check('真实渲染器崩溃后接回原任务并锁定工作区',js("!document.querySelector('.sidebar')&&[...document.querySelectorAll('button')].some(e=>e.textContent==='停止任务')"));inspect('active-import-reattached')
 click('停止任务');check('接回任务的停止保持等待界面',js("document.body.textContent.includes('正在安全停止')"))
 native('release-reads');waitfor("document.body.textContent.includes('素材导入已结束')")

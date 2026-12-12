@@ -44,6 +44,24 @@ afterEach(async () => {
 });
 
 describe('ReconcileService deletion plans', () => {
+  test('publishes display copies of companion paths without authorizing them as new subjects', async () => {
+    const directoryA = await makeTemporaryDirectory('review-a');
+    const directoryB = await makeTemporaryDirectory('review-b');
+    const first = await writeFixture(directoryA, 'one.JPG');
+    const companion = await writeFixture(directoryA, 'one.JPG.xmp', '12345');
+    const second = await writeFixture(directoryA, 'two.JPG');
+    await writeFixture(directoryA, 'two.JPEG');
+    const ambiguous = await writeFixture(directoryA, 'two.xmp');
+    const service = new ReconcileService();
+    const result = await service.reconcile({ directoryA, directoryB, extensionsA: ['JPG', 'JPEG'], extensionsB: ['RW2'], sidecarExtensions: ['XMP'] });
+    expect(result.cleanupCompanions?.[first]).toEqual({ attached: [{ path: companion, size: 5 }], ambiguous: [] });
+    expect(result.cleanupCompanions?.[second]).toEqual({ attached: [], ambiguous: [ambiguous] });
+    const trash = vi.fn();
+    const rejected = await service.delete({ planId: result.planId, paths: [companion, ambiguous] }, trash);
+    expect(rejected.failures.map(item => item.path)).toEqual([companion, ambiguous]);
+    expect(trash).not.toHaveBeenCalled();
+  });
+
   test.each(['RAW 接管', '新增歧义', '新增附属', '附属消失'])('清理前发现%s时保留整个素材组', async change => {
     const directoryA = await makeTemporaryDirectory('ownership-a');
     const directoryB = await makeTemporaryDirectory('ownership-b');

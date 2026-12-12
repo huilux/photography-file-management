@@ -93,3 +93,28 @@ test('a higher modal owns the keys and focus until it closes', async () => {
   expect(confirm).not.toHaveBeenCalled(); expect(cancel).not.toHaveBeenCalled();
   higher.remove(); await key('y'); expect(confirm).toHaveBeenCalledOnce();
 });
+
+test('confirmation isolates its launcher, skips collapsed rows and restores previous visibility', async () => {
+  const opener = document.body.appendChild(document.createElement('button'));
+  opener.setAttribute('aria-hidden', 'false');
+  opener.focus();
+  await act(async () => root.render(
+    <ConfirmationModal labelledBy="title" onCancel={cancel}>
+      <section>
+        <h2 id="title">范围</h2>
+        <button data-confirmation-cancel>返回</button>
+        <details><summary>路径</summary><button>下一页</button></details>
+      </section>
+    </ConfirmationModal>,
+  ));
+  expect(opener.inert).toBe(true);
+  expect(opener.getAttribute('aria-hidden')).toBe('true');
+  const summary = el('summary');
+  summary.focus();
+  await key('Tab', {}, summary);
+  expect(document.activeElement).toBe(el('[data-confirmation-cancel]'));
+  await act(async () => root.render(null));
+  expect(opener.inert).toBe(false);
+  expect(opener.getAttribute('aria-hidden')).toBe('false');
+  expect(document.activeElement).toBe(opener);
+});

@@ -181,6 +181,9 @@ describe('ImportExecutor', () => {
       .rejects.toMatchObject({ code: 'ENOENT' });
     await expect(fs.stat(path.join(fixture.storage, 'import-recovery-checkpoint.json')))
       .rejects.toMatchObject({ code: 'ENOENT' });
+    expect(progress.find(event => event.phase === 'validating')?.scope).toEqual({
+      sourceRoot: fixture.source, destinationRoot: fixture.destination,
+    });
     expect(progress.filter((event) => event.phase === 'complete')).toEqual([
       expect.objectContaining({ completedFiles: 1, totalFiles: 1, copiedBytes: 5 }),
     ]);

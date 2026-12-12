@@ -31,6 +31,11 @@ export function TimelapseAuditDialog({ initialDirectory, onClose }: { initialDir
     const file = filesByPath.get(path);
     return file && ['image', 'raw'].includes(file.kind) ? [file] : [];
   });
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const changePage = (next: number) => {
+    setPage(next);
+    resultsRef.current?.scrollTo?.({ top: 0 });
+  };
   const activeId = useRef('');
   const stopRequested = useRef(false);
   const foldersRef = useRef(folders); foldersRef.current = folders;
@@ -80,10 +85,10 @@ export function TimelapseAuditDialog({ initialDirectory, onClose }: { initialDir
   const findings = report?.issues.filter(issue => filter === 'all' || issue.code === filter) ?? [];
   const pages = Math.max(1, Math.ceil(findings.length / 100));
   return <ViewerDialog title="延时素材体检" onClose={onClose} className="timelapse-audit" toolbar={<span className="audit-readonly">只读检查 · 不改名、不修改原片</span>}>
-    <div className="timelapse-audit__scroll">
+    <div className="timelapse-audit__scroll" ref={resultsRef}>
       <section className="audit-setup">
         <h2>按拍摄先后排列文件夹</h2>
-        <p>例如 PANA450 → PANA451。每个文件夹只检查直接图片与 RAW；同目录同名 JPG/RAW 按一帧计算，9999 → 0001 可正常衔接。</p>
+        <p>每个文件夹只检查本层照片与 RAW。同目录同名 JPG/RAW 按一帧计算，9999 → 0001 可正常衔接。</p>
         <ol className="audit-folders">{folders.map((directory, index) => <li key={directory}><code title={directory}>{directory}</code>
           <IconButton label={`上移文件夹 ${index + 1}`} disabled={running || index === 0} onClick={() => { const next=[...folders]; [next[index - 1],next[index]]=[next[index],next[index - 1]]; updateFolders(next); }}><ArrowUp size={15} /></IconButton>
           <IconButton label={`下移文件夹 ${index + 1}`} disabled={running || index === folders.length - 1} onClick={() => { const next=[...folders]; [next[index],next[index + 1]]=[next[index + 1],next[index]]; updateFolders(next); }}><ArrowDown size={15} /></IconButton>
@@ -103,14 +108,14 @@ export function TimelapseAuditDialog({ initialDirectory, onClose }: { initialDir
       {status ? <p role="status">{status}</p> : null}
       {error ? <div role="alert"><Notice tone="warning">{error}</Notice></div> : null}
       {report ? <section className="audit-report" aria-label="延时体检报告">
-        <h2>体检报告</h2>
+        <h2>体检报告 <small>仅供人工核对</small></h2>
         <p>{report.files.length} 个图片文件 · {report.frames} 帧 · 拍摄时间可读 {report.captureTimes}/{report.frames} · 曝光参数可读 {report.exposureFrames}/{report.frames} · 元数据失败 {report.metadataFailures}</p>
         <p>参考间隔：{report.expectedIntervalSeconds === null ? '无法估算，请填写预期间隔后重查' : `${Number(report.expectedIntervalSeconds.toFixed(4))} 秒（${report.intervalSource === 'manual' ? '手动指定' : '正间隔中位数估算'}）`} · 重复内容：{report.duplicatesChecked ? `${report.duplicateCandidates} 个候选文件` : '未检查'}</p>
         <small>编号缺口和参数变化供人工复核；未检测画面亮度或闪烁。相机时钟、缺失字段及秒级时间精度会限制判断。报告反映本轮读取结果，文件改变后请重新体检。</small>
-        <div className="audit-counts">{Object.entries(report.issueCounts).map(([code, count]) => <Button key={code} tone="quiet" aria-pressed={filter === code} onClick={() => { setFilter(code as TimelapseIssueCode); setPage(0); }}>{labels[code as TimelapseIssueCode]} {count}</Button>)}</div>
+        <div className="audit-counts">{Object.entries(report.issueCounts).map(([code, count]) => <Button key={code} tone="quiet" aria-pressed={filter === code} onClick={() => { setFilter(code as TimelapseIssueCode); changePage(0); }}>{labels[code as TimelapseIssueCode]} {count}</Button>)}</div>
         {report.omittedIssues ? <Notice tone="warning">问题较多，展示前 5000 项；另 {report.omittedIssues} 项已计入分类数量，请缩小范围后复查。</Notice> : null}
-        <div className="audit-actions audit-report__toolbar"><label>报告筛选 <select aria-label="体检结果类型" value={filter} onChange={event => { setFilter(event.target.value as typeof filter); setPage(0); }}><option value="all">全部结果</option>{Object.keys(report.issueCounts).map(code => <option key={code} value={code}>{labels[code as TimelapseIssueCode]}</option>)}</select></label><span aria-live="polite">{findings.length} 项 · 第 {page + 1}/{pages} 页</span>
-          <Button tone="quiet" disabled={page === 0} onClick={() => setPage(value => value - 1)}>上一页结果</Button><Button tone="quiet" disabled={page + 1 >= pages} onClick={() => setPage(value => value + 1)}>下一页结果</Button></div>
+        <div className="audit-actions audit-report__toolbar"><label>报告筛选 <select aria-label="体检结果类型" value={filter} onChange={event => { setFilter(event.target.value as typeof filter); changePage(0); }}><option value="all">全部结果</option>{Object.keys(report.issueCounts).map(code => <option key={code} value={code}>{labels[code as TimelapseIssueCode]}</option>)}</select></label><span aria-live="polite">{findings.length} 项 · 第 {page + 1}/{pages} 页</span>
+          <Button tone="quiet" disabled={page === 0} onClick={() => changePage(page - 1)}>上一页结果</Button><Button tone="quiet" disabled={page + 1 >= pages} onClick={() => changePage(page + 1)}>下一页结果</Button></div>
         {!report.issues.length ? <Notice tone="success">所选检查已完成，未发现可报告问题。请结合字段覆盖数量确认检查范围。</Notice> : null}
         <ol className="audit-findings">{findings.slice(page * 100, (page + 1) * 100).map((issue, index) => {
           const paths = [...new Set(issue.paths)];

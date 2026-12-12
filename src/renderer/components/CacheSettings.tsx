@@ -49,7 +49,7 @@ export function CacheSettings() {
       {message ? <Notice tone="success">{message}</Notice> : null}
       <div className="maintenance-actions">
         <Button tone="quiet" disabled={busy} onClick={() => void update(false)}><RefreshCw size={14} />刷新缓存用量</Button>
-        <Button disabled={busy || !summary?.files} onClick={() => void update(true)}>清理磁盘预览缓存</Button>
+        <Button title={!busy && summary?.files === 0 ? '没有可清理的磁盘预览' : undefined} disabled={busy || !summary?.files} onClick={() => void update(true)}>清理磁盘预览缓存</Button>
       </div>
     </section>
   </div>;

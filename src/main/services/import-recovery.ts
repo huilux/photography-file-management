@@ -374,7 +374,10 @@ export class ImportRecoveryStore {
         totalFiles: checkpoint.totalCopyCount,
         updatedAt: checkpoint.updatedAt,
         needsAttention: !consistent || checkpoint.phase === 'needs-attention',
-        paths: checkpoint.phase === 'needs-attention'
+        ...(!consistent ? { reason: '复制计划和进度记录不一致，无法安全判断已完成的文件。' }
+          : checkpoint.phase === 'needs-attention' ? { reason: '上一次清理未完成，需要核对本次任务的文件状态。' } : {}),
+        paths: !consistent ? [this.planPath, this.checkpointPath, this.folderJournalPath]
+          : checkpoint.phase === 'needs-attention'
           ? checkpoint.current
             ? [checkpoint.current.temporaryPath, checkpoint.current.target]
             : [this.planPath, this.checkpointPath, this.folderJournalPath]
@@ -384,6 +387,9 @@ export class ImportRecoveryStore {
       return {
         required: true,
         needsAttention: true,
+        reason: error instanceof IncompleteImportRecoveryRecordError
+          ? '导入恢复记录不完整，无法核对已完成的副本和半成品。'
+          : '无法读取或验证导入恢复记录，请检查文件内容和访问权限。',
         paths: error instanceof IncompleteImportRecoveryRecordError
           ? error.paths
           : [this.planPath, this.checkpointPath, this.folderJournalPath],

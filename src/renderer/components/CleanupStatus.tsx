@@ -13,7 +13,7 @@ export function CleanupStatus({ progress, stopping, onStop, permanent = false }:
       <progress aria-label="批量清理进度" value={progress.completed} max={progress.total || 1} />
       {progress.bytesRead !== undefined ? <small>已读取 {formatBytes(progress.bytesRead)} / {formatBytes(progress.totalBytes ?? 0)}</small> : null}
       {progress.currentPath ? <code title={progress.currentPath}>{progress.currentPath}</code> : null}
-    </> : null}
+    </> : <progress aria-label="等待清理进度" />}
     <p>停止后不再处理后续素材组；已完成的清理不会自动撤回。</p>
     <Button tone="quiet" disabled={stopping} onClick={onStop}>{stopping ? '正在停止清理…' : '停止清理'}</Button>
   </div>;

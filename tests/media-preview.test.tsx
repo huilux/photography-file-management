@@ -8,7 +8,8 @@ import { MediaPreview } from '../src/renderer/components/MediaPreview';
 import type { FileDescriptor, PhotographyApi } from '../src/shared/contracts';
 
 const rendererStyleSheet = document.createElement('style');
-rendererStyleSheet.textContent = fs.readFileSync(path.join(process.cwd(), 'src/renderer/styles.css'), 'utf8');
+rendererStyleSheet.textContent = ['styles.css', 'shell.css', 'workbench.css', 'viewer.css', 'ingest.css']
+  .map(file => fs.readFileSync(path.join(process.cwd(), 'src/renderer', file), 'utf8')).join('\n');
 document.head.append(rendererStyleSheet);
 
 let root: Root;
@@ -112,6 +113,7 @@ test('失去指针捕获后停止拖动，不会继续跟随鼠标移动', async
 });
 
 test('图片可用加减键缩放并受限于 25%～800%，单按钮可在 100% 与适应窗口间切换', async () => {
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('适应比例 100%');
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '-' })));

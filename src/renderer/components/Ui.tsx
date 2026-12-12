@@ -17,7 +17,7 @@ export function Button({
   ...props
 }: PropsWithChildren<ButtonHTMLAttributes<HTMLButtonElement> & { tone?: ButtonTone }>) {
   return (
-    <button className={`button button--${tone} ${className}`} {...props}>
+    <button type="button" className={`button button--${tone} ${className}`} {...props}>
       {children}
     </button>
   );
@@ -33,6 +33,7 @@ export function IconButton({
 >) {
   return (
     <button
+      type="button"
       className={`icon-button ${className}`}
       aria-label={label}
       title={label}

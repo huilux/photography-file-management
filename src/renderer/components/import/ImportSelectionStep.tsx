@@ -1,4 +1,4 @@
-import { ArrowRight, Folder, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Folder, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import {
   useEffect,
   useMemo,
@@ -28,6 +28,7 @@ import { buildGalleryRows } from '../../lib/import-gallery';
 import { formatBytes } from '../../lib/format';
 import { Button, Notice } from '../Ui';
 import { PaginatedList } from '../PaginatedList';
+import { CopyRoute } from './CopyRoute';
 import { ImportPreview } from './ImportPreview';
 import { VirtualFolderGallery } from './VirtualFolderGallery';
 
@@ -74,7 +75,7 @@ function FolderBranch({
   const state = selectionState(selected, ids);
   return (
     <li>
-      <div className={`import-folder-node is-${state}`} style={{ paddingInlineStart: 9 + depth * 14 }}>
+      <div className={`import-folder-node is-${state}`} style={{ paddingInlineStart: `min(${10 + depth * 12}px, 30%)` }}>
         <TriStateCheckbox
           state={state}
           label={`选择文件夹 ${folder.name}`}
@@ -215,17 +216,13 @@ export function ImportSelectionStep({
           {showTree ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
           {showTree ? '收起文件夹' : '展开文件夹'}
         </Button>
-        <div className="import-selection-route" aria-label="复制路径">
-          <strong title={sourceRoot}>{sourceRoot.split('/').at(-1) || sourceRoot}</strong>
-          <ArrowRight size={15} aria-hidden="true" />
-          <strong title={destinationRoot}>{destinationRoot.split('/').at(-1) || destinationRoot}</strong>
-        </div>
-        <span>{folders.length} 个顶层目录 · {extensions.length} 种格式 · 共 {filesById.size} 个文件</span>
+        <CopyRoute source={sourceRoot} destination={destinationRoot} />
+        <span className="import-selection-count">{folders.length} 个顶层目录 · {extensions.length} 种格式 · 共 {filesById.size} 个文件</span>
         <Button tone="quiet" disabled={summary.files === filesById.size} onClick={() => changeMany(orderedFileIds, true)}>全选来源</Button>
         <Button tone="quiet" disabled={!summary.files} onClick={() => changeMany(orderedFileIds, false)}>清空选择</Button>
       </div>
 
-      <div className="import-extension-strip" aria-label="按实际格式选择">
+      <div className="import-extension-strip" role="group" aria-label="按实际格式选择">
         <span className="eyebrow">按格式挑选</span>
         <div>
           {extensions.map((item) => {
@@ -306,7 +303,10 @@ export function ImportSelectionStep({
             }
           }}
           onPointerCancel={() => { draggingTreeRef.current = false; }}
+          onLostPointerCapture={() => { draggingTreeRef.current = false; }}
+          onDoubleClick={() => setClampedTreeWidth(210)}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
             if (event.key === 'ArrowLeft') setClampedTreeWidth(treeWidth - 20);
             else if (event.key === 'ArrowRight') setClampedTreeWidth(treeWidth + 20);
             else if (event.key === 'Home') setClampedTreeWidth(160);
@@ -316,20 +316,21 @@ export function ImportSelectionStep({
           }}
         />
 
-        <VirtualFolderGallery
+        {!filesById.size ? <div className="inline-empty">没有可挑选的文件，请检查素材来源与隐藏项目设置。</div> : <VirtualFolderGallery
           projection={projection}
           selected={selected}
+          previewOpen={previewFileId !== null}
           focusedFolderId={folderNavigation.id}
           folderNavigationActivation={folderNavigation.activation}
           onFileSelectionChange={changeFile}
           onOpenPreview={setPreviewFileId}
-        />
+        />}
       </div>
 
       <footer className="import-selection-summary">
         <div aria-live="polite">
           <strong>已选 {summary.files} 个文件 · {formatBytes(summary.bytes)}</strong>
-          <small>空格勾选，Shift 连选，双击或 Enter 预览</small>
+          <small>{summary.files ? 'Shift 跨目录连选 · 空格勾选 · Enter 预览' : '每份文件独立勾选，同名 RAW、JPG 和附属文件互不联动'}</small>
         </div>
         {children}
       </footer>

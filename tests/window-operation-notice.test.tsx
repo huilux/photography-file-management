@@ -1,8 +1,10 @@
 /** @vitest-environment jsdom */
 import { act } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { WindowOperationNotice } from '../src/renderer/components/WindowOperationNotice';
+import { ConfirmationModal } from '../src/renderer/components/ConfirmationModal';
 import type { PhotographyApi } from '../src/shared/contracts';
 
 let root: Root;
@@ -37,4 +39,21 @@ test('a repeated cancellation refreshes the notice lifetime and unmount unsubscr
   expect(document.querySelector('[role="alert"]')).toBeNull();
   await act(async () => root.render(null));
   expect(unsubscribe).toHaveBeenCalledOnce();
+});
+
+test('浏览清理正在执行时，拦截刷新提示可在当前确认框内关闭', async () => {
+  const cancel = vi.fn();
+  await act(async () => root.render(<><WindowOperationNotice />{createPortal(
+    <ConfirmationModal labelledBy="scope" busy onCancel={cancel}>
+      <h2 id="scope">正在清理</h2><button>停止清理</button>
+    </ConfirmationModal>, document.body,
+  )}</>));
+  await act(async () => blocked());
+  const close = document.querySelector<HTMLButtonElement>('button[aria-label="关闭窗口操作提示"]')!;
+  expect(close.closest('[aria-modal=true]')).toBeTruthy();
+  expect(close.closest('[aria-hidden=true]')).toBeNull();
+  await act(async () => close.click());
+  expect(document.querySelector('.window-operation-notice')).toBeNull();
+  expect(document.querySelector('[aria-modal=true]')).toBeTruthy();
+  expect(cancel).not.toHaveBeenCalled();
 });

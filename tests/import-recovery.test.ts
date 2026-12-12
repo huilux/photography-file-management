@@ -164,6 +164,7 @@ describe('import recovery cleanup', () => {
 
     const progress: RecoveryProgress[] = [];
     const result = await executorFor(fixture.storage).recover(value => progress.push(value));
+    expect(progress.find(event => event.scope)?.scope).toEqual({ sourceRoot: fixture.source, destinationRoot: fixture.destination });
     expect(progress).toContainEqual(expect.objectContaining({ phase: 'checking', completed: 2, total: 2 }));
     expect(progress).toContainEqual(expect.objectContaining({ phase: 'cleaning', currentPath: current.temporaryPath }));
     expect(progress.at(-1)?.phase).toBe('finalizing');
@@ -537,6 +538,7 @@ describe('import recovery cleanup', () => {
     await expect(store.getSummary()).resolves.toMatchObject({
       required: true,
       needsAttention: true,
+      reason: expect.stringMatching(/导入恢复记录/),
       paths: expect.arrayContaining([store.folderJournalPath]),
     });
   });

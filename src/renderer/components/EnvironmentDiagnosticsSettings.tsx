@@ -32,7 +32,7 @@ export function EnvironmentDiagnosticsSettings() {
         <Button tone="quiet" disabled={busy} onClick={() => setAttempt(value => value + 1)}><RefreshCw size={14} />重新检查环境</Button>
         <span role="status">{busy ? '正在检查媒体工具…' : diagnostics ? `上次检查：${formatDate(diagnostics.checkedAt)}` : '尚未完成检查'}</span>
       </div>
-      {error ? <Notice tone="danger">{error}</Notice> : null}
+      {error ? <Notice tone="danger">{error}{diagnostics ? ' 下方保留上次的检查结果。' : ' 请重新检查环境。'}</Notice> : null}
       {diagnostics ? <ul className="diagnostic-tools">
         {diagnostics.tools.map(tool => <li key={tool.name}>
           <div className="diagnostic-tool__heading"><h3>{tool.name}</h3><strong className={`diagnostic-tool__status is-${tool.status}`}>{statuses[tool.status]}</strong></div>

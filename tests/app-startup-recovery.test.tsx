@@ -213,7 +213,8 @@ test('设置备份执行中禁用重读和重复恢复', async () => {
 test('重建界面优先接回活动任务，结束后重读恢复状态，不允许快捷键离开', async () => {
   vi.useFakeTimers();
   const task = { id: 'active-import', kind: 'import' as const, running: true, stopRequested: false,
-    progress: { phase: 'copying' as const, completedFiles: 2, totalFiles: 3, copiedBytes: 20, totalBytes: 30 } };
+    progress: { phase: 'copying' as const, completedFiles: 2, totalFiles: 3, copiedBytes: 20, totalBytes: 30,
+      scope: { sourceRoot: '/fixture/card', destinationRoot: '/fixture/local' } } };
   vi.mocked(window.photography.getFileTask).mockResolvedValue(task);
   window.photography.stopFileTask = vi.fn().mockResolvedValue(undefined);
   vi.mocked(window.photography.getImportRecoverySummary).mockResolvedValue({ required: true });
@@ -221,9 +222,16 @@ test('重建界面优先接回活动任务，结束后重读恢复状态，不�
     await act(async () => root.render(<App />));
     expect(document.body.textContent).toContain('素材导入仍在执行');
     expect(document.body.textContent).toContain('2 / 3');
+    expect(document.querySelector('.recovery-facts')?.textContent).toContain('只读来源/fixture/card');
+    expect(document.querySelector('.recovery-facts')?.textContent).toContain('批次目录/fixture/local');
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', altKey: true })));
     expect(window.photography.updatePreferences).not.toHaveBeenCalled();
+    vi.mocked(window.photography.stopFileTask).mockRejectedValueOnce(new Error('stop unavailable'));
     await click('停止任务');
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(document.body.textContent).toContain('stop unavailable');
+    await click('停止任务');
+    expect(document.body.textContent).not.toContain('stop unavailable');
     expect(window.photography.stopFileTask).toHaveBeenCalledWith(task.id);
     vi.mocked(window.photography.getFileTask).mockRejectedValueOnce(new Error('temporary disconnect'));
     await act(async () => vi.advanceTimersByTimeAsync(500));

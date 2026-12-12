@@ -1,5 +1,26 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
+
+// Keep CSS gaps, focus clearance and the two caption lines in the same geometry
+// as keyboard paging and reflow. Density is the preferred width, not a minimum.
+const inset = 4;
+const gap = 8;
+const frame = 2;
+const caption = 38;
+const gridStyle = {
+  '--sheet-inset': `${inset}px`,
+  '--sheet-gap': `${gap}px`,
+  '--sheet-frame': `${frame}px`,
+  '--sheet-caption': `${caption}px`,
+} as CSSProperties;
+
+export function mediaGridLayout(width: number, thumbSize: number) {
+  const space = width - 2 * inset + gap;
+  const columns = Math.max(1, Math.min(Math.floor(space / (128 + gap)), Math.round(space / (thumbSize + gap))));
+  const imageWidth = Math.max(0, space / columns - gap - 2 * frame);
+  const rowHeight = Math.ceil(imageWidth * 2 / 3) + 2 * frame + caption + gap;
+  return { columns, rowHeight };
+}
 
 /** Fixed-height rows keep rendering proportional to the viewport, not the directory. */
 export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize, gridRef, selectedPath, onSelect, renderFile, preserveAnchorRevision = 0, onRangeSelect }: {
@@ -18,12 +39,10 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
   const [scrollTop, setScrollTop] = useState(0);
   const scrollAnchor = useRef({ index: 0, rowOffset: 0 });
   const programmaticScroll = useRef<number | null>(null);
-  const columns = Math.max(1, Math.floor((viewport.width - 22 + 10) / (thumbSize + 10)));
-  const cardWidth = Math.max(0, (viewport.width - 22 - (columns - 1) * 10) / columns);
-  const rowHeight = Math.ceil((cardWidth - 10) * (2 / 3) + 62);
+  const { columns, rowHeight } = mediaGridLayout(viewport.width, thumbSize);
   const rowCount = Math.ceil(files.length / columns);
-  const totalHeight = rowCount * rowHeight;
-  const maxScrollTop = Math.max(0, totalHeight + 22 - viewport.height);
+  const totalHeight = Math.max(0, rowCount * rowHeight - gap);
+  const maxScrollTop = Math.max(0, totalHeight + 2 * inset - viewport.height);
   const top = Math.min(scrollTop, maxScrollTop);
   const firstRow = Math.max(0, Math.floor(top / rowHeight) - 1);
   const lastRow = Math.min(rowCount, Math.ceil((top + viewport.height) / rowHeight) + 1);
@@ -38,10 +57,10 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     index = Math.max(0, Math.min(files.length - 1, index));
     pendingFocus.current = { files, index };
     if (extend && onRangeSelect) onRangeSelect(files[index].path); else onSelect(files[index].path);
-    const rowTop = Math.floor(index / columns) * rowHeight + 11;
-    const rowBottom = rowTop + rowHeight - 10;
-    const nextTop = Math.min(maxScrollTop, Math.max(0, rowTop < element.scrollTop
-      ? rowTop : rowBottom > element.scrollTop + viewport.height ? rowBottom - viewport.height : element.scrollTop));
+    const rowTop = Math.floor(index / columns) * rowHeight + inset;
+    const rowBottom = rowTop + rowHeight - gap;
+    const nextTop = Math.min(maxScrollTop, Math.max(0, rowTop - inset < element.scrollTop
+      ? rowTop - inset : rowBottom + inset > element.scrollTop + viewport.height ? rowBottom + inset - viewport.height : element.scrollTop));
     element.scrollTop = nextTop;
     programmaticScroll.current = nextTop;
     scrollAnchor.current = { index: Math.floor(nextTop / rowHeight) * columns, rowOffset: nextTop % rowHeight };
@@ -83,7 +102,7 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     const retainedIndex = previous.files !== files ? files.findIndex(file => file.path === oldPath) : -1;
     const anchor = Math.min(Math.max(0, files.length - 1), retainedIndex < 0 ? scrollAnchor.current.index : retainedIndex);
     scrollAnchor.current.index = anchor;
-    const rowOffset = Math.min(scrollAnchor.current.rowOffset, Math.max(0, rowHeight - 11));
+    const rowOffset = Math.min(scrollAnchor.current.rowOffset, Math.max(0, rowHeight - gap - 1));
     const nextTop = Math.min(maxScrollTop, Math.floor(anchor / columns) * rowHeight + rowOffset);
     element.scrollTop = nextTop;
     // Changing columns can move a focused card to another row and unmount its button.
@@ -94,7 +113,9 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     const focused = element.querySelector<HTMLElement>('[data-grid-index]:focus');
     if (focused) {
       const card = focused.getBoundingClientRect(), bounds = element.getBoundingClientRect();
-      const delta = card.top < bounds.top ? card.top - bounds.top : Math.max(0, card.bottom - bounds.bottom);
+      const delta = card.top < bounds.top + inset
+        ? card.top - bounds.top - inset
+        : Math.max(0, card.bottom + inset - bounds.bottom);
       if (delta) {
         element.scrollTop += delta;
         scrollAnchor.current = { index: Math.floor(element.scrollTop / rowHeight) * columns, rowOffset: element.scrollTop % rowHeight };
@@ -112,7 +133,7 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
     if (card) { pendingFocus.current = null; card.focus({ preventScroll: true }); }
   }, [files, selectedPath, firstRow, lastRow, gridRef]);
 
-  return <div className="media-grid media-grid--virtual" ref={gridRef}
+  return <div className="media-grid media-grid--virtual" ref={gridRef} style={gridStyle}
     role="group" aria-label="素材缩略图" tabIndex={selectedMounted ? -1 : 0}
     onFocus={event => { if (event.target === event.currentTarget) navigate(selectedIndex < 0 ? Math.floor(top / rowHeight) * columns : selectedIndex); }}
     onKeyDown={event => {
@@ -140,7 +161,7 @@ export function VirtualMediaGrid<T extends { path: string }>({ files, thumbSize,
       {Array.from({ length: lastRow - firstRow }, (_, offset) => {
         const row = firstRow + offset;
         return <div key={row} className="media-grid__row" style={{
-          top: row * rowHeight, height: rowHeight - 10,
+          top: row * rowHeight, height: rowHeight - gap,
           gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
         }}>
           {files.slice(row * columns, (row + 1) * columns).map((file, offset) => renderFile(file, row * columns + offset))}

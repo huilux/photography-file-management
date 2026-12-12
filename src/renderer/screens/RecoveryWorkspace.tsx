@@ -1,5 +1,6 @@
-import { AlertTriangle, ArchiveRestore, ShieldCheck } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { RecoveryFrame } from '../components/RecoveryFrame';
+import { ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
 import type { ClassificationIssue, RecoverySummary } from '../../shared/contracts';
 import { Button, Notice, Spinner } from '../components/Ui';
 import { errorMessage, formatDate } from '../lib/format';
@@ -20,8 +21,7 @@ export function RecoveryWorkspace({
   const [issues, setIssues] = useState<ClassificationIssue[]>([]);
   const [messageTone, setMessageTone] = useState<'success' | 'danger'>('success');
   const [error, setError] = useState('');
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { headingRef.current?.focus(); }, []);
+
   const committed = summary.phase === 'committed';
   const unreadable = summary.needsAttention === true;
 
@@ -58,19 +58,31 @@ export function RecoveryWorkspace({
   }
 
   return (
-    <main className="recovery-screen">
-      <div className="recovery-card">
-        <div className="recovery-card__mark">
-          <ArchiveRestore size={30} />
-        </div>
-        <span className="eyebrow">文件安全恢复</span>
-        <h1 ref={headingRef} tabIndex={-1}>{unreadable ? '归类恢复记录需要核对' : committed ? '文件移动已完成，需要安全收尾' : '检测到未完成的文件移动'}</h1>
-        <p className="recovery-card__lead">
-          {unreadable ? '普通工作区暂时锁定。请检查恢复记录路径，修正后重新检查，或仅清除记录并手动核对素材。'
-            : committed ? '普通工作区暂时锁定。应用将补齐撤销状态并清除安全记录，素材保持在已完成的位置。'
-            : '普通工作区暂时锁定。应用会核对每个计划文件的实际位置和身份，再按相反顺序把已经移动的项目放回原位。'}
-        </p>
-
+    <RecoveryFrame
+      label="归类与撤销恢复"
+      title={unreadable ? '归类恢复记录需要核对' : committed ? '文件移动已完成，需要安全收尾' : '检测到未完成的文件移动'}
+      lead={unreadable ? '请检查恢复记录路径，修正后重新检查，或仅清除记录并手动核对素材。'
+            : committed ? '应用将补齐撤销状态并清除安全记录，素材保持在已完成的位置。'
+            : '应用会核对每个计划文件的实际位置和身份，再按相反顺序把已经移动的项目放回原位。'}
+      warning={committed ? '“放弃恢复记录”不会移动或删除任何素材，但应用将无法自动补齐本次操作的撤销状态。'
+              : '“放弃恢复记录”不会移动或删除任何素材，但应用将无法再自动回滚本次操作。'}
+      actions={<>
+          <Button
+            tone="primary"
+            disabled={busy !== null}
+            onClick={() => void rollback()}
+          >
+            {busy === 'rollback' ? <Spinner label={committed ? '正在完成安全收尾' : '正在检查并恢复'} /> : <><ShieldCheck size={17} />{unreadable ? '重新检查并恢复' : committed ? '完成安全收尾' : '检查并回滚'}</>}
+          </Button>
+          <Button
+            tone="danger"
+            disabled={busy !== null}
+            onClick={() => void discard()}
+          >
+            {busy === 'discard' ? '正在清除…' : '放弃恢复记录'}
+          </Button>
+      </>}
+    >
         <dl className="recovery-facts">
           <div>
             <dt>素材目录</dt>
@@ -105,34 +117,6 @@ export function RecoveryWorkspace({
           </li>)}
         </ul>}</PaginatedList> : null}
         {busy === 'rollback' ? <FileTaskProgress progress={progress} /> : null}
-
-        <div className="recovery-warning">
-          <AlertTriangle size={17} />
-          <span>
-            {committed ? '“放弃恢复记录”不会移动或删除任何素材，但应用将无法自动补齐本次操作的撤销状态。'
-              : '“放弃恢复记录”不会移动或删除任何素材，但应用将无法再自动回滚本次操作。'}
-          </span>
-        </div>
-
-        <div className="recovery-actions">
-          <Button
-            tone="primary"
-            disabled={busy !== null}
-            onClick={() => void rollback()}
-          >
-            {busy === 'rollback' ? <Spinner label={committed ? '正在完成安全收尾' : '正在检查并恢复'} /> : <><ShieldCheck size={17} />{unreadable ? '重新检查并恢复' : committed ? '完成安全收尾' : '检查并回滚'}</>}
-          </Button>
-          <Button
-            tone="danger"
-            disabled={busy !== null}
-            onClick={() => void discard()}
-          >
-            {busy === 'discard' ? '正在清除…' : '放弃恢复记录'}
-          </Button>
-        </div>
-
-
-      </div>
-    </main>
+    </RecoveryFrame>
   );
 }

@@ -33,6 +33,8 @@ import {
   X,
   Trash2,
 } from 'lucide-react';
+import { BrowserThumbnail } from '../components/BrowserThumbnail';
+import { PaginatedList } from '../components/PaginatedList';
 import { BrowserLocation } from '../components/BrowserLocation';
 import { BrowserPanelDivider } from '../components/BrowserPanelDivider';
 import { useBrowserPanels } from '../lib/use-browser-panels';
@@ -93,11 +95,6 @@ function isWithinBrowserRoot(directory: string, root: string): boolean {
   return directory === root || directory.startsWith(root === '/' ? '/' : `${root}/`);
 }
 
-function sidecarSummary(file: BrowserFile): string {
-  if (file.sidecarStatus === 'incomplete') return '附属文件归属未完整核对，请刷新目录';
-  return [`${file.sidecars.length} 个唯一归属附属文件`, file.possibleSidecars?.length ? `${file.possibleSidecars.length} 个归属待确认` : ''].filter(Boolean).join('；');
-}
-
 function MetadataList({
   metadata,
   mode,
@@ -117,7 +114,6 @@ function MetadataList({
   return (
     <>
       {metadata.warning ? <MetadataReadWarning warning={metadata.warning} onRetry={onRetry} loading={loading} /> : null}
-      <ExposureSummary metadata={metadata} />
       <MetadataFields key={metadata.path} fields={fields.filter(field => !exposures.includes(field))} mode={mode} />
     </>
   );
@@ -827,7 +823,9 @@ export function BrowserWorkspace({
     if (kept.size !== batchFiles.size) { setBatchFiles(kept); setSelectionNotice('目录已变化，已移除消失或身份变化的选择，请核对剩余项。'); }
   }, [listing]);
 
-  const canTrash = !loading && !metadataFilterPending && !captureLoading && !listing?.warnings.length && !trashTarget;
+  const trashBlocked = listing?.warnings.length ? '目录未完整读取，请刷新后再清理'
+    : loading || metadataFilterPending || captureLoading ? '请等待读取和筛选完成' : '';
+  const canTrash = !trashBlocked && !trashTarget;
   function requestTrash(files: FileDescriptor[]) {
     if (!canTrash || !listing || !files.length) return;
     const observed = new Map(listing.files.map(file => [file.path, file]));
@@ -931,7 +929,7 @@ export function BrowserWorkspace({
   const currentDirectory = listing?.directory ?? root;
   const selectedIndex = visibleFiles.findIndex(file => file.path === selectedPath);
   const currentSingleFile = selectedIndex >= 0 ? visibleFiles[selectedIndex] : visibleFiles[0];
-  const currentSingleIndex = currentSingleFile ? visibleFiles.findIndex(file => file.path === currentSingleFile.path) : -1;
+  const currentSingleIndex = selectedIndex < 0 && currentSingleFile ? 0 : selectedIndex;
   const moveSingle = (delta: number) => {
     if (!visibleFiles.length || currentSingleIndex < 0) return;
     const next = visibleFiles[Math.max(0, Math.min(visibleFiles.length - 1, currentSingleIndex + delta))];
@@ -969,8 +967,8 @@ export function BrowserWorkspace({
           <BrowserLocation root={root} directory={currentDirectory}
             onNavigate={directory => void loadDirectory(directory)}
             onCopy={directory => void copySelectedPath(directory)} />
-          <Button tone="quiet" className="browser-path-toggle" onClick={() => void chooseRoot()}>
-            <FolderOpen size={15} />更换浏览起点
+          <Button tone="quiet" className="browser-path-toggle" aria-label="更换浏览起点" title="更换浏览起点" onClick={() => void chooseRoot()}>
+            <FolderOpen size={16} /><span>更换浏览起点</span>
           </Button>
           <div className="search-field">
             <Search size={16} />
@@ -978,63 +976,32 @@ export function BrowserWorkspace({
             {!search && <kbd>{keyboardMode === 'vim' ? '/' : 'Ctrl F'}</kbd>}
             {search ? <button type="button" className="search-field__clear" aria-label="清除文件名搜索" onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}><X size={14} /></button> : null}
           </div>
-          <Button tone="quiet" className="browser-filter-toggle" aria-expanded={metadataExpanded} aria-controls="browser-metadata-filter" onClick={() => { setMetadataExpanded(value => !value); if (!metadataExpanded) requestAnimationFrame(() => metadataInputRef.current?.focus()); }}><SlidersHorizontal size={15} />元数据筛选{metadataQuery.trim() ? <span className="browser-filter-active" title={metadataQuery}>1</span> : null}</Button>
+          <Button tone="quiet" className="browser-filter-toggle" aria-label={metadataExpanded ? '收起元数据筛选' : '展开元数据筛选'} title="元数据筛选" aria-expanded={metadataExpanded} aria-controls="browser-metadata-filter" onClick={() => { setMetadataExpanded(value => !value); if (!metadataExpanded) requestAnimationFrame(() => metadataInputRef.current?.focus()); }}><SlidersHorizontal size={16} /><span>元数据筛选</span>{metadataQuery.trim() ? <span className="browser-filter-active" title={metadataQuery}>1</span> : null}</Button>
         </div>
         <div className="browser-toolbar__controls">
-          <div className="browser-view-mode" role="group" aria-label="浏览视图">
-            <button type="button" aria-label="网格视图" aria-pressed={!singleViewActive} onClick={() => switchView('grid')}
-              title={keyboardMode === 'standard' ? '网格视图 (G)' : '网格视图'}>
-              <LayoutGrid size={15} aria-hidden="true" /><span>网格</span>
-            </button>
-            <button type="button" aria-label="单图视图" aria-pressed={singleViewActive} disabled={multiMode || compareMode}
-              title={multiMode || compareMode ? '结束挑选后可切换单图' : keyboardMode === 'standard' ? '单图视图 (E)' : '单图视图'}
-              onClick={() => switchView('single')}>
-              <ImageIcon size={15} aria-hidden="true" /><span>单图</span>
-            </button>
-          </div>
           <div className="browser-view-tools" role="group" aria-label="素材操作">
-            <Button tone="quiet" aria-pressed={multiMode} onClick={() => {
+            <Button tone="quiet" aria-pressed={multiMode} aria-label={multiMode ? '结束多选' : '多选素材'}
+              title={multiMode ? '退出并清空多选' : '勾选当前目录素材，可批量移入回收站。对比队列会保留。'} onClick={() => {
               if (multiMode) exitMultiMode();
               else { setViewMode('grid'); setMultiMode(true); setCompareMode(false); }
               requestAnimationFrame(focusResults);
             }}>
-              <SquareCheckBig size={15} />{multiMode ? '结束多选' : '多选素材'}
+              <SquareCheckBig size={16} /><span>{multiMode ? '结束多选' : '多选素材'}</span>
             </Button>
-            <Button tone="quiet" aria-pressed={compareMode} onClick={() => {
+            <Button tone="quiet" aria-pressed={compareMode} aria-label={compareMode ? '结束挑选照片' : '挑选照片对比'}
+              title={compareMode ? '退出挑选，保留对比队列' : '跨目录比较 2–4 张照片，切换会清空多选勾选'} onClick={() => {
               setViewMode('grid');
               exitMultiMode();
               setCompareMode(value => !value);
               requestAnimationFrame(focusResults);
             }}>
-              <Columns2 size={15} />{compareMode ? '结束挑选照片' : '挑选照片对比'}
+              <Columns2 size={16} /><span>{compareMode ? '结束挑选照片' : '挑选照片对比'}</span>
             </Button>
             <Button tone="quiet" aria-label="延时素材体检" title="延时素材体检"
               disabled={!listing || loading} onClick={() => setShowTimelapseAudit(true)}>
               <Film size={16} /><span>延时素材体检</span>
             </Button>
           </div>
-          <span className="browser-toolbar-spacer" />
-          <label className="browser-sort"><span>排序</span><select
-            value={sortField}
-            onChange={(event) => void changeSort(event.target.value as BrowserSortField, sortDirection)}
-            aria-label="排序字段"
-          >
-            <option value="name">文件名</option>
-            <option value="captureTime">拍摄时间</option>
-            <option value="modifiedTime">修改时间</option>
-          </select></label>
-          <IconButton
-            label={sortDirection === 'asc' ? '当前升序，点击改为降序' : '当前降序，点击改为升序'}
-            onClick={() => void changeSort(sortField, sortDirection === 'asc' ? 'desc' : 'asc')}
-          >
-            {sortDirection === 'asc' ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
-          </IconButton>
-          {!singleViewActive ? (
-            <label className="thumbnail-size">
-              <span>缩略图</span>
-              <input type="range" aria-label="缩略图大小" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
-            </label>
-          ) : null}
           <div className="browser-panel-tools" role="group" aria-label="浏览面板">
             <IconButton label={showFolders ? '收起文件夹栏' : '展开文件夹栏'} aria-expanded={showFolders}
               aria-controls="browser-folder-rail" onClick={() => setShowFolders(value => !value)}><PanelLeft size={17} /></IconButton>
@@ -1061,18 +1028,21 @@ export function BrowserWorkspace({
         </div> : null}
       </div>
 
+      <div className="browser-messages">
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {actionError ? <Notice tone="danger">{actionError}</Notice> : null}
       {listing?.warnings.length ? (
         <Notice tone="warning" title={`${listing.warnings.length} 个项目读取失败`}>
+          附属归属未确认，暂时无法清理。请核对下列路径，处理后刷新当前目录。
           <details>
             <summary>查看未读取的路径</summary>
-            <ul>
-              {listing.warnings.slice(0, 20).map((warning) => (
-                <li key={warning.path}><code>{warning.path}</code>：{warning.reason}</li>
-              ))}
-            </ul>
-            {listing.warnings.length > 20 ? <p>另有 {listing.warnings.length - 20} 项未展开。</p> : null}
+            <PaginatedList items={listing.warnings} label="未读取的路径">{page =>
+              <ul tabIndex={0} aria-label="目录读取问题">
+                {page.map((warning, index) => (
+                  <li key={index}><code>{warning.path}</code> · {warning.reason}</li>
+                ))}
+              </ul>}
+            </PaginatedList>
           </details>
         </Notice>
       ) : null}
@@ -1090,9 +1060,19 @@ export function BrowserWorkspace({
         </div></Notice>
       ) : null}
 
+      </div>
       {!multiMode && (compareMode || compareFiles.length) ? <div className="browser-comparison-tools">
-        <strong>已选 {compareFiles.length} / 4</strong><span>可跨目录挑选</span>
-        <div className="browser-comparison-queue">{compareFiles.map((file, index) => <button className="comparison-chip" key={file.path} title={file.path} aria-label={`移除对比照片 ${file.name}`} onClick={() => setCompareFiles(current => current.filter(item => item.path !== file.path))}><Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={128} alt="" className="comparison-chip__thumbnail" /><span>{index + 1} · {file.name}</span><X size={13} aria-hidden="true" /></button>)}</div>
+        <strong>已选 {compareFiles.length} / 4</strong>
+        <span>{compareMode ? '可跨目录挑选' : '对比队列已保留'}</span>
+        <div className="browser-comparison-queue">
+          {!compareFiles.length && <span>选择 2–4 张照片或 RAW，可同步缩放</span>}
+          {compareFiles.map((file, index) => <button className="comparison-chip" key={file.path} title={file.path}
+            aria-label={`移除对比照片 ${file.name}`} aria-description={`第 ${index + 1} 张，${file.path}`}
+            onClick={() => setCompareFiles(current => current.filter(item => item.path !== file.path))}>
+            <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={128} alt="" className="comparison-chip__thumbnail" />
+            <span className="comparison-number">{index + 1}</span>
+            <span className="comparison-name end-ellipsis"><bdi dir="ltr">{file.name}</bdi></span>
+            <X size={13} aria-hidden="true" /></button>)}</div>
         <Button tone="quiet" disabled={!compareFiles.length} onClick={() => { setCompareFiles([]); setCompareNotice(''); }}>清空对比选择</Button>
         <Button tone="primary" disabled={compareFiles.length < 2} onClick={() => setComparing(true)}>开始对比</Button>
       </div> : null}
@@ -1100,11 +1080,12 @@ export function BrowserWorkspace({
       {multiMode ? <div className="browser-batch-tools" role="group" aria-label="素材多选操作" onKeyDown={event => {
         if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing) { event.preventDefault(); exitMultiMode(); }
       }}>
-        <strong role="status">已选 {batchFiles.size} 个素材{hiddenSelected ? `（${hiddenSelected} 项不在当前筛选）` : ''}</strong>
-        <span>Shift 连选 · 空格勾选</span>
+        <strong role="status" className={hiddenSelected ? 'has-hidden' : undefined}>已选 {batchFiles.size} 个素材{hiddenSelected ? `（${hiddenSelected} 项不在当前筛选）` : ''}</strong>
+        <span className="browser-batch-hint">Shift 连选 · 空格勾选</span>
+        <span className="browser-mode-warning">{compareFiles.length ? '对比队列已保留 · ' : ''}切到对比将清空多选</span>
         <Button tone="quiet" disabled={loading || metadataFilterPending || !visibleFiles.length} onClick={selectAllVisible}>全选当前结果</Button>
         <Button tone="quiet" disabled={!batchFiles.size} onClick={() => { setBatchFiles(new Map()); selectionAnchor.current = ''; restoreGridFocus(); }}>清空选择</Button>
-        <Button tone="danger" disabled={!canTrash || !batchFiles.size} onClick={requestBatchTrash}>将所选素材移入回收站</Button>
+        <Button tone="danger" disabled={!canTrash || !batchFiles.size} title={trashBlocked || (!batchFiles.size ? '请先勾选素材' : undefined)} onClick={requestBatchTrash}>将所选素材移入回收站</Button>
       </div> : null}
       {selectionNotice ? <div className="browser-compare-notice" role="status">{selectionNotice}</div> : null}
       <div ref={layoutRef} className={`browser-layout ${showInspector ? '' : 'browser-layout--no-inspector'} ${showFolders ? '' : 'browser-layout--no-folders'}`} style={{ '--browser-tree-width': `${tree.width}px`, '--browser-inspector-width': `${inspector.width}px` } as CSSProperties}
@@ -1129,10 +1110,36 @@ export function BrowserWorkspace({
 
         <section className="media-grid-wrap" tabIndex={-1} aria-label="素材浏览结果">
           <div className="media-grid-heading">
+          <div className="browser-view-mode" role="group" aria-label="浏览视图">
+            <button type="button" aria-label="网格视图" aria-pressed={!singleViewActive} onClick={() => switchView('grid')}
+              title={keyboardMode === 'standard' ? '网格视图 (G)' : '网格视图'}>
+              <LayoutGrid size={15} aria-hidden="true" /><span>网格</span>
+            </button>
+            <button type="button" aria-label="单图视图" aria-pressed={singleViewActive} disabled={multiMode || compareMode}
+              title={multiMode || compareMode ? '结束挑选后可切换单图' : keyboardMode === 'standard' ? '单图视图 (E)' : '单图视图'}
+              onClick={() => switchView('single')}>
+              <ImageIcon size={15} aria-hidden="true" /><span>单图</span>
+            </button>
+          </div>
             <div className="browser-kind-filters" role="group" aria-label="文件类型">
               {kindFilters.map(({ value, label }) => <button key={value} type="button" data-kind={value} aria-pressed={kindFilter === value} onClick={() => setKindFilter(value)}><span>{label}</span><small>{metadataFilterPending ? '…' : kindCounts[value]}</small></button>)}
             </div>
-            <div className="browser-result-summary"><span role="status">{metadataFilterPending ? `正在按元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : `${visibleFiles.length} 个素材`}</span><small>{compareMode ? '照片与 RAW · 最多 4 张' : '仅当前目录 · 不含子文件夹'}</small></div>
+          <span className="browser-toolbar-spacer" />
+          <label className="browser-sort"><span>排序</span><select
+            value={sortField}
+            onChange={(event) => void changeSort(event.target.value as BrowserSortField, sortDirection)}
+            aria-label="排序字段"
+          >
+            <option value="name">文件名</option>
+            <option value="captureTime">拍摄时间</option>
+            <option value="modifiedTime">修改时间</option>
+          </select></label>
+          <IconButton
+            label={sortDirection === 'asc' ? '当前升序，点击改为降序' : '当前降序，点击改为升序'}
+            onClick={() => void changeSort(sortField, sortDirection === 'asc' ? 'desc' : 'asc')}
+          >
+            {sortDirection === 'asc' ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
+          </IconButton>
           </div>
           {loading ? (
             <div className="browser-grid-loading"><Spinner label="正在读取目录" /><div className="browser-grid-skeleton" aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <div key={index} />)}</div></div>
@@ -1166,7 +1173,7 @@ export function BrowserWorkspace({
                       <IconButton label="下一项" title="下一项（→）" disabled={currentSingleIndex >= visibleFiles.length - 1} onClick={() => moveSingle(1)}><ChevronRight size={17} /></IconButton>
                     </div>
                     <div className="file-preview__identity" title={currentSingleFile.path}>
-                      <code><strong>{currentSingleFile.name}</strong></code>
+                      <code><strong className="end-ellipsis"><bdi dir="ltr">{currentSingleFile.name}</bdi></strong></code>
                       <span className="file-preview__stat">{formatBytes(currentSingleFile.size)}</span>
                     </div>
                   </>}
@@ -1182,7 +1189,7 @@ export function BrowserWorkspace({
                         <IconButton label="下一项" title="下一项（→）" disabled={currentSingleIndex >= visibleFiles.length - 1} onClick={() => moveSingle(1)}><ChevronRight size={17} /></IconButton>
                       </div>
                       <div className="file-preview__identity" title={currentSingleFile.path}>
-                        <code><strong>{currentSingleFile.name}</strong></code>
+                        <code><strong className="end-ellipsis"><bdi dir="ltr">{currentSingleFile.name}</bdi></strong></code>
                         <span className="file-preview__stat">{formatBytes(currentSingleFile.size)}</span>
                       </div>
                     </div>
@@ -1202,13 +1209,22 @@ export function BrowserWorkspace({
             </div>
           ) : (
             <VirtualMediaGrid files={visibleFiles} preserveAnchorRevision={preserveAnchorRevision} thumbSize={thumbSize} gridRef={gridRef} selectedPath={selectedPath} onSelect={setSelectedPath} onRangeSelect={compareMode ? undefined : path => selectBatch(path, true)}
-              renderFile={(file, index) => (
+              renderFile={(file, index) => {
+                const comparison = compareFiles.findIndex(item => item.path === file.path) + 1;
+                const checked = multiMode ? batchFiles.has(file.path) : undefined;
+                const current = selectedPath === file.path;
+                const captureStatus = sortField !== 'captureTime' ? ''
+                  : captureErrors[file.path] ? '拍摄时间读取失败'
+                  : !(file.path in captureTimes) ? '拍摄时间未读取'
+                  : captureTimes[file.path] == null ? '无拍摄时间' : '';
+                return (
                 <button
                   key={file.path}
                   data-grid-index={index}
                   tabIndex={selectedPath === file.path ? 0 : -1}
-                  className={`media-card ${selectedPath === file.path ? 'is-selected' : ''} ${compareFiles.some(item => item.path === file.path) ? 'is-compare-selected' : ''} ${multiMode && batchFiles.has(file.path) ? 'is-batch-selected' : ''}`}
-                  aria-pressed={compareMode ? compareFiles.some(item => item.path === file.path) : multiMode ? batchFiles.has(file.path) : selectedPath === file.path}
+                  className={`media-card ${current ? 'is-selected' : ''} ${comparison ? 'is-compare-selected' : ''} ${checked ? 'is-batch-selected' : ''}`}
+                  aria-current={current || undefined}
+                  aria-pressed={compareMode ? comparison > 0 : checked ?? current}
                   onClick={event => {
                     if (compareMode) toggleCompareFile(file);
                     else if (multiMode || event.ctrlKey || event.metaKey || event.shiftKey) { if (event.detail < 2) selectBatch(file.path, event.shiftKey, event.ctrlKey || event.metaKey); }
@@ -1216,40 +1232,25 @@ export function BrowserWorkspace({
                   }}
                   onDoubleClick={() => { if (!compareMode) { if (multiMode) setBatchFiles(current => new Map(current).set(file.path, file)); setPreviewPath(file.path); } }}
                   onKeyDown={(event) => {
-                    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== 'Enter' && (event.key !== ' ' || compareMode))) return;
+                    if (event.nativeEvent.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== 'Enter' && (event.key !== ' ' || compareMode))) return;
                     event.preventDefault();
                     if (multiMode && event.key === ' ') selectBatch(file.path);
                     else if (compareMode) toggleCompareFile(file);
                     else { setSelectedPath(file.path); setPreviewPath(file.path); }
                   }}
                 >
-                  <div className="media-card__visual">
-                    {multiMode ? <span className={`browser-batch-check ${batchFiles.has(file.path) ? 'is-checked' : ''}`} aria-hidden="true">{batchFiles.has(file.path) ? <Check size={15} /> : null}</span> : null}
-                    {compareFiles.some(item => item.path === file.path) ? <span className="comparison-check" aria-hidden="true"><Check size={18} /></span> : null}
-                    <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={Math.min(512, Math.ceil(thumbSize * 2))} alt={file.name} lazy root={gridRef} />
-                    <span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span>
-                    {!compareMode && selectedPath === file.path ? <span className="browser-current-file"><Check size={11} />当前</span> : null}
-                    {file.sidecars.length > 0 || file.possibleSidecars?.length || file.sidecarStatus === 'incomplete' ? (
-                      <span className="sidecar-badge" title={sidecarSummary(file)}>
-                        <Paperclip size={12} />{file.sidecarStatus === 'incomplete' ? '归属未确认'
-                          : `${file.sidecars.length}${file.possibleSidecars?.length ? ` · 待确认 ${file.possibleSidecars.length}` : ''}`}
-                      </span>
-                    ) : null}
-                  </div>
-                  <strong title={file.name}>{file.name}</strong>
-                  <span>
-                    {formatBytes(file.size)}
-                    {sortField === 'captureTime' ? captureErrors[file.path] ? ' · 拍摄时间读取失败' : !(file.path in captureTimes) ? ' · 拍摄时间未读取' : captureTimes[file.path] == null ? ' · 无拍摄时间' : '' : ''}
-                  </span>
+                  <BrowserThumbnail file={file} size={thumbSize} root={gridRef} checked={checked}
+                    comparison={comparison} captureStatus={captureStatus} />
                 </button>
-              )}
+                );
+              }}
             />
           )}
         </section>
 
         {showInspector && <BrowserPanelDivider side="right" {...inspector} />}
         {showInspector ? <aside className="media-inspector" id="browser-inspector">
-          <div className="browser-inspector-heading"><h2>检查器</h2><IconButton label="收起检查器" onClick={() => { setShowInspector(false); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.browser-toolbar [aria-label="展开检查器"]')?.focus()); }}><PanelRightClose size={15} /></IconButton></div>
+          <div className="browser-inspector-heading"><h2>检查器</h2>{selected && <span>{selectedIndex + 1} / {visibleFiles.length}</span>}<IconButton label="收起检查器" onClick={() => { setShowInspector(false); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.browser-toolbar [aria-label="展开检查器"]')?.focus()); }}><PanelRightClose size={15} /></IconButton></div>
           {selected ? (
             <>
               {!singleViewActive && <div className="media-inspector__preview" onDoubleClick={() => setPreviewPath(selected.path)}>
@@ -1264,14 +1265,15 @@ export function BrowserWorkspace({
                 <strong title={selected.name}>{selected.name}</strong>
                 <small>{formatBytes(selected.size)} · {formatDate(selected.mtimeMs)}</small>
               </div>
+              {selected.kind !== 'video' ? <ExposureSummary metadata={selectedMetadata} /> : null}
               <div className="media-inspector__actions">
                 <Button tone="quiet" aria-label={copiedPath === selected.path ? '已复制路径' : '复制路径'} onClick={() => void copySelectedPath(selected.path)}>{copiedPath === selected.path ? <Check size={15} /> : <Copy size={15} />}{copiedPath === selected.path ? '已复制' : '复制路径'}</Button>
                 <Button tone="quiet" aria-label="在文件管理器中显示" onClick={() => void showSelectedInFolder(selected.path)}><FolderSearch size={15} />定位</Button>
                 <IconButton label="用默认应用打开" onClick={() => void openSelectedPath(selected.path)}><SquareArrowOutUpRight size={17} /></IconButton>
-                {!multiMode ? <IconButton label="移入回收站" title={keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）'} disabled={!canTrash} onClick={() => requestTrash([selected])}><Trash2 size={17} /></IconButton> : null}
+                {!multiMode ? <IconButton label="移入回收站" title={trashBlocked || (keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）')} disabled={!canTrash} onClick={() => requestTrash([selected])}><Trash2 size={17} /></IconButton> : null}
               </div>
               {selected.sidecars.length > 0 || selected.possibleSidecars?.length || selected.sidecarStatus === 'incomplete' ? (
-                <div className="sidecar-list" aria-label="附属文件归属">
+                <div className="sidecar-list" role="group" aria-label="附属文件归属">
                   <span><Paperclip size={14} />附属文件</span>
                   {selected.sidecarStatus === 'incomplete' ? <small>当前目录读取不完整，归属尚未确认；请刷新目录后核对。</small> : null}
                   {selected.sidecars.length ? <><strong>唯一归属 · {selected.sidecars.length} 个</strong>
@@ -1281,9 +1283,9 @@ export function BrowserWorkspace({
                     {selected.possibleSidecars.map(pathValue => <small key={pathValue} title={pathValue}>{pathValue.split('/').at(-1)}</small>)}</> : null}
                 </div>
               ) : null}
-              <div className="media-inspector__metadata-toolbar"><div className="tab-switch">
-                <button className={metadataMode === 'summary' ? 'is-active' : ''} onClick={() => setMetadataMode('summary')}>概要</button>
-                <button className={metadataMode === 'all' ? 'is-active' : ''} onClick={() => setMetadataMode('all')}>全部元数据</button>
+              <div className="media-inspector__metadata-toolbar"><div className="tab-switch" role="group" aria-label="元数据显示方式">
+                <button aria-pressed={metadataMode === 'summary'} className={metadataMode === 'summary' ? 'is-active' : ''} onClick={() => setMetadataMode('summary')}>概要</button>
+                <button aria-pressed={metadataMode === 'all'} className={metadataMode === 'all' ? 'is-active' : ''} onClick={() => setMetadataMode('all')}>全部元数据</button>
               </div><MetadataRefreshButton onRefresh={refreshSelectedMetadata} loading={metadataLoading} /></div>
               <div className="media-inspector__metadata">
                 <MetadataList metadata={selectedMetadataError ? metadataReadFailure(selected.path, selectedMetadata, selectedMetadataError) : selectedMetadata}
@@ -1295,14 +1297,26 @@ export function BrowserWorkspace({
           )}
         </aside> : null}
       </div>
-      <footer className="browser-statusbar" aria-label="浏览状态">
-        <span><Images size={14} />仅当前目录</span><span>{visibleFiles.length} / {listing?.files.length ?? 0} 个素材</span><span>{compareMode ? `对比已选 ${compareFiles.length} 张` : selected ? `当前第 ${visibleFiles.findIndex(file => file.path === selectedPath) + 1} / ${visibleFiles.length} 项` : '未选择素材'}</span>
+      <footer className="browser-statusbar" role="group" aria-label="浏览状态">
+        <div className="browser-result-summary">
+          <Images size={16} aria-hidden="true" />
+          <span title="只列本层素材，附属文件另计">仅当前目录<span className="scope-detail"> · 不含子文件夹</span></span>
+          <span role="status">{metadataFilterPending ? `正在按元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : `${visibleFiles.length} 个素材`}</span>
+          {hasFilters && !metadataFilterPending ? <span>共 {listing?.files.length ?? 0} 个</span> : null}
+        </div>
+        <span>{compareMode ? `对比已选 ${compareFiles.length} 张` : selected ? `当前第 ${selectedIndex + 1} / ${visibleFiles.length} 项` : '未选择素材'}</span>
         <span className="browser-statusbar__task" role="status">{loading ? '正在读取目录' : metadataFilterPending ? `元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : captureLoading ? '正在读取拍摄时间' : listing?.warnings.length ? '目录读取不完整' : error ? '目录状态需检查' : '目录已读取'}</span>
         <span className="browser-statusbar__keys">
           <kbd>{keyboardMode === 'vim' ? 'hjkl' : singleViewActive ? '← →' : '↑↓←→'}</kbd> 选片
           {singleViewActive ? <><kbd>1</kbd> 100%</> : <><kbd>空格</kbd> {multiMode || compareMode ? '勾选' : '大图'}</>}
           <kbd>F9</kbd> {panelsHidden ? '还原面板' : '隐藏面板'}
         </span>
+          {!singleViewActive ? (
+            <label className="thumbnail-size">
+              <span>缩略图</span>
+              <input type="range" aria-label="缩略图大小" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
+            </label>
+          ) : null}
       </footer>
       {copiedPath ? <span className="browser-copy-feedback" role="status">已复制完整路径</span> : null}
       {!previewPath ? trashFeedback : null}
@@ -1321,7 +1335,7 @@ export function BrowserWorkspace({
           feedback={trashFeedback}
         />
       ) : null}
-      {trashTarget ? <BrowserTrashDialog root={root} files={trashTarget} onClose={closeTrash} onResult={receiveTrashResult} onExecuting={busy => { setTrashExecuting(busy); onExecutionStateChange?.(busy); }} /> : null}
+      {trashTarget ? <BrowserTrashDialog root={root} files={trashTarget} hiddenCount={trashTarget.filter(file => !visiblePaths.has(file.path)).length} onClose={closeTrash} onResult={receiveTrashResult} onExecuting={busy => { setTrashExecuting(busy); onExecutionStateChange?.(busy); }} /> : null}
     </>
   );
 }

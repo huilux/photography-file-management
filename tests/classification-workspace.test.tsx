@@ -16,9 +16,9 @@ const folder = (name: string, extension: string, children: ReturnType<typeof lea
 function leaf(name: string, extension: string) { return { path: `/photos/${name}`, name: name.split('/').at(-1)!, fileCount: 1, extensions: [{ extension, count: 1 }], children: [] }; }
 const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes(text))!;
 async function click(element: HTMLElement) { expect(element).toBeTruthy(); await act(async () => element.click()); }
-async function input(element: HTMLInputElement, value: string) {
+async function input(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(element, value);
+    Object.getOwnPropertyDescriptor(element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(element, value);
     element.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
@@ -169,6 +169,11 @@ test('撤销期间显示独立进度与停止入口，安全收尾时禁用停�
   await act(async () => progress({ operation: 'undo', phase: 'finalizing', completed: 2, total: 2 }));
   expect(document.body.textContent).toContain('正在保存安全记录');
   expect(button('正在完成安全收尾').disabled).toBe(true);
+  await act(async () => progress({ operation: 'undo', phase: 'complete', completed: 2, total: 2 }));
+  expect(document.body.textContent).not.toContain('停止后将回滚');
+  expect(button('正在整理结果').disabled).toBe(true);
+  await click(button('正在整理结果'));
+  expect(window.photography.stopClassification).not.toHaveBeenCalled();
   await act(async () => finish({ status: 'completed', moved: 2, issues: [], message: '撤销完成' }));
   expect(onExecutionStateChange).toHaveBeenLastCalledWith(false);
 });
@@ -346,7 +351,7 @@ test('settings saves nested default paths and prevents duplicate extension assig
     classification: expect.objectContaining({ defaultRules: expect.arrayContaining([expect.objectContaining({ folderName: 'Photo/JPG' })]) }),
   }));
   vi.mocked(window.photography.updatePreferences).mockClear();
-  await input(document.querySelector<HTMLInputElement>('[aria-label="规则 2 文件后缀"]')!, 'JPG');
+  await input(document.querySelector<HTMLTextAreaElement>('[aria-label="规则 2 文件后缀"]')!, 'JPG');
   await click(button('保存归类设置'));
   expect(window.photography.updatePreferences).not.toHaveBeenCalled();
   expect(document.body.textContent).toContain('后缀 JPG 只能分配到一个目标目录');

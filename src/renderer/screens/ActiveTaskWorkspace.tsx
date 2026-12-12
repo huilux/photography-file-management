@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { RecoveryFrame } from '../components/RecoveryFrame';
+import { useEffect, useState } from 'react';
 import type { FileTaskSnapshot } from '../../shared/contracts';
 import { FileTaskProgress } from '../components/FileTaskProgress';
 import { TaskReportAction } from '../components/TaskReportDialog';
@@ -11,8 +12,7 @@ export function ActiveTaskWorkspace({ initial, onFinished }: { initial: FileTask
   const [task, setTask] = useState(initial);
   const [error, setError] = useState('');
   const [stopping, setStopping] = useState(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, []);
+  const [stopError, setStopError] = useState('');
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -34,23 +34,38 @@ export function ActiveTaskWorkspace({ initial, onFinished }: { initial: FileTask
   }, [initial.id]);
 
   async function stop() {
-    setStopping(true); setError('');
+    setStopping(true); setStopError('');
     try { await window.photography.stopFileTask(task.id); }
-    catch (caught) { setStopping(false); setError(errorMessage(caught)); }
+    catch (caught) { setStopping(false); setStopError(errorMessage(caught)); }
   }
+  const scope = task.progress?.scope;
   const canStop = task.running && !task.kind.endsWith('-recovery')
     && !['rolling-back', 'finalizing', 'complete', 'stopping'].includes(task.progress?.phase ?? '');
-  return <main className="recovery-screen"><div className="recovery-card">
-    <span className="eyebrow">接回文件任务</span>
-    <h1 tabIndex={-1} ref={heading}>{labels[task.kind]}{task.running ? '仍在执行' : '已结束'}</h1>
-    <p>界面已重新连接主进程任务。任务结束后重新检查本地恢复状态，再返回工作区。</p>
-    <FileTaskProgress progress={task.progress} />
-    {error ? <Notice tone="danger">{error}</Notice> : null}
-    {task.outcome ? <Notice tone={task.outcome.failed ? 'danger' : 'success'}>{task.outcome.message}</Notice> : null}
-    {!task.running && task.outcome ? <TaskReportAction {...task.outcome} /> : null}
-    <div className="recovery-actions">
-      {canStop ? <Button tone="danger" disabled={stopping || task.stopRequested} onClick={() => void stop()}>{stopping || task.stopRequested ? '正在安全停止…' : '停止任务'}</Button> : null}
-      {!task.running ? <Button tone="primary" onClick={onFinished}>重新检查本地状态</Button> : null}
-    </div>
-  </div></main>;
+  const effect = task.kind === 'import' ? '停止导入会保留已完成的副本。'
+    : task.kind === 'undo' ? '停止后会回滚本次撤销操作。' : '停止后会回滚本次已完成的移动。';
+  return <RecoveryFrame
+    label="接回文件任务"
+    title={`${labels[task.kind]}${task.running ? '仍在执行' : '已结束'}`}
+    lead={task.running ? '已重新连接到正在执行的任务。完成或停止后，请重新检查本地状态。' : '请重新检查本地恢复状态，再返回工作区。'}
+    actions={<>
+      {canStop && <Button tone="danger" disabled={stopping || task.stopRequested} onClick={() => void stop()}>
+        {stopping || task.stopRequested ? '正在安全停止…' : '停止任务'}
+      </Button>}
+      {task.running && !canStop && <span role="status">请等待当前阶段结束，期间无法强制停止。</span>}
+      {!task.running && <Button tone="primary" onClick={onFinished}>重新检查本地状态</Button>}
+    </>}
+  >
+    {scope && <dl className="recovery-facts">
+      {'root' in scope ? <div><dt>素材目录</dt><dd>{scope.root}</dd></div> : <>
+        <div><dt>只读来源</dt><dd>{scope.sourceRoot}</dd></div>
+        <div><dt>批次目录</dt><dd>{scope.destinationRoot}</dd></div>
+      </>}
+    </dl>}
+    {task.running && <FileTaskProgress progress={task.progress} />}
+    {canStop && <p>{effect}</p>}
+    {canStop && !task.stopRequested && stopError && <Notice tone="danger">停止请求失败，请重试。{stopError}</Notice>}
+    {error && <Notice tone="danger">{error}</Notice>}
+    {task.outcome && <Notice tone={task.outcome.failed ? 'danger' : task.outcome.interrupted ? 'warning' : 'success'}>{task.outcome.message}</Notice>}
+    {!task.running && task.outcome && <TaskReportAction {...task.outcome} />}
+  </RecoveryFrame>;
 }

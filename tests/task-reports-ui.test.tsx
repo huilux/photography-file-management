@@ -105,3 +105,20 @@ test('任务报告历史按目录、任务状态和类型组合筛选，只在�
   await click('查看报告');
   expect(getTaskReport).toHaveBeenCalledWith(stopped.id);
 });
+
+test('报告按真实结果计数，选择状态不限制导出，取消时明确未写入', async () => {
+  const exportTaskReport = vi.fn().mockResolvedValue(null);
+  await render(<TaskReportDialog id={report.id} onClose={vi.fn()} />, {
+    getTaskReport: vi.fn().mockResolvedValue(report), exportTaskReport,
+  });
+  expect(document.querySelector('.report-export-note')?.textContent).toContain('完整路径');
+  const failed = document.querySelector<HTMLButtonElement>('.report-counts .is-failed')!;
+  expect(failed.textContent).toContain('5');
+  await act(async () => failed.click());
+  expect(document.querySelectorAll('tbody tr')).toHaveLength(5);
+  await click('导出报告');
+  expect(exportTaskReport).toHaveBeenCalledWith(report.id);
+  expect(document.body.textContent).toContain('导出已取消');
+  expect(document.body.textContent).not.toContain('报告已导出');
+  expect(document.querySelectorAll('tbody tr')).toHaveLength(5);
+});

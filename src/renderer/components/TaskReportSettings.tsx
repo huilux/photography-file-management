@@ -72,7 +72,7 @@ export function TaskReportSettings() {
     <div className="settings-module">
       <header className="settings-module__heading">
         <h2>任务报告</h2>
-        <p>保留最近 10 份导入、归类与清理报告。打开报告可查看逐文件结果或导出 JSON。</p>
+        <p>保留最近 10 份导入、归类与清理报告。打开报告可查看逐文件结果。导出的 JSON 含完整路径，共享前请核对。</p>
       </header>
       <section className="settings-card maintenance-panel" aria-label="任务报告历史" aria-busy={busy}>
         <div className="report-filters">
@@ -142,6 +142,7 @@ export function TaskReportSettings() {
                   <span>{report.fileCount} 个文件</span>
                 </div>
                 <ReportPaths report={report} />
+                {report.status !== 'completed' && <p className="report-history-message">{report.message}</p>}
               </div>
               <Button aria-describedby={`report-${report.id}`} onClick={() => setSelectedId(report.id)}>
                 查看报告

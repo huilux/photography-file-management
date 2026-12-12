@@ -83,6 +83,13 @@ npm test
 | 大目录与重排 | 万张网格和胶片条挂载有界、排序有界派发；密度/窗口/面板改变保持顶部锚点，结果集合变化重置；网格方向键/翻页/首尾跨虚拟行时保持焦点和挂载有界；合成两万项导入索引/批次/虚拟行与固定流缓冲。 | [browser-performance](../tests/browser-performance.test.tsx)、[virtual-media-grid-viewport](../tests/virtual-media-grid-viewport.test.tsx)、[import-performance](../tests/import-performance.test.ts) |
 | 浏览筛选与面板 | 组合条件下格式计数、零结果仍可切换、隐藏元数据输入仍显示活动条件、分别/全部清除及焦点；两侧面板独立收起保留树和照片，大图关闭回到当前选片。 | [browser-filter-controls](../tests/browser-filter-controls.test.tsx)、[browser-layout](../tests/browser-layout.test.tsx)、[browser-metadata-filter](../tests/browser-metadata-filter.test.tsx) |
 
+### 界面重排和范围核对
+
+- [主题对比度](../tests/theme-contrast.test.ts) 按渲染入口的实际导入顺序读取样式，对基础和最终令牌分别检查文本、风险色以及叠在黑白画面上的角标。实际控件仍需在原生窗口复核。
+- [浏览网格](../tests/virtual-media-grid-viewport.test.tsx)、[浏览导航](../tests/browser-navigation.test.tsx) 和 [导入图库](../tests/import-workspace.test.tsx) 复核行几何、锚点、卡片与复选框焦点、路径弹层和输入法边界。
+- [计划分页](../tests/plan-pagination.test.tsx)、[归类工作区](../tests/classification-workspace.test.tsx) 和 [原生工作流](../tests/electron/check-workflows.py) 核对深滚动后翻页、明细展开、页外冲突及最终确认总数。[对账服务](../tests/reconcile-delete.test.ts) 与 [对账工作区](../tests/reconcile-workspace.test.tsx) 分别验证附属摘要和显示范围，执行仍只提交授权主体。
+- [原生停止检查](../tests/electron/check-stop-boundaries.py) 在合成文件首次成功写入后检查重载与关闭保护，核对停止后保留的副本、移动回滚和任务报告。关闭提示可选原生或受控响应，两者的证据范围见[原生检查说明](../tests/electron/README.md)。
+
 ## 故障注入与证据边界
 
 内容读取安全回归见 [content-read-safety](../tests/content-read-safety.test.ts)：真实符号链接与 FIFO、扫描后同内容文件替换、读取中路径替换、非对称短读、取消后的并发句柄释放，以及导入执行前/复制前来源被替换后的阻止与锁释放。所有文件均为临时合成夹具；这不模拟介质固件阻塞、断电或消除路径操作的跨进程竞态。

@@ -79,3 +79,19 @@ python3 tests/electron/check-vim-keys.py /tmp/photography-vim-keys
 
 
 在全新夹具上设置 `PHOTO_QA_VIM_CONFIRM=1` 运行 `check-workflows.py`，会先通过设置启用 Vim，再以确认框已标记且可用的实际按钮为依据，使用 y/n 完成导入、归类、撤销和清理的确认/取消；同时检查应用搜索中的 y/n 保留输入、n 关闭应用选择、确认布局、复制/撤销字节与 mtime、清理安全停止及报告。该模式仍不触发真实永久删除，也不跳过确认条件。系统原生窗口继续使用系统按键。
+
+## 写入后的停止与关闭保护
+
+用新的隔离窗口运行 [check-stop-boundaries.py](check-stop-boundaries.py)。在第一个终端启动测试窗口，在第二个终端运行检查。
+
+```sh
+PHOTO_QA_BOUNDARIES=1 xvfb-run -a -s '-screen 0 1920x1200x24' node_modules/.bin/electron tests/electron/workbench-harness.cjs
+```
+
+```sh
+python3 tests/electron/check-stop-boundaries.py /tmp/photography-stop-boundaries
+```
+
+窗口仅在启用该变量时暂停两个合成目录内的指定调用。导入在第一份副本已发布、第二份隐藏文件刚创建时暂停。归类在第一次实际移动后暂停。脚本分别检查普通重载、忽略缓存重载、关闭提示、导航锁、停止等待及结果，逐文件核对路径、字节与修改时间。导入须保留已发布副本并清除本次半成品，归类须回滚且不留下新撤销或恢复记录。
+
+默认由测试窗口记录关闭提示的选项并返回默认值。若要检查原生系统对话框，在第一个终端同时设置 `PHOTO_QA_NATIVE_CLOSE=1`，使用可交互的 X11 显示。每次看到关闭提示时及时选择“继续导入”或“继续操作”。脚本随后通过应用内按钮请求停止。此检查不模拟拔卡或断电。

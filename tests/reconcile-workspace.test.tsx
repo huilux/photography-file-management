@@ -224,7 +224,8 @@ test('大量对账结果只挂载视口附近的行，滚动后仍能处理视�
   expect(list.querySelectorAll('.diff-row').length).toBeLessThan(30);
   await click(checkbox('选择 A 侧 VIRTUAL_0000.JPG'));
   await act(async () => {
-    list.scrollTop = 420 * 136;
+    const height = Number.parseFloat(list.querySelector<HTMLElement>('.diff-list__spacer')!.style.height);
+    list.scrollTop = 420 * height / count;
     list.dispatchEvent(new Event('scroll', { bubbles: true }));
   });
   expect(list.querySelectorAll('.diff-row').length).toBeLessThan(30);
@@ -432,7 +433,7 @@ test('收起目录设置后仍显示 A 和 B 的完整绝对路径', async () =>
   await click(document.querySelector<HTMLButtonElement>('.reconcile-side--b .path-picker button')!);
   await click(button('开始对账'));
   expect(document.querySelector('.reconcile-setup')?.hasAttribute('hidden')).toBe(true);
-  expect([...document.querySelectorAll('.reconcile-setup-summary__path code')].map((node) => node.textContent))
+  expect([...document.querySelectorAll('.reconcile-setup-summary__path summary bdi')].map((node) => node.textContent))
     .toEqual(['/camera-one/DCIM', '/archive-two/DCIM']);
   expect([...document.querySelectorAll('.diff-column-headings strong')].map((node) => node.textContent))
     .toEqual(['DCIM', 'DCIM']);
@@ -540,6 +541,7 @@ test('对账大图对比隔离背景、命名对话框，关闭后返回文件�
   opener.focus();
   await act(async()=>opener.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
   const dialog=document.querySelector<HTMLElement>('.preview-overlay')!;
+  expect(dialog.querySelector('[aria-hidden="true"][tabindex="0"]')).toBeNull();
   expect(dialog.getAttribute('aria-label')).toContain('大图对比');
   expect(document.querySelector<HTMLElement>('.reconcile-setup-summary')?.inert).toBe(true);
   await act(async()=>document.querySelector<HTMLElement>('[data-viewer-guard]')!.focus());
@@ -718,4 +720,19 @@ test('Vim confirmation cancels safely and y preserves the explicitly chosen dele
   await click(button('删除 A 侧')); await click(radio('permanent'));
   await act(async () => radio('permanent').dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true })));
   expect(deleteFiles).toHaveBeenCalledOnce(); expect(deleteFiles).toHaveBeenCalledWith({ taskId: expect.any(String), planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'permanent' });
+});
+
+test('对账清理展示随行附属、总大小和保留候选，执行仍只引用已确认主体', async () => {
+  vi.mocked(window.photography.reconcile).mockResolvedValue({
+    ...result,
+    cleanupCompanions: { '/a/ONLY.JPG': { attached: [{ path: '/a/ONLY.JPG.xmp', size: 120 }], ambiguous: ['/a/ONLY.xmp'] } },
+  });
+  await click(button('开始对账'));
+  await click(button('删除 A 侧'));
+  const modal = document.querySelector('[role=dialog]')!;
+  expect(modal.querySelector('.modal-actions')?.textContent).toContain('1 个素材 · 1 个附属 · 130 B');
+  expect(modal.querySelector('.deletion-companions')?.textContent).toContain('/a/ONLY.JPG.xmp');
+  expect(modal.querySelector('.is-retained')?.textContent).toContain('/a/ONLY.xmp');
+  await click(button('移入回收站'));
+  expect(deleteFiles).toHaveBeenCalledWith(expect.objectContaining({ planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'trash' }));
 });

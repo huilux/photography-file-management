@@ -1,3 +1,4 @@
+import { canTabTo, isolateDialog } from '../lib/modal-focus';
 import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PropsWithChildren, type RefObject } from 'react';
 import { useKeyboardMode } from '../lib/keyboard-mode';
 import { ownsPreviewKeys } from '../lib/preview-shortcuts';
@@ -50,7 +51,7 @@ export function ConfirmationModal({ children, labelledBy, onCancel, busy = false
   const focusable = () => {
     const elements = [...(dialogRef.current?.querySelectorAll<HTMLElement>(
       'button, input:not([type="hidden"]), select, textarea, summary, a[href], [tabindex]',
-    ) ?? [])].filter(element => !element.matches(':disabled') && element.tabIndex >= 0 && !element.closest('[hidden]'));
+    ) ?? [])].filter(canTabTo);
     return elements.filter(element => {
       if (!(element instanceof HTMLInputElement) || element.type !== 'radio' || !element.name) return true;
       const group = elements.filter((item): item is HTMLInputElement => item instanceof HTMLInputElement
@@ -64,13 +65,15 @@ export function ConfirmationModal({ children, labelledBy, onCancel, busy = false
     const dialog = dialogRef.current!;
     // The first button is the safe return/cancel action in these confirmations.
     if (isTopConfirmation(dialog)) (dialog.querySelector<HTMLElement>('[data-confirmation-cancel]') ?? focusable().find(element => element.tagName === 'BUTTON') ?? dialog).focus();
+    const restoreBackground = isolateDialog(dialog);
     const keepFocus = (event: FocusEvent) => {
       if (isTopConfirmation(dialog) && !dialog.contains(event.target as Node)) (focusable()[0] ?? dialog).focus();
     };
     document.addEventListener('focusin', keepFocus);
     return () => {
       document.removeEventListener('focusin', keepFocus);
-      if (previous?.isConnected) previous.focus();
+      restoreBackground();
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
   }, []);
 

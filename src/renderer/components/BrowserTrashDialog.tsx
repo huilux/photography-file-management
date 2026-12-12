@@ -11,8 +11,8 @@ import { usePreparationTask } from '../lib/usePreparationTask';
 import { useCleanupTask } from '../lib/useCleanupTask';
 import { errorMessage, formatBytes } from '../lib/format';
 
-export function BrowserTrashDialog({ root, files, onClose, onExecuting, onResult }: {
-  root: string; files: FileDescriptor[]; onClose(): void; onExecuting(busy: boolean): void; onResult(result: BrowserTrashResult): void;
+export function BrowserTrashDialog({ root, files, hiddenCount = 0, onClose, onExecuting, onResult }: {
+  root: string; files: FileDescriptor[]; hiddenCount?: number; onClose(): void; onExecuting(busy: boolean): void; onResult(result: BrowserTrashResult): void;
 }) {
   const preparation = usePreparationTask();
   const cleanup = useCleanupTask();
@@ -46,28 +46,39 @@ export function BrowserTrashDialog({ root, files, onClose, onExecuting, onResult
   const plannedFiles = useMemo(() => plan?.groups.flatMap(group => [
     { file: group.file, owner: '' }, ...group.sidecars.map(file => ({ file, owner: group.file.name })),
   ]) ?? files.map(file => ({ file, owner: '' })), [plan, files]);
-  const total = plannedFiles.reduce((sum, item) => sum + item.file.size, 0);
+  const total = useMemo(() => plannedFiles.reduce((sum, item) => sum + item.file.size, 0), [plannedFiles]);
   const sidecarCount = plan ? plannedFiles.length - plan.groups.length : 0;
   return createPortal(<ConfirmationModal labelledBy="browser-trash-title" busy={executing} onCancel={onClose}>
     <section className="confirmation-dialog browser-trash-dialog">
-      <header><h2 id="browser-trash-title">移入回收站</h2><p>只处理本次确认的素材及唯一归属附属文件。可通过系统回收站恢复。</p>
-        <ConfirmationHint />
-      </header>
-      <div className="browser-trash-dialog__body">
-        <p>将移入回收站：{files.length} 个素材{sidecarCount ? `和 ${sidecarCount} 个附属文件` : ''}，共 {formatBytes(total)}。</p>
+      <div className="browser-trash-dialog__body" role="region" aria-label="回收范围" tabIndex={0}>
+        <header><h2 id="browser-trash-title">移入回收站</h2><p>只处理本次确认的素材及唯一归属附属文件。可通过系统回收站恢复。</p>
+          <ConfirmationHint />
+        </header>
+        {hiddenCount > 0 && <Notice tone="warning">包含筛选外的 {hiddenCount} 个素材。取消后可重新全选当前结果。</Notice>}
+        {plan?.affectsUndo && <Notice tone="warning">所选素材涉及最近一次归类撤销记录。移入回收站后，该归类可能无法完整撤销。撤销记录会保留。</Notice>}
+        {preparing && <PreparationStatus label="核对回收范围" progress={preparation.progress} onCancel={onClose} cancelLabel="取消核对" />}
+        {error && <Notice tone="danger">{error}</Notice>}
+        {plan && <p>将移入回收站：{files.length} 个素材{sidecarCount ? `和 ${sidecarCount} 个附属文件` : ''}，共 {formatBytes(total)}。</p>}
         <PaginatedList items={plannedFiles} label="回收文件">{visible => <ul className="browser-trash-files">{visible.map(({ file, owner }) => <li key={file.path} className="browser-trash-file">
           {!owner ? <Thumbnail className="browser-trash-file__thumbnail" path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={128} alt={file.name} lazy /> : null}
           <div><strong>{file.name}</strong>{owner ? <small>附属文件 · 所属素材：{owner}</small> : null}<code>{file.path}</code></div>
         </li>)}</ul>}</PaginatedList>
-        {preparing ? <PreparationStatus label="核对回收范围" progress={preparation.progress} onCancel={onClose} cancelLabel="取消核对" /> : null}
-        {plan ? <>
-          {plan.retainedSidecars.length ? <><Notice tone="warning">{plan.retainedSidecars.length} 个附属文件归属待确认，将保留原位。</Notice><PaginatedList items={plan.retainedSidecars} label="保留的附属文件">{visible => <ul>{visible.map(item => <li key={item.path}><code>{item.path}</code></li>)}</ul>}</PaginatedList></> : null}
-          {plan.affectsUndo ? <Notice tone="warning">所选素材涉及最近一次归类撤销记录。移入回收站后，该归类可能无法完整撤销；撤销记录会保留。</Notice> : null}
-        </> : null}
-        {error ? <Notice tone="danger">{error}</Notice> : null}
-        {executing ? <CleanupStatus progress={cleanup.progress} stopping={cleanup.stopping} onStop={() => void cleanup.stop().catch(caught => setError(errorMessage(caught)))} /> : null}
+        {plan && plan.retainedSidecars.length > 0 && <>
+          <Notice tone="warning">{plan.retainedSidecars.length} 个附属文件归属待确认，将保留原位。</Notice>
+          <PaginatedList items={plan.retainedSidecars} label="保留的附属文件">
+            {visible => <ul>{visible.map(item => <li key={item.path}><code>{item.path}</code></li>)}</ul>}
+          </PaginatedList>
+        </>}
       </div>
-      <footer className="modal-actions"><Button data-confirmation-cancel disabled={executing} onClick={onClose}>取消</Button><Button data-confirmation-confirm tone="danger" disabled={preparing || executing || !plan} onClick={() => void execute()}>{executing ? '正在移入回收站…' : '移入回收站'}</Button></footer>
+      {executing ? <CleanupStatus progress={cleanup.progress} stopping={cleanup.stopping} onStop={() => void cleanup.stop().catch(caught => setError(errorMessage(caught)))} /> : null}
+      <footer className="modal-actions">
+        <span className="modal-actions__scope">
+          {hiddenCount > 0 ? `含筛选外 ${hiddenCount} 个 · ` : ''}{plan ? `${files.length} 个素材 · ${sidecarCount} 个附属 · ${formatBytes(total)}` : preparing ? '正在核对回收范围' : '未能确认回收范围'}
+          {plan?.affectsUndo && <strong>可能影响最近一次归类撤销</strong>}
+        </span>
+        <Button data-confirmation-cancel disabled={executing} onClick={onClose}>取消</Button>
+        <Button data-confirmation-confirm tone="danger" disabled={preparing || executing || !plan} onClick={() => void execute()}>{executing ? '正在移入回收站…' : '移入回收站'}</Button>
+      </footer>
     </section>
   </ConfirmationModal>, document.body);
 }

@@ -1,4 +1,4 @@
-import { Save } from 'lucide-react';
+import { CircleAlert, Check, Pencil, Save } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from './Ui';
 
@@ -26,13 +26,15 @@ export function SettingsSaveBar({
   children,
 }: SettingsSaveBarProps) {
   const state = saving ? '正在保存设置…' : message || (dirty ? '有未保存的修改' : idle);
+  const status = saving ? 'saving' : error ? 'error' : dirty ? 'dirty' : 'saved';
   return (
-    <footer className="settings-actions settings-save-bar" aria-label={label}>
+    <footer className="settings-actions settings-save-bar" data-status={status} role="group" aria-label={label}>
       <div className="settings-save-state">
         {error ? (
-          <span role="alert">{error}</span>
+          <span role="alert"><CircleAlert size={16} aria-hidden="true" />未能保存 · {error}</span>
         ) : (
           <span role="status" className={message ? 'is-saved' : ''}>
+            {saving ? <span className="spinner" aria-hidden="true" /> : dirty ? <Pencil size={15} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}
             {state}
           </span>
         )}

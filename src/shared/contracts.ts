@@ -72,6 +72,11 @@ export interface ReconcileResult {
   directoryB: string;
   scannedAt: string;
   rows: ReconcileRow[];
+  /** Display-only observations for cleanable subjects. The executable plan stays in main. */
+  cleanupCompanions?: Record<string, {
+    attached: Array<Pick<FileDescriptor, 'path' | 'size'>>;
+    ambiguous: string[];
+  }>;
   summary: {
     matched: number;
     onlyA: number;
@@ -334,7 +339,11 @@ export interface ImportPlan {
   };
 }
 
+/** Display-only roots for a renderer that reconnects without the original plan. */
+export type FileTaskScope = { root: string } | { sourceRoot: string; destinationRoot: string };
+
 export interface ImportProgress {
+  scope?: FileTaskScope;
   phase: 'validating' | 'copying' | 'verifying' | 'stopping' | 'complete';
   completedFiles: number;
   totalFiles: number;
@@ -363,6 +372,8 @@ export interface ImportExecutionResult {
 
 export interface ImportRecoverySummary {
   required: boolean;
+  /** Explanation for display, not a recovery instruction. */
+  reason?: string;
   sourceRoot?: string;
   destinationRoot?: string;
   completedFiles?: number;
@@ -591,6 +602,7 @@ export interface ClassificationPlan {
 }
 
 export interface ClassificationProgress {
+  scope?: FileTaskScope;
   operation: 'classify' | 'rollback' | 'undo';
   phase: 'validating' | 'moving' | 'rolling-back' | 'finalizing' | 'complete';
   completed: number;
@@ -614,11 +626,12 @@ export interface FileTaskSnapshot {
   running: boolean;
   stopRequested: boolean;
   progress?: ImportProgress | ClassificationProgress | RecoveryProgress;
-  outcome?: { message: string; failed: boolean; reportId?: string; reportError?: string };
+  outcome?: { message: string; failed: boolean; interrupted?: boolean; reportId?: string; reportError?: string };
 }
 
 export interface RecoveryProgress {
   operation: 'recovery';
+  scope?: FileTaskScope;
   phase: 'checking' | 'restoring' | 'cleaning' | 'finalizing';
   completed: number;
   total: number | null;

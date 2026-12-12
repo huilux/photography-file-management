@@ -2,7 +2,7 @@
 import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { VirtualMediaGrid } from '../src/renderer/components/VirtualMediaGrid';
+import { mediaGridLayout, VirtualMediaGrid } from '../src/renderer/components/VirtualMediaGrid';
 import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 let root: Root;
 let width = 810;
@@ -176,4 +176,20 @@ test('末行照片随列数改变而换行后，方向键继续从原照片选�
   }
   await press('ArrowLeft');
   expect(document.activeElement?.textContent).toBe(files.at(-2)!.path);
+});
+
+
+test('默认工作台保留 3:2 照片框、两行说明和最小可读宽度', () => {
+  const large = mediaGridLayout(872, 172);
+  expect(large.columns).toBe(5);
+  expect(large.rowHeight * 4).toBeLessThanOrEqual(740);
+  const small = mediaGridLayout(592, 172);
+  expect(small.columns).toBe(3);
+  expect(small.rowHeight * 3 - 8 + 4).toBeLessThanOrEqual(520);
+  for (const width of [310, 480, 592, 752, 872, 1440]) {
+    const { columns, rowHeight } = mediaGridLayout(width, 132);
+    const imageWidth = width / columns - 8 - 4;
+    expect(imageWidth).toBeGreaterThanOrEqual(124);
+    expect(rowHeight).toBe(Math.ceil(imageWidth * 2 / 3) + 38 + 4 + 8);
+  }
 });

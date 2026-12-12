@@ -914,6 +914,7 @@ export class ClassificationService {
       this.emit({
         operation,
         phase: 'validating',
+        scope: { root },
         completed: 0,
         total: moves.length,
       });
@@ -1323,6 +1324,7 @@ export class ClassificationService {
           message: '没有需要恢复的操作',
         };
       }
+      onProgress?.({ operation: 'recovery', phase: 'checking', completed: 0, total: null, scope: { root: recovery.root } });
       if (recovery.phase === 'committed') {
         try {
           onProgress?.({ operation: 'recovery', phase: 'finalizing', completed: 0, total: null });

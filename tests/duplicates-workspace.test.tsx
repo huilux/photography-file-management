@@ -64,6 +64,8 @@ test('result pagination bounds file rows even within a huge group and keeps cros
   expect(document.querySelectorAll('.duplicate-paths__row')).toHaveLength(5);
   expect(button('下一页重复结果').disabled).toBe(true);
   expect(document.querySelector('.duplicate-selection__footer')?.textContent).toContain('含其他页的 2 个重复文件');
+  expect(document.querySelector('.duplicate-group__selected')?.textContent).toContain('待清理 2 份（其他页 2 份）');
+  expect(document.querySelector('.duplicate-group__content header')?.textContent).toContain('保留 203 份');
   await act(async () => button('移入回收站').click());
   const confirmation = document.querySelector('[role="dialog"]')!;
   expect(confirmation.textContent).toContain('其他页勾选的 2 个重复文件');
@@ -110,8 +112,13 @@ test('同名副本在结果行展示相对目录，悬停与清理确认显示�
   });
   await act(async () => button('开始扫描').click());
   const labels = [...document.querySelectorAll<HTMLButtonElement>('.duplicate-paths__identity')];
-  expect(labels.map(button => button.querySelector('span')?.textContent)).toEqual([`./${subfolder}/`, './']);
+  expect(labels.map(button => button.parentElement?.querySelector('.path-picker__path bdi')?.textContent)).toEqual([`./${subfolder}/`, './']);
   expect(labels[0].title).toContain(files[0].path);
+  const disclosure = document.querySelector<HTMLElement>('.duplicate-paths__row summary')!;
+  await act(async () => { disclosure.click(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(document.querySelector<HTMLTextAreaElement>('.path-details-popover textarea')?.value).toBe(files[0].path);
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.activeElement).toBe(disclosure);
   await act(async () => document.querySelector<HTMLInputElement>('.duplicate-paths input')!.click());
   await act(async () => button('移入回收站').click());
   expect(document.querySelector('.is-trashed code')?.textContent).toBe(files[0].path);
@@ -140,14 +147,19 @@ test('改变查重后缀范围清空旧结果，批量勾选不包含无后缀�
 });
 
 test('keep rules cover all pages, preserve a copy across page boundaries, and sorting resets pagination', async () => {
-  await renderPagedResult([205, 2]);
+  const { result } = await renderPagedResult([205, 2]);
   const rule = document.querySelector<HTMLSelectElement>('.duplicate-keep-rule select')
     ?? [...document.querySelectorAll<HTMLSelectElement>('select')].find(select => [...select.options].some(option => option.value === 'oldest'))!;
   await act(async () => { rule.value = 'oldest'; rule.dispatchEvent(new Event('change', { bubbles: true })); });
   await act(async () => button('勾选待清理副本').click());
   expect(document.body.textContent).toContain('205 个待清理副本');
+  // The final page is selected too, but its attachments must not be recounted on every page turn.
+  const offPage = result.groups[0].files[204];
+  const readAttachments = vi.fn().mockReturnValue(offPage.sidecars);
+  Object.defineProperty(offPage, 'sidecars', { get: readAttachments });
   await act(async () => button('下一页重复结果').click());
   expect([...document.querySelectorAll<HTMLInputElement>('.duplicate-paths input')].every(input => input.checked)).toBe(true);
+  expect(readAttachments).not.toHaveBeenCalled();
   await act(async () => button('上一页重复结果').click());
   const keeper = document.querySelector<HTMLInputElement>('.duplicate-paths input')!;
   expect(keeper.checked).toBe(false);

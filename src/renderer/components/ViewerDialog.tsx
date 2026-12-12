@@ -1,3 +1,4 @@
+import { canTabTo, isolateDialog } from '../lib/modal-focus';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { IconButton } from './Ui';
@@ -17,36 +18,26 @@ export function ViewerDialog({ title, onClose, children, toolbar, className = ''
   const mode = useRef(keyboardMode); mode.current = keyboardMode;
   useEffect(() => {
     const dialog = ref.current!;
-    const background: Array<{ node: HTMLElement; inert: boolean; hidden: string | null }> = [];
-    let branch: HTMLElement = dialog;
-    while (branch.parentElement) {
-      const parent = branch.parentElement;
-      for (const node of parent.children) if (node !== branch && node instanceof HTMLElement) {
-        background.push({ node, inert: node.inert === true, hidden: node.getAttribute('aria-hidden') });
-        node.inert = true; node.setAttribute('aria-hidden', 'true');
-      }
-      if (parent === document.body) break;
-      branch = parent;
-    }
     dialog.querySelector<HTMLButtonElement>('[data-viewer-close]')?.focus();
+    const restoreBackground = isolateDialog(dialog);
     const key = (event: KeyboardEvent) => {
       if (previewCloseKey(event, mode.current) && !modifiedShortcut(event) && !document.fullscreenElement && isTopViewer(dialog)) { event.preventDefault(); close.current(); }
     };
     window.addEventListener('keydown', key);
     return () => {
       window.removeEventListener('keydown', key);
-      for (const { node, inert, hidden } of background) { node.inert = inert; if (hidden === null) node.removeAttribute('aria-hidden'); else node.setAttribute('aria-hidden', hidden); }
-      if (opener.current?.isConnected) opener.current.focus();
+      restoreBackground();
+      if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
     };
   }, []);
   const focus = (last: boolean) => {
-    const controls = [...(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [href], [tabindex]:not([tabindex="-1"]):not([data-viewer-guard])') ?? [])];
+    const controls = [...(ref.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, video[controls], [href], [tabindex]:not([tabindex="-1"]):not([data-viewer-guard])') ?? [])].filter(canTabTo);
     (last ? controls.at(-1) : controls[0])?.focus();
   };
   return <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className={`viewer-dialog ${className}`}>
-    <span tabIndex={0} aria-hidden="true" data-viewer-guard onFocus={() => focus(true)} />
+    <span tabIndex={0} data-viewer-guard onFocus={() => focus(true)} />
     <div className="viewer-dialog__header"><strong>{title}</strong>{toolbar}<IconButton label={closeLabel ?? `关闭${title}`} data-viewer-close onClick={onClose}><X size={18} /></IconButton></div>
     {children}
-    <span tabIndex={0} aria-hidden="true" data-viewer-guard onFocus={() => focus(false)} />
+    <span tabIndex={0} data-viewer-guard onFocus={() => focus(false)} />
   </div>;
 }

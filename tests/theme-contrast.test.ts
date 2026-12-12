@@ -83,12 +83,19 @@ function contrastRatio(a: Rgb, b: Rgb): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-const cssFiles = ['styles.css', 'workbench.css'] as const;
+const renderer = path.join(process.cwd(), 'src/renderer');
+const entry = fs.readFileSync(path.join(renderer, 'main.tsx'), 'utf8');
+const cssFiles = [...entry.matchAll(/import\s+['"]\.\/([^'"]+\.css)['"]/g)].map(match => match[1]);
 
-describe.each(cssFiles)('%s theme tokens and contrast', (fileName) => {
+test('production loads the shared theme before the workspace styles', () => {
+  expect(cssFiles[0]).toBe('styles.css');
+  expect(cssFiles).toEqual(expect.arrayContaining(['shell.css', 'workbench.css', 'viewer.css', 'matching.css', 'ingest.css', 'classification.css', 'preferences.css']));
+});
+
+describe.each([['base', ['styles.css']], ['production', cssFiles]] as const)('%s theme tokens and contrast', (_, files) => {
   // Exercise the base stylesheet and the production cascade, including workspace overrides.
-  const css = cssFiles.slice(0, cssFiles.indexOf(fileName) + 1)
-    .map(file => fs.readFileSync(path.join(process.cwd(), 'src/renderer', file), 'utf8'))
+  const css = files
+    .map(file => fs.readFileSync(path.join(renderer, file), 'utf8'))
     .join('\n');
   const dark = parseBlock(css, ':root');
   const light = new Map([...dark, ...parseBlock(css, ":root[data-theme='light']")]);
@@ -165,7 +172,7 @@ describe.each(cssFiles)('%s theme tokens and contrast', (fileName) => {
   });
 });
 
-test('workbench danger button changes styling on hover', () => {
-  const workbench = fs.readFileSync(path.join(process.cwd(), 'src/renderer/workbench.css'), 'utf8');
-  expect(workbench).toMatch(/\.button--danger:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--danger\)/);
+test('shared danger button changes styling on hover', () => {
+  const base = fs.readFileSync(path.join(renderer, 'styles.css'), 'utf8');
+  expect(base).toMatch(/\.button--danger:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--danger\)/);
 });

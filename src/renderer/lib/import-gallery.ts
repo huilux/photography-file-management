@@ -1,10 +1,10 @@
 import type { ImportSourceFile, ImportSourceFolderNode } from '../../shared/contracts';
 import type { ImportProjectionIndex } from './import-selection';
 
-export const FOLDER_HEADER_HEIGHT = 42;
-export const GALLERY_THUMB_SIZE = 160;
-export const GALLERY_FILE_ROW_HEIGHT = GALLERY_THUMB_SIZE + 44;
-export const GROUP_GAP_HEIGHT = 16;
+export const FOLDER_HEADER_HEIGHT = 36;
+export const GALLERY_THUMB_SIZE = 116;
+export const GALLERY_FILE_ROW_HEIGHT = GALLERY_THUMB_SIZE + 52;
+export const GROUP_GAP_HEIGHT = 8;
 
 export interface GalleryFolderHeaderRow {
   kind: 'folder-header';

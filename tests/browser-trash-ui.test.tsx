@@ -42,6 +42,8 @@ test('inspector opens a frozen confirmation with cancel focused; cancel does not
   expect(document.querySelector('.browser-trash-dialog')?.textContent).toContain('/photos/A.xmp');
   expect(document.querySelector('.browser-trash-dialog')?.textContent).toContain('将保留原位');
   expect(document.querySelector('.browser-trash-dialog')?.textContent).toContain('撤销记录会保留');
+  expect(document.querySelector('.modal-actions__scope')?.textContent).toContain('可能影响最近一次归类撤销');
+  expect(document.querySelector('.browser-trash-dialog__body .notice--warning')?.textContent).toContain('撤销记录会保留');
   await click(button('取消'));
   expect(window.photography.executeBrowserTrash).not.toHaveBeenCalled();
   expect(window.photography.invalidateBrowserTrash).toHaveBeenCalled();
@@ -102,9 +104,17 @@ test('failed preflight cannot replay the plan and leaves current files visible',
   expect(button('移入回收站').disabled).toBe(true); expect(selectedName()).toBe('A.JPG');
 });
 
-test('incomplete directory observations disable deletion', async () => {
-  vi.mocked(window.photography.listDirectory).mockResolvedValue({ ...listing, warnings: [{ path: '/photos/unreadable', reason: 'denied' }] });
+test('incomplete directory observations disable deletion and all unreadable paths can be reviewed', async () => {
+  const warnings = Array.from({ length: 103 }, (_, i) => ({ path: `/photos/unreadable-${i}`, reason: 'denied' }));
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ ...listing, warnings });
   await render(); expect(ariaButton('移入回收站').disabled).toBe(true);
+  expect(document.querySelector('.browser-messages')?.textContent).toContain('暂时无法清理');
+  await click(document.querySelector<HTMLElement>('.browser-messages summary')!);
+  expect(document.querySelectorAll('[aria-label="目录读取问题"] li')).toHaveLength(100);
+  await click(ariaButton('未读取的路径下一页'));
+  expect(document.querySelector('[aria-label="目录读取问题"]')?.textContent).toContain('/photos/unreadable-102');
+  await key(document.querySelector<HTMLElement>('.media-card')!, 'Delete');
+  expect(window.photography.prepareBrowserTrash).not.toHaveBeenCalled();
 });
 
 test('completed metadata filters and capture sorting survive deletion without a directory-wide reread', async () => {
@@ -184,6 +194,7 @@ test('hidden selections are counted and included in confirmation; selecting curr
   await render(); await mouseSelect(2, { ctrlKey: true }); await searchFor('B.JPG');
   expect(document.querySelector('.browser-batch-tools')?.textContent).toContain('2 项不在当前筛选');
   await key(cards()[0], 'Delete');
+  expect(document.querySelector('.browser-trash-dialog .modal-actions')?.textContent).toContain('含筛选外 2 个');
   const requested = vi.mocked(window.photography.prepareBrowserTrash).mock.calls[0][0].files;
   expect(requested.map(file => file.path)).toEqual([files[0].path, files[2].path]);
   expect(document.querySelector('.browser-trash-dialog')?.textContent).toContain('2 个素材');

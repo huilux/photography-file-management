@@ -167,20 +167,22 @@ export class ReconcileService {
       signal.throwIfAborted();
       const ownershipA = matchSidecars(filesA, request.sidecarExtensions);
       const ownershipB = matchSidecars(filesB, request.sidecarExtensions);
+      const companions: NonNullable<ReconcileResult['cleanupCompanions']> = {};
       const files = new Map(
         result.rows
           .filter((row) => row.status !== 'matched')
           .flatMap((row) => [...row.filesA, ...row.filesB])
           .map((file) => {
             const ownership = isDirectChild(request.directoryA, file.path) ? ownershipA : ownershipB;
-            return [
-              file.path,
-              {
-                file,
-                sidecars: ownership.attached.get(file.path) ?? [],
-                possibleSidecars: ownership.ambiguous.get(file.path) ?? [],
-              },
-            ] as const;
+            const sidecars = ownership.attached.get(file.path) ?? [];
+            const possibleSidecars = ownership.ambiguous.get(file.path) ?? [];
+            if (sidecars.length || possibleSidecars.length) {
+              companions[file.path] = {
+                attached: sidecars.map(({ path, size }) => ({ path, size })),
+                ambiguous: possibleSidecars.map(item => item.path),
+              };
+            }
+            return [file.path, { file, sidecars, possibleSidecars }] as const;
           }),
       );
       await setImmediate();
@@ -192,7 +194,7 @@ export class ReconcileService {
         files,
         sidecarExtensions: [...request.sidecarExtensions],
       });
-      return result;
+      return { ...result, cleanupCompanions: companions };
     } finally {
       controller.abort();
       if (this.scanController === controller) this.scanController = null;

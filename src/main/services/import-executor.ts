@@ -376,13 +376,10 @@ export class ImportExecutor {
         return this.blocked(plan, [this.issue('changed-since-plan', error instanceof Error ? error.message : String(error))], '请先处理未完成的恢复状态');
       }
       if (this.stopRequested) throw new ImportStoppedError();
-      this.emit(this.progress(
-        'validating',
-        0,
-        copyEntries.length,
-        0,
-        plan.summary.copyBytes,
-      ));
+      this.emit({
+        ...this.progress('validating', 0, copyEntries.length, 0, plan.summary.copyBytes),
+        scope: { sourceRoot: plan.sourceRoot, destinationRoot: plan.destinationRoot },
+      });
       const existingRecovery = await this.recoveryStore.getSummary();
       if (existingRecovery.required) {
         return this.blocked(plan, [
@@ -908,6 +905,10 @@ export class ImportExecutor {
     const { checkpoint, plan } = state;
     const copyEntries = plan.entries.filter((entry) => entry.action === 'copy');
     const totalChecks = state.createdFolders.length + checkpoint.completedCopyCount + (checkpoint.current ? 1 : 0);
+    onProgress?.({
+      operation: 'recovery', phase: 'checking', completed: 0, total: totalChecks,
+      scope: { sourceRoot: checkpoint.sourceRoot, destinationRoot: checkpoint.destinationRoot },
+    });
     let checked = 0;
     const checking = (currentPath: string) => onProgress?.({ operation: 'recovery', phase: 'checking', completed: checked++, total: totalChecks, currentPath });
     const directoryIdentities = new Map(

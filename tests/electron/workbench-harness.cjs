@@ -38,6 +38,38 @@ fs.createReadStream = (target, options) => {
   }
   return stream;
 };
+// Optional, fixture-only pauses. Hold the second temporary copy or the first
+// completed rename so the test can request a real stop after a successful write.
+const boundaryTest = process.env.PHOTO_QA_BOUNDARIES === '1';
+let boundary = '', reached = false, releaseBoundary, copies = 0;
+let closeRequest = null;
+if (boundaryTest) {
+  const hold = () => new Promise(resolve => { reached = true; releaseBoundary = resolve; });
+  const originalOpen = fs.promises.open.bind(fs.promises);
+  const originalRename = fs.promises.rename.bind(fs.promises);
+  fs.promises.open = async (file, flags, ...rest) => {
+    const handle = await originalOpen(file, flags, ...rest);
+    if (boundary === 'copy' && flags === 'wx' && path.dirname(String(file)) === namedFixtures['task-target']
+      && /^\.photography-import-[0-9a-f-]+\.partial$/.test(path.basename(String(file))) && ++copies === 2) {
+      await hold();
+    }
+    return handle;
+  };
+  fs.promises.rename = async (from, to) => {
+    await originalRename(from, to);
+    const scope = namedFixtures['task-classification'];
+    if (boundary === 'move' && !reached && path.dirname(from) === scope
+      && path.dirname(to) === path.join(scope, 'JPG') && /[01]\.JPG$/.test(from)) await hold();
+  };
+  const show = dialog.showMessageBox.bind(dialog);
+  dialog.showMessageBox = async (parent, options) => {
+    closeRequest = { title: options.title, buttons: options.buttons, defaultId: options.defaultId };
+    // CI chooses "continue". An interactive run may exercise the native dialog instead.
+    const answer = process.env.PHOTO_QA_NATIVE_CLOSE === '1' ? await show(parent, options) : { response: options.defaultId };
+    closeRequest.response = answer.response;
+    return answer;
+  };
+}
 app.setPath('userData', userData);
 process.env.XDG_DATA_HOME = path.join(fixture, 'desktop-home');
 process.env.XDG_DATA_DIRS = path.join(fixture, 'desktop-system');
@@ -72,6 +104,27 @@ app.on('browser-window-created', (_event, window) => window.webContents.setBackg
       const window = BrowserWindow.getAllWindows()[0];
       if (!window) throw new Error('Window not ready');
       if (url.pathname === '/fixture') { response.setHeader('Content-Type','application/json');response.end(JSON.stringify({root:fixture,paths:namedFixtures}));return; }
+      if (boundaryTest) {
+        if (url.pathname === '/hold-boundary') {
+          const kind = url.searchParams.get('kind');
+          if (!['copy', 'move'].includes(kind) || boundary) throw new Error('Invalid or pending boundary');
+          boundary = kind; copies = 0; reached = false; closeRequest = null;
+          response.end('armed'); return;
+        }
+        if (url.pathname === '/boundary-state') {
+          response.end(JSON.stringify({ reached, closeRequest })); return;
+        }
+        if (url.pathname === '/release-boundary') {
+          boundary = ''; releaseBoundary?.(); releaseBoundary = undefined; reached = false;
+          response.end('released'); return;
+        }
+        if (reached && url.pathname === '/reload-ignoring-cache') {
+          window.webContents.reloadIgnoringCache(); response.end('reloading'); return;
+        }
+        if (reached && url.pathname === '/try-close') {
+          window.close(); response.end('requested'); return;
+        }
+      }
       if (url.pathname === '/hold-bytes') { heldBytes = true; response.end('held'); return; }
       if (url.pathname === '/release-bytes') { heldBytes = false; for (const stream of heldStreams) stream.resume(); heldStreams.clear(); response.end('released'); return; }
       if (url.pathname === '/read-state') { response.end(JSON.stringify({ count: heldReadCount })); return; }

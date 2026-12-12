@@ -169,6 +169,7 @@ export function Thumbnail({
     <div
       ref={lazy ? placeholderRef : undefined}
       className={`thumbnail-placeholder ${className}`}
+      role={retryable ? 'group' : 'img'}
       aria-label={loading ? '正在生成缩略图' : '无预览'}
       title={result?.message}
     >
