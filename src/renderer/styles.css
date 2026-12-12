@@ -5825,7 +5825,8 @@ button.diff-file:hover {
 }
 .filmstrip__spacer > button { position: absolute; top: 0; }
 
-.media-grid--virtual { display: block; }
+/* VirtualMediaGrid owns the scroll anchor across column and row-size changes. */
+.media-grid--virtual { display: block; overflow-anchor: none; }
 
 /* Browsing uses the same compact controls and adjustable source rail as import. */
 .browser-toolbar {

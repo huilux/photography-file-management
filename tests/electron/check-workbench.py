@@ -34,11 +34,33 @@ def check(name, value):
     print(name, 'passed', flush=True)
 
 def top():
-    return js("""(()=>{const g=document.querySelector('.media-grid');const r=[...g.querySelectorAll('.media-grid__row')].filter(e=>parseFloat(e.style.top)<=g.scrollTop).sort((a,b)=>parseFloat(b.style.top)-parseFloat(a.style.top))[0];return [...r.querySelectorAll('.media-card strong')].map(e=>e.textContent)})()""")
+    # A resize of the panel also resizes the virtual rows in the next layout pass.
+    # Wait for geometry to settle independently of the expected photo.
+    state = js("""(async()=>{
+        const grid = document.querySelector('.media-grid');
+        let previous, stable = 0;
+        for (let frame = 0; frame < 60; frame++) {
+            await new Promise(requestAnimationFrame);
+            const row = [...grid.querySelectorAll('.media-grid__row')].reverse()
+                .find(e => parseFloat(e.style.top) <= grid.scrollTop);
+            if (!row) { stable = 0; continue; }
+            const current = {
+                width: grid.clientWidth, scrollTop: grid.scrollTop, height: row.clientHeight,
+                density: document.querySelector('.thumbnail-size input').value,
+                top: [...row.querySelectorAll('.media-card strong')].map(e => e.textContent)
+            };
+            const key = JSON.stringify(current);
+            stable = key === previous ? stable + 1 : 0;
+            if (stable >= 3) return current;
+            previous = key;
+        }
+        throw new Error('Grid layout did not settle: ' + previous);
+    })()""")
+    measurements.append({'workspace': '网格重排', **state})
+    return state['top']
 
 def density(value):
     js(f"""(()=>{{const e=document.querySelector('input[type=range]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'{value}');e.dispatchEvent(new Event('input',{{bubbles:true}}));e.dispatchEvent(new Event('change',{{bubbles:true}}));return true}})()""")
-    time.sleep(.15)
 
 def waitfor(code):
     for _ in range(50):
@@ -89,14 +111,40 @@ try:
         check(f'{factor*100}% 保留桌面布局、底栏及虚拟化', r['gridHeight'] < r['height'] and r['mounted'] < 60 and r['footerVisible'] and r['navVisible'] and not r['overflow'])
         measurements.append({'zoom': factor, **r})
         (output / f'zoom-{round(factor*100)}.png').write_bytes(native('capture'))
+        cli('press', 'e')
+        waitfor('!!document.querySelector(".browser-single-view .single-file-preview__bar")')
+        check(f'{factor*100}% 单图工具栏不遮挡照片', js("""(()=>{
+          const bar=document.querySelector('.browser-single-view .single-file-preview__bar');
+          const paper=document.querySelector('.browser-single-view .compare-preview__panel');
+          return bar.scrollWidth<=bar.clientWidth+1 && bar.getBoundingClientRect().bottom<=paper.getBoundingClientRect().top+1;
+        })()"""))
+        cli('press', 'g')
+        waitfor('!!document.querySelector(".media-card:focus")')
     native('zoom', factor=1); native('size', width=1440, height=900)
-    js("document.querySelector('.media-grid').scrollTop=5000;true"); time.sleep(.2)
+    cli('press', 'End')
+    waitfor('document.activeElement.dataset.gridIndex==="599"')
+    for expected in [598, 597]:
+        cli('press', 'F9')
+        time.sleep(.25)
+        cli('press', 'ArrowLeft')
+        check('切换两侧面板后保持末行选片焦点', js('Number(document.activeElement.dataset.gridIndex)') == expected)
+    cli('press', 'e')
+    waitfor('document.activeElement.classList.contains("browser-single-view")')
+    cli('press', 'Control+a')
+    waitfor('document.activeElement.dataset.gridIndex==="597"')
+    cli('press', 'Escape')
+    check('单图全选后能退出多选并保留焦点', js('document.activeElement.dataset.gridIndex==="597" && !document.querySelector(".browser-batch-check")'))
+    cli('press', 'Home')
+    waitfor('document.activeElement.dataset.gridIndex==="0"')
+    cli('focus', '.thumbnail-size input')
+    js("document.querySelector('.media-grid').scrollTop=5000;true")
+    waitfor('!document.querySelector("[data-grid-index=\\"0\\"]")')
     anchor = top()[0]
     for index, (width, height, value) in enumerate([(1280,800,260),(1440,900,132),(1280,800,220),(1440,900,184)] * 3, 1):
         cli('click', '.browser-toolbar [aria-label$="检查器"]'); native('size', width=width, height=height); density(value)
         check(f'连续重排 {index} 保留顶部照片', anchor in top())
         check('连续重排保持虚拟化', js("document.querySelectorAll('.media-card').length") < 100)
-    js("document.querySelector('.media-grid').scrollTop+=1800;true"); time.sleep(.2)
+    js("document.querySelector('.media-grid').scrollTop+=1800;true")
     anchor = top()[0]; density(260)
     check('继续滚动后跟随新锚点', anchor in top())
     cli('press', 'Alt+3')
