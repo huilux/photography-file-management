@@ -8,7 +8,14 @@ import type { ForgeConfig } from '@electron-forge/shared-types';
 
 const config: ForgeConfig = {
   packagerConfig: {
-    asar: { unpack: 'node_modules/sharp/**' },
+    // Vite bundles the UI but leaves sharp external. Keep its runtime dependencies
+    // and let the native loader resolve the binding and libvips beside one another.
+    ignore: (file) => {
+      if (!file || file === '/.vite' || file.startsWith('/.vite/')) return false;
+      if (file === '/node_modules' || file === '/node_modules/@img') return false;
+      return !/^\/node_modules\/(sharp|detect-libc|semver|@img\/(colour|sharp-[^/]+))(\/|$)/.test(file);
+    },
+    asar: { unpackDir: 'node_modules/@img' },
     executableName: 'photography-file-management',
   },
   rebuildConfig: {},

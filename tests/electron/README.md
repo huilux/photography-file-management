@@ -2,7 +2,15 @@
 
 这些脚本是手动发起的集成检查，不属于 Vitest 的 jsdom 测试。需要 Linux、Python 3、已安装的 `agent-browser` CLI，以及可用显示环境或 Xvfb。
 
-先执行 `npm run package` 生成生产资源，再在一个终端运行：
+先执行 `npm run package` 生成生产资源。可直接验证 Linux x64 成品能否启动并生成缩略图。
+
+```sh
+xvfb-run -a -s '-screen 0 1600x1024x24' python3 tests/electron/check-package.py out/摄影素材管理-linux-x64/photography-file-management
+```
+
+成品检查使用临时 HOME 和独立的 XDG 配置目录，写入一张 PNG 样例，等待缩略图缓存生成 JPEG 后结束测试进程。下面的工作台检查使用仓库中的 Electron 加载生产资源，另行验证界面交互。
+
+在一个终端运行以下命令启动隔离窗口。
 
 ```sh
 xvfb-run -a node_modules/.bin/electron tests/electron/workbench-harness.cjs
@@ -16,7 +24,7 @@ xvfb-run -a node_modules/.bin/electron tests/electron/workbench-harness.cjs
 python3 tests/electron/check-workbench.py /tmp/photography-workbench-results
 ```
 
-检查覆盖六工作区的快捷键、1440×900 / 1280×800 深浅主题、axe 明确违规、125% / 150% 缩放、连续十二轮缩略图/检查器/窗口重排，以及真实 IPC 生成的导入冲突计划与固定操作栏。对账使用 600 张图片的三位数后缀计数，检查深浅主题下已选/未选的对比度及空格键切换与焦点；避免单字符计数被 axe 判为无法确定。导入只扫描与生成计划，不执行复制；已有不同目标必须阻止最终确认。
+检查覆盖六工作区的快捷键、1440×900 / 1280×800 深浅主题、axe 明确违规、125% / 150% 缩放下的单图工具栏、末行选片时 F9 重排与单图全选退出的焦点、连续十二轮缩略图/检查器/窗口重排，以及真实 IPC 生成的导入冲突计划与固定操作栏。对账使用 600 张图片的三位数后缀计数，检查深浅主题下已选/未选的对比度及空格键切换与焦点；避免单字符计数被 axe 判为无法确定。导入只扫描与生成计划，不执行复制；已有不同目标必须阻止最终确认。
 
 另外可运行以下检查，各脚本分别保存 JSON 与实际原生截图：
 
