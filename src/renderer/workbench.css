@@ -266,6 +266,7 @@ button.browser-tree-toggle:hover { color: var(--accent); background: var(--surfa
 
 .thumbnail-check {
   position: absolute;
+  z-index: 1;
   inset: 2px auto auto 2px;
   width: 32px;
   height: 32px;

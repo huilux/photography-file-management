@@ -1,3 +1,4 @@
+import { WorkspaceHeading } from '../components/Ui';
 import { useFileActions } from '../lib/use-file-actions';
 import { FileLocator, type FileLocation } from '../components/FileLocator';
 import { TaskReportAction } from '../components/TaskReportDialog';
@@ -575,16 +576,13 @@ export function DuplicatesWorkspace({
     <>
       {result ? scopeControls : null}
       <section className="duplicates-setup matching-setup" id="duplicate-scope" hidden={!scopeExpanded} aria-label="扫描范围">
-        <header className="matching-heading">
-          <div>
-            <h2>{result ? '扫描范围' : '查找重复文件'}</h2>
-            <p>{result ? '更改扫描范围或重新统计后缀会清空当前结果和勾选。' : '检查目录和子目录中内容完全相同的文件。清理副本需要另行确认。'}</p>
-          </div>
+        <WorkspaceHeading icon={<ScanSearch />} title={result ? '扫描范围' : '查找重复文件'}
+          description={result ? '更改扫描范围或重新统计后缀会清空当前结果和勾选。' : '检查目录和子目录中内容完全相同的文件。清理副本需要另行确认。'}>
           <details className="duplicates-method">
             <summary>如何判断重复？</summary>
             <p>先按文件大小和开头 64 KiB 筛选。剩下两个候选时直接逐块比较；三个及以上候选计算完整 SHA-256。哈希在理论上可能碰撞。</p>
           </details>
-        </header>
+        </WorkspaceHeading>
         <div className="duplicates-setup__primary">
           <PathPicker label="扫描目录（包含子目录）" path={root} disabled={scanning || trashing} onChoose={() => void chooseRoot()} />
         </div>
@@ -810,7 +808,7 @@ export function DuplicatesWorkspace({
             </details>
           ) : null}
           {groups.length > 0 ? (
-            <footer className="duplicate-selection__footer">
+            <footer className="stage-actions duplicate-selection__footer">
               <div role="status">
                 <strong>待清理 {selection.files} 个重复文件 · 预计随行 {selection.sidecars} 个附属文件</strong>
                 <span>预计移入回收站 {formatBytes(selection.bytes)}。{selectedElsewhere > 0 ? `含其他页的 ${selectedElsewhere} 个重复文件。` : ''}{selectionNote || '每组至少保留一份，核对后再确认清理。'}</span>

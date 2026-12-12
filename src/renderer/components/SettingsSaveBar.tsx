@@ -28,7 +28,7 @@ export function SettingsSaveBar({
   const state = saving ? '正在保存设置…' : message || (dirty ? '有未保存的修改' : idle);
   const status = saving ? 'saving' : error ? 'error' : dirty ? 'dirty' : 'saved';
   return (
-    <footer className="settings-actions settings-save-bar" data-status={status} role="group" aria-label={label}>
+    <footer className="stage-actions settings-actions settings-save-bar" data-status={status} role="group" aria-label={label}>
       <div className="settings-save-state">
         {error ? (
           <span role="alert"><CircleAlert size={16} aria-hidden="true" />未能保存 · {error}</span>

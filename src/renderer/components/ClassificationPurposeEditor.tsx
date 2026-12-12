@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
-import { SubjectBrowser, type SubjectView } from './classification/SubjectBrowser';
+import type { MediaView } from './MediaTools';
+import { SubjectBrowser } from './classification/SubjectBrowser';
 import { ContinuousList } from './ContinuousList';
 import { useWorkspaceDraft, useDraftField, type DraftSession } from '../lib/workspace-draft';
 import { compareCaptureTimes, metadataCaptureTime, type CaptureTime } from '../../shared/capture-time';
@@ -41,7 +42,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   densityControl?: React.ReactNode;
   actions?: React.ReactNode;
   emptyFolders?: React.ReactNode;
-  mode?: SubjectView;
+  mode?: MediaView;
   density?: number;
   showInspector?: boolean;
   divider?: React.ReactNode;

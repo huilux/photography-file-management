@@ -20,9 +20,10 @@ import type {
 import { App } from '../src/renderer/App';
 import { ImportWorkspace } from '../src/renderer/screens/ImportWorkspace';
 import { ImportExecutionStep } from '../src/renderer/components/import/ImportExecutionStep';
+import { forgetCache, thumbnailRevision } from '../src/renderer/lib/thumbnail-store';
 
 const rendererStyleSheet = document.createElement('style');
-rendererStyleSheet.textContent = ['styles.css', 'shell.css', 'workbench.css', 'viewer.css', 'ingest.css']
+rendererStyleSheet.textContent = ['styles.css', 'shell.css', 'workbench.css', 'viewer.css', 'ingest.css', 'selection.css']
   .map(file => fs.readFileSync(path.join(process.cwd(), 'src/renderer', file), 'utf8')).join('\n');
 document.head.append(rendererStyleSheet);
 
@@ -233,7 +234,8 @@ beforeEach(async () => {
   vi.stubGlobal('ResizeObserver', class {
     constructor(private callback: ResizeObserverCallback) {}
     observe(target: Element) {
-      this.callback([{ target, contentRect: { width: 760, height: 640 } } as ResizeObserverEntry], this);
+      const width = target.classList.contains('import-selection__body') ? 1080 : 760;
+      this.callback([{ target, contentRect: { width, height: 640 } } as ResizeObserverEntry], this);
     }
     disconnect() {}
     unobserve() {}
@@ -875,6 +877,95 @@ describe('mounted-media import workspace', () => {
     expect(document.querySelector('.import-selection-summary')?.textContent).toContain('已选 3 个文件');
   });
 
+  test('目录方向键跳过折叠项，进入单图并换片后不重复旧的目录跳转', async () => {
+    await choosePathsAndScan(vi.mocked(window.photography));
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    const [source, a, sub, b] = document.querySelectorAll<HTMLButtonElement>('.import-folders [data-folder-open]');
+    const key = (key: string) => act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+    source.focus();
+    await key('ArrowRight');
+    expect(document.activeElement).toBe(a);
+    await key('ArrowLeft');
+    expect(sub.closest('[hidden]')).not.toBeNull();
+    await key('ArrowDown');
+    expect(document.activeElement).toBe(b);
+    await key('ArrowUp');
+    await key('ArrowRight');
+    await key('ArrowRight');
+    expect(document.activeElement).toBe(sub);
+    expect(scrollToMock).not.toHaveBeenCalled();
+    await click(sub);
+    expect(scrollToMock).toHaveBeenCalledTimes(1);
+    await key('e');
+    await key('End');
+    await key('g');
+    expect(document.activeElement?.getAttribute('data-file-id')).toBe(files.bVideo.id);
+    expect(scrollToMock).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.import-selection-summary')?.textContent).toContain('已选 0 个文件');
+  });
+
+  test('切换视图不改变勾选，F9 保留已收起的一侧，筛选后可只追加当前格式', async () => {
+    await choosePathsAndScan(vi.mocked(window.photography));
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    const control = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    const key = (key: string) => act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+    const count = () => document.querySelector('.import-selection-summary strong')?.textContent;
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(control('列表视图'));
+    expect(document.querySelectorAll('.import-gallery [tabindex="0"]')).toHaveLength(2);
+    const raw = document.querySelector<HTMLElement>('[data-file-id="A/sub/stem.RW2"]')!;
+    await act(async () => raw.focus());
+    expect(document.querySelector('.import-gallery.is-list')?.getAttribute('data-columns')).toBe('1');
+    await key('e');
+    expect(document.activeElement).toBe(document.querySelector('.browser-single-view'));
+    expect(document.querySelector('.file-preview__identity strong')?.textContent).toBe('stem.RW2');
+    expect(document.querySelector('[aria-label="移入回收站"]')).toBeNull();
+    expect(count()).toContain('已选 1 个文件');
+    await key(' ');
+    expect(count()).toContain('已选 2 个文件');
+    await click(control('收起检查器'));
+    await key('F9');
+    expect(document.querySelector('.browser-layout--no-folders.browser-layout--no-inspector')).not.toBeNull();
+    await key('F9');
+    expect(document.querySelector('.browser-layout--no-folders')).toBeNull();
+    expect(document.querySelector<HTMLElement>('#import-inspector')?.hidden).toBe(true);
+    await key('g');
+    expect(document.activeElement?.getAttribute('data-file-id')).toBe(files.raw.id);
+    await click(document.querySelector('[data-kind="image"]')!);
+    expect(document.querySelector('.import-selection-count')?.textContent).toContain('筛选外勾选 2');
+    await click(button('全选当前结果'));
+    await click(button('检查复制计划'));
+    expect(window.photography.createImportPlan).toHaveBeenCalledWith(expect.objectContaining({
+      selectedFileIds: [files.aVideo.id, files.raw.id, files.jpeg.id],
+    }));
+  });
+
+  test('冲突筛选只预览原件，右侧保留核对说明，不能从筛选绕过确认阻止项', async () => {
+    await choosePathsAndScan(vi.mocked(window.photography));
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    await click(checkbox('选择文件夹 A'));
+    await click(button('检查复制计划'));
+    await click(document.querySelector('.import-plan__filters button[aria-label="冲突"]')!);
+    expect(document.querySelectorAll('.plan-content .move-line-preview')).toHaveLength(1);
+    expect(document.querySelector('.plan-inspector')?.textContent).toContain('不会覆盖');
+    await click(document.querySelector('[aria-label="预览原文件 A/sub/stem.JPG"]')!);
+    expect(document.querySelector('.file-preview__identity strong')?.textContent).toBe('stem.JPG');
+    expect(document.querySelector('.file-preview__position')?.textContent).toBe('1 / 1');
+    expect(document.querySelector('.preview-destination')?.getAttribute('title')).toBe(importPlan().entries[2].target);
+    expect(vi.mocked(window.photography.getMetadata).mock.calls.every(([path]) => path.startsWith('/media/CARD/'))).toBe(true);
+    await click(document.querySelector('[aria-label="关闭快速预览"]')!);
+    await click(document.querySelector('.import-plan__filters button[aria-label="复制"]')!);
+    expect(button('最终确认').disabled).toBe(true);
+    expect(window.photography.executeImport).not.toHaveBeenCalled();
+  });
+
   test('导入图库重排后焦点仍在原文件或它的复选框，不改变选择或抢走其他控件焦点', async () => {
     let resize!: (width: number) => void;
     vi.stubGlobal('ResizeObserver', class {
@@ -931,13 +1022,13 @@ describe('mounted-media import workspace', () => {
     expect(document.activeElement).toBe(button('更改路径'));
 
     const separator = document.querySelector<HTMLElement>('[role="separator"][aria-label="调整文件树宽度"]');
-    expect(separator?.getAttribute('aria-valuenow')).toBe('210');
+    expect(separator?.getAttribute('aria-valuenow')).toBe('216');
     await act(async () => {
       separator?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     });
-    expect(separator?.getAttribute('aria-valuenow')).toBe('230');
+    expect(separator?.getAttribute('aria-valuenow')).toBe('236');
     const body = document.querySelector<HTMLElement>('.import-selection__body');
-    expect(body?.style.getPropertyValue('--import-tree-width')).toBe('230px');
+    expect(body?.style.getPropertyValue('--browser-tree-width')).toBe('236px');
     if (!separator || !body) throw new Error('Expected the resizable file tree');
     separator.setPointerCapture = vi.fn();
     separator.hasPointerCapture = vi.fn(() => false);
@@ -947,7 +1038,7 @@ describe('mounted-media import workspace', () => {
       separator.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 390 }));
       separator.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
     });
-    expect(body.style.getPropertyValue('--import-tree-width')).toBe('290px');
+    expect(body.style.getPropertyValue('--browser-tree-width')).toBe('290px');
 
     await click(checkbox('选择文件 clip.MP4'));
     await click(button('收起文件夹'));
@@ -958,7 +1049,7 @@ describe('mounted-media import workspace', () => {
     expect(checkbox('选择文件夹 A').checked).toBe(true);
     await click(button('检查复制计划'));
     await click(button('返回挑选'));
-    expect(document.querySelector<HTMLElement>('.import-selection__body')?.style.getPropertyValue('--import-tree-width')).toBe('290px');
+    expect(document.querySelector<HTMLElement>('.import-selection__body')?.style.getPropertyValue('--browser-tree-width')).toBe('290px');
   });
 
   test('selection summary stays in its own bottom row when there are no scan issues', async () => {
@@ -971,8 +1062,8 @@ describe('mounted-media import workspace', () => {
     expect(galleryBody).not.toBeNull();
     expect(summary).not.toBeNull();
     expect(document.querySelector('.import-selection > .notice')).toBeNull();
-    expect(getComputedStyle(galleryBody!).gridRow).toBe('4');
-    expect(getComputedStyle(summary!).gridRow).toBe('5');
+    expect(getComputedStyle(galleryBody!).gridRow).toBe('3');
+    expect(getComputedStyle(summary!).gridRow).toBe('4');
     expect(getComputedStyle(document.querySelector('.import-selection')!).gridTemplateRows).toContain('minmax(54px, auto)');
 
     await emit({
@@ -983,9 +1074,9 @@ describe('mounted-media import workspace', () => {
     expect(notice).not.toBeNull();
     expect(notice?.querySelector('summary')?.textContent).toContain('扫描注意事项 · 1 项');
     expect(notice?.querySelector('.continuous-list')?.textContent).toContain('已跳过符号链接');
-    expect(getComputedStyle(notice!).gridRow).toBe('3');
-    expect(getComputedStyle(document.querySelector<HTMLElement>('.import-selection__body')!).gridRow).toBe('4');
-    expect(getComputedStyle(document.querySelector<HTMLElement>('.import-selection-summary')!).gridRow).toBe('5');
+    expect(getComputedStyle(notice!).gridRow).toBe('2');
+    expect(getComputedStyle(document.querySelector<HTMLElement>('.import-selection__body')!).gridRow).toBe('3');
+    expect(getComputedStyle(document.querySelector<HTMLElement>('.import-selection-summary')!).gridRow).toBe('4');
   });
 
   test('changing hidden scope cancels the old scan, clears selection, and waits for an explicit rescan', async () => {
@@ -1124,6 +1215,9 @@ describe('mounted-media import workspace', () => {
   });
 
   test('quick preview is modal, traps focus, restores its opener, and navigates without changing selection', async () => {
+    // This assertion exercises a cold full-size request even if a plan preview
+    // previously opened the same file in this test process.
+    forgetCache(thumbnailRevision(files.jpeg.path, files.jpeg.identity) + 2048);
     const api = window.photography as unknown as {
       chooseDirectory: ReturnType<typeof vi.fn>;
       getThumbnail: ReturnType<typeof vi.fn>;
@@ -1140,7 +1234,7 @@ describe('mounted-media import workspace', () => {
 
     const card = document.querySelector<HTMLElement>('[data-file-id="A/clip.MP4"]');
     if (!card) throw new Error('Expected first gallery card');
-    card.focus();
+    await act(async () => card.focus());
     expect(document.activeElement).toBe(card);
     await act(async () => {
       card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -1599,6 +1693,27 @@ describe('mounted-media import workspace', () => {
     expect(document.body.textContent).toContain('/photos/requires-recovery/A/clip.partial');
     expect(document.querySelector('.sidebar')).toBeNull();
     expect(document.querySelector('.workspace--classify')).toBeNull();
+  });
+
+  test('复制完成后可以继续选择路径，不自动重扫或携带上一批计划', async () => {
+    vi.mocked(window.photography.createImportPlan).mockResolvedValueOnce(importPlan({
+      entries: [importPlan().entries[0]],
+      summary: { ...importPlan().summary, selected: 1, skipped: 0, conflicts: 0, selectedBytes: 100, sourceFolders: 1 },
+    }));
+    await choosePathsAndScan(vi.mocked(window.photography));
+    await emit({ type: 'progress', scanId, files: Object.values(files), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    await click(checkbox('选择文件 clip.MP4'));
+    await click(button('检查复制计划'));
+    await click(button('最终确认'));
+    await click(button('复制 1 个文件'));
+    await click(button('返回路径选择'));
+    expect(document.querySelector('.import-path-step')?.textContent).toContain('/media/CARD');
+    expect(document.querySelector('.import-path-step')?.textContent).toContain('/photos/2026-08-25-shoot');
+    expect(document.querySelector('.import-plan,.import-result,.import-gallery')).toBeNull();
+    expect(window.photography.startImportScan).toHaveBeenCalledOnce();
+    expect(window.photography.executeImport).toHaveBeenCalledOnce();
+    expect(openClassification).not.toHaveBeenCalled();
   });
 
   test('completed copy focuses and announces the result, then hands off its authoritative destination exactly once', async () => {

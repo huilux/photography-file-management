@@ -338,14 +338,18 @@ summary.path-picker__path:hover { color: var(--accent); }
 .notice--danger { --tone: var(--red); background: var(--red-soft); }
 .notice--warning { --tone: var(--amber); background: var(--amber-soft); }
 .notice--success { --tone: var(--green); background: var(--green-soft); }
-.empty-state, .inline-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); text-align: center; }
-.empty-state { flex: 1; min-height: 0; padding: 24px; }
-.empty-state__icon { display: grid; place-items: center; color: var(--accent); }
-.empty-state__icon svg { width: 30px; height: 30px; }
-.empty-state h2 { color: var(--text); }
-.empty-state__copy { max-width: 520px; }
-.empty-state__action { margin-top: 8px; }
-.inline-empty { min-height: 0; padding: 16px; overflow: auto; }
+.inline-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 12px;
+  color: var(--muted);
+  text-align: center;
+  min-height: 0;
+  padding: 16px;
+  overflow: auto;
+}
 .spinner-label { display: inline-flex; align-items: center; gap: 8px; }
 .spinner, .thumbnail-loader {
   display: inline-block;
@@ -387,7 +391,7 @@ summary.path-picker__path:hover { color: var(--accent); }
   .preview-inspector, .media-inspector { animation: enter-panel 145ms ease-out; }
   .preview-actions-menu, .path-details-popover, .browser-current-path[open] .browser-path-popover,
   .reconcile-cleanup-menu[open] .cleanup-actions { animation: enter-menu 110ms ease-out; }
-  .confirmation-dialog, .workspace > .empty-state, .import-plan, .plan-stage, .settings-module,
+  .confirmation-dialog, .workspace-start, .import-plan, .plan-stage, .settings-module,
   .filmstrip, .browser-comparison-tools, .browser-batch-tools { animation: enter-surface 125ms ease-out; }
   .nav-item, .folder-row, .media-card, .tab-switch button, .browser-kind-filters button,
   .browser-view-mode button { transition: background-color var(--fast), color var(--fast), border-color var(--fast); }

@@ -1,3 +1,6 @@
+import { useBrowserPanels } from '../lib/use-browser-panels';
+import { useSelectionShortcuts, type MediaView } from '../components/MediaTools';
+import { rememberImportSelection, restoreImportSelection, type ImportDraft } from '../lib/import-draft';
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { PreparationStatus } from '../components/PreparationStatus';
 import { ArrowRight, ChevronUp, PencilLine } from 'lucide-react';
@@ -8,6 +11,7 @@ import {
   useRef,
   useState,
   type Dispatch,
+  type RefObject,
   type SetStateAction,
 } from 'react';
 import type {
@@ -122,12 +126,14 @@ function workspaceReducer(
 }
 
 export function ImportWorkspace({
+  session,
   preferences,
   setPreferences,
   onOpenClassification,
   onExecutionStateChange,
   onImportRecoveryChange,
 }: {
+  session?: RefObject<ImportDraft | null>;
   preferences: AppPreferences;
   setPreferences: Dispatch<SetStateAction<AppPreferences | null>>;
   onOpenClassification: (destinationRoot: string) => void;
@@ -136,11 +142,14 @@ export function ImportWorkspace({
 }) {
   const preparation = usePreparationTask();
   const [state, dispatch] = useReducer(workspaceReducer, initialState);
-  const [sourceRoot, setSourceRoot] = useState('');
-  const [destinationRoot, setDestinationRoot] = useState('');
-  const [includeHidden, setIncludeHidden] = useState(preferences.importer.includeHidden);
+  const [initialDraft] = useState(() => session?.current);
+  const pendingReview = useRef(initialDraft?.review);
+  const [removedCount, setRemovedCount] = useState(0);
+  const [sourceRoot, setSourceRoot] = useState(initialDraft?.sourceRoot ?? '');
+  const [destinationRoot, setDestinationRoot] = useState(initialDraft?.destinationRoot ?? '');
+  const [includeHidden, setIncludeHidden] = useState(initialDraft?.includeHidden ?? preferences.importer.includeHidden);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [verification, setVerification] = useState<ImportVerificationMode>('size');
+  const [verification, setVerification] = useState<ImportVerificationMode>(initialDraft?.verification ?? 'size');
   const [plan, setPlan] = useState<ImportPlan | null>(null);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [result, setResult] = useState<ImportExecutionResult | null>(null);
@@ -154,12 +163,35 @@ export function ImportWorkspace({
     restorePathFocus.current = false;
     pathToggleRef.current?.focus({ preventScroll: true });
   }, [pathsExpanded]);
-  const [folderTreeWidth, setFolderTreeWidth] = useState(210);
+  const panels = useBrowserPanels(sourceRoot, state.phase === 'selection', initialDraft ?? undefined);
+  const [mode, setMode] = useState<MediaView>('grid');
+  const [density, setDensity] = useState(initialDraft?.density ?? 172);
+  useSelectionShortcuts(state.phase === 'selection', panels, setMode);
   const activeScanIdRef = useRef<string | null>(null);
   const scanStartGeneration = useRef(0);
   const planRequestRef = useRef(0);
   const scanningRef = useRef(false);
-  const scannedBeforeRef = useRef(false);
+  const scannedBeforeRef = useRef(Boolean(initialDraft?.review));
+
+  // Reconcile a returned selection only after the final event, including
+  // files that arrived in the same batch of React updates as completion.
+  useLayoutEffect(() => {
+    if (!session) return;
+    const reviewing = state.phase === 'selection' || state.phase === 'planning' || state.phase === 'plan';
+    const pending = pendingReview.current;
+    if (pending && state.phase === 'selection') {
+      pendingReview.current = undefined;
+      const kept = restoreImportSelection(pending, state.filesById);
+      setSelected(kept);
+      setRemovedCount(pending.size - kept.size);
+      return;
+    }
+    session.current = {
+      sourceRoot, destinationRoot, includeHidden, verification, density,
+      folderTreeWidth: panels.treeSize, inspectorWidth: panels.inspectorSize,
+      review: reviewing ? rememberImportSelection(state.filesById, selected) : pending,
+    };
+  }, [session, sourceRoot, destinationRoot, includeHidden, verification, density, panels.treeSize, panels.inspectorSize, state.phase, state.filesById, selected]);
 
   useEffect(() => {
     onExecutionStateChange(false);
@@ -174,6 +206,7 @@ export function ImportWorkspace({
       if (event.type === 'complete' || event.type === 'cancelled' || event.type === 'failed') {
         scanningRef.current = false;
       }
+      if (event.type === 'cancelled' || event.type === 'failed') pendingReview.current = undefined;
       dispatch({ type: 'scan-event', event });
     });
     return () => {
@@ -189,6 +222,15 @@ export function ImportWorkspace({
     };
   }, []);
 
+  // Wait for the active subscription. React development remounts and a
+  // rapid switch away must not submit a second scan or revive a stale one.
+  useEffect(() => {
+    if (!pendingReview.current) return;
+    let active = true;
+    queueMicrotask(() => { if (active && pendingReview.current) void startScan(true); });
+    return () => { active = false; };
+  }, []);
+
   async function persistImporter(patch: Partial<AppPreferences['importer']>) {
     try {
       const saved = await window.photography.updatePreferences({ importer: patch });
@@ -201,6 +243,8 @@ export function ImportWorkspace({
   }
 
   async function invalidateScope() {
+    pendingReview.current = undefined;
+    setRemovedCount(0);
     scanStartGeneration.current += 1;
     void preparation.cancel().catch(() => undefined);
     planRequestRef.current += 1;
@@ -256,8 +300,10 @@ export function ImportWorkspace({
     void invalidateScope();
   }
 
-  async function startScan() {
+  async function startScan(rechecking = false) {
     if (!sourceRoot || !destinationRoot || scanningRef.current) return;
+    if (!rechecking) pendingReview.current = undefined;
+    setRemovedCount(0);
     const clearing = activeScanIdRef.current ? invalidateScope() : null;
     const generation = scanStartGeneration.current;
     scanningRef.current = true;
@@ -281,6 +327,7 @@ export function ImportWorkspace({
       });
     } catch (caught) {
       if (activeScanIdRef.current !== scanId) return;
+      pendingReview.current = undefined;
       activeScanIdRef.current = null;
       scanningRef.current = false;
       dispatch({ type: 'error', message: errorMessage(caught) });
@@ -423,11 +470,19 @@ export function ImportWorkspace({
       {state.phase === 'scanning' ? (
         <div className="import-scan-stage" aria-live="polite">
           <progress aria-label="扫描素材来源" />
+          {pendingReview.current && <span>正在重新核对上次挑选的文件</span>}
           <strong>已发现 {state.scannedFiles} 个文件</strong>
           <span>{formatBytes(state.scannedBytes)}</span>
           <code>{state.currentPath || sourceRoot}</code>
         </div>
       ) : null}
+
+      {state.phase === 'selection' && removedCount > 0 && (
+        <div className="import-restored" role="status">
+          <span>重新核对后，{removedCount} 个文件已变化或不可用，已取消勾选。请核对本次范围。</span>
+          <Button tone="quiet" onClick={() => setRemovedCount(0)}>知道了</Button>
+        </div>
+      )}
 
       {state.phase === 'selection' ? (
         <ImportSelectionStep
@@ -439,8 +494,7 @@ export function ImportWorkspace({
           extensions={state.extensions}
           issues={state.issues}
           selected={selected}
-          treeWidth={folderTreeWidth}
-          onTreeWidthChange={setFolderTreeWidth}
+          panels={panels} mode={mode} setMode={setMode} density={density} setDensity={setDensity}
           onSelectedChange={(nextSelected) => {
             setSelected(nextSelected);
             invalidatePlanOnly();
@@ -475,6 +529,7 @@ export function ImportWorkspace({
 
       {state.phase === 'plan' && plan ? (
         <ImportPlanStep
+          filesById={state.filesById}
           route={route}
           plan={plan}
           onBack={() => {
@@ -495,6 +550,7 @@ export function ImportWorkspace({
           onStop={() => void stopImport()}
           onOpenDestination={(root) => window.photography.openPath(root)}
           onOpenClassification={onOpenClassification}
+          onNewBatch={() => { setPathsExpanded(false); void invalidateScope(); }}
           onReplan={() => {
             invalidatePlanOnly();
             setProgress(null);

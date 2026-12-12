@@ -7,9 +7,7 @@ import { usePreparationTask } from '../lib/usePreparationTask';
 import { PreparationStatus } from '../components/PreparationStatus';
 import { useBrowserPanels } from '../lib/use-browser-panels';
 import { BrowserPanelDivider } from '../components/BrowserPanelDivider';
-import type { SubjectView } from '../components/classification/SubjectBrowser';
-import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
-import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
+import { MediaPanelTools, MediaViewSwitch, ThumbnailSize, useFolderNavigation, useSelectionShortcuts, type MediaView } from '../components/MediaTools';
 import { ClassificationResult, ClassificationRunning } from '../components/classification/Execution';
 import { ClassificationPlanReview } from '../components/ClassificationPlanReview';
 import { ClassificationPurposeEditor, type PurposeEditorDraft } from '../components/ClassificationPurposeEditor';
@@ -22,13 +20,6 @@ import {
   ChevronDown,
   ChevronRight,
   FolderInput,
-  Image as ImageIcon,
-  LayoutGrid,
-  List,
-  Maximize,
-  Minimize,
-  PanelLeft,
-  PanelRight,
   ShieldCheck,
   Undo2,
 } from 'lucide-react';
@@ -125,7 +116,7 @@ function SourceFolderTree({
             <div className="source-folder-row__select">
               <FolderCheckbox paths={collectFolderPaths([node])} selected={selected}
                 onToggle={() => onToggle(node.path)} name={node.name} />
-              <button type="button" className="source-folder-row__open" aria-label={`查看 ${node.name} 的文件`}
+              <button type="button" className="source-folder-row__open" data-folder-open aria-label={`查看 ${node.name} 的文件`}
                 aria-pressed={activeFolder === node.path} title={node.path} onClick={() => onOpenFolder(node.path)}>
                 <FolderInput size={15} /><span>{node.name}</span>
               </button>
@@ -303,35 +294,11 @@ export function ClassificationWorkspace({
   const [undoConfirming, setUndoConfirming] = useState(false);
   const [discardingUndo, setDiscardingUndo] = useState(false);
   const [error, setError] = useState('');
-  const keyboard = useKeyboardMode();
-  const treeKey = useNavigationKey();
-  function navigateFolders(event: React.KeyboardEvent<HTMLDivElement>) {
-    const target = event.target;
-    if (!(target instanceof HTMLButtonElement) || !target.matches('.source-folder-row__open')) return;
-    const key = treeKey(event);
-    if (!key || !['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) return;
-    event.preventDefault();
-    const current = target.closest('li')!;
-    const folders = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.source-folder-row__open'));
-    const index = folders.indexOf(target);
-    const toggle = current.querySelector<HTMLButtonElement>(':scope > .source-folder-row__line > .source-folder-toggle');
-    const expanded = toggle?.getAttribute('aria-expanded') === 'true';
-    if (key === 'ArrowRight') {
-      if (toggle && !expanded) toggle.click();
-      else if (expanded) folders[index + 1]?.focus();
-    } else if (key === 'ArrowLeft') {
-      if (expanded) toggle?.click();
-      else current.parentElement?.closest('li')?.querySelector<HTMLButtonElement>('.source-folder-row__open')?.focus();
-    } else {
-      folders[key === 'Home' ? 0 : key === 'End' ? folders.length - 1 : index + (key === 'ArrowUp' ? -1 : 1)]?.focus();
-    }
-  }
+  const navigateFolders = useFolderNavigation();
   const canBrowse = step === 1 && sourceReady && !detecting && !executing;
-  const {
-    layoutRef: workbenchRef, tree, inspector,
-    showFolders, setShowFolders, showInspector, setShowInspector, togglePanels,
-  } = useBrowserPanels(root, canBrowse);
-  const [mode, setMode] = useState<SubjectView>('grid');
+  const panels = useBrowserPanels(root, canBrowse);
+  const { layoutRef: workbenchRef, tree, inspector, showFolders, showInspector } = panels;
+  const [mode, setMode] = useState<MediaView>('grid');
   const [density, setDensity] = useState(172);
   const [feedbackArea, setFeedbackArea] = useState<HTMLDivElement | null>(null);
   const overviewRef = useRef<HTMLElement | null>(null);
@@ -349,32 +316,7 @@ export function ClassificationWorkspace({
     panel?.scrollIntoView?.({ block: 'nearest' });
   }, [overview]);
   useEffect(() => { setOverview(false); }, [root, step]);
-  useEffect(() => {
-    if (!canBrowse || overview) return;
-    function switchView(event: KeyboardEvent) {
-      if (modifiedShortcut(event) || event.repeat || event.shiftKey || document.querySelector('[aria-modal=true]')) return;
-      const marker = event.target instanceof HTMLInputElement && event.target.matches('.subject-check input');
-      if (!marker && ownsPreviewKeys(event.target)) return;
-      if (event.key === 'F9') {
-        event.preventDefault();
-        togglePanels();
-        if (event.target instanceof Element && event.target.closest('.folder-rail, .media-inspector, [role="separator"]')) {
-          const layout = workbenchRef.current;
-          const focus = layout?.querySelector<HTMLElement>('.browser-single-view, .media-card.is-selected')
-            ?? layout?.querySelector<HTMLElement>('.media-grid') ?? layout;
-          focus?.focus({ preventScroll: true });
-        }
-        return;
-      }
-      if (keyboard !== 'standard') return;
-      const key = event.key.toLowerCase();
-      if (key !== 'e' && key !== 'g') return;
-      event.preventDefault();
-      setMode(key === 'e' ? 'single' : 'grid');
-    }
-    window.addEventListener('keydown', switchView);
-    return () => window.removeEventListener('keydown', switchView);
-  }, [keyboard, canBrowse, overview, togglePanels]);
+  useSelectionShortcuts(canBrowse && !overview, panels, setMode);
   const supportsViewPreferencesRef = useRef(true);
   const loadedInitialRootRef = useRef<string | undefined>(undefined);
   const rootScanGeneration = useRef(0);
@@ -745,14 +687,7 @@ export function ClassificationWorkspace({
       <ClassificationLocation root={step === 4 ? executionRoot : root}
         onChoose={step === 1 && (detecting || root) ? () => void chooseRoot() : undefined}>
         {canBrowse && !overview && <div className="classification-feedback-area" ref={setFeedbackArea} />}
-        {canBrowse && !overview && <div className="browser-panel-tools" role="group" aria-label="归类面板">
-          <IconButton label={showFolders ? '收起目录' : '展开目录'} aria-expanded={showFolders} aria-controls="classification-source-folders"
-            onClick={() => setShowFolders(value => !value)}><PanelLeft size={17} /><span className="visually-hidden">{showFolders ? '收起目录' : '展开目录'}</span></IconButton>
-          <IconButton label={showInspector ? '收起检查器' : '展开检查器'} aria-expanded={showInspector} aria-controls="classification-inspector"
-            onClick={() => setShowInspector(value => !value)}><PanelRight size={17} /><span className="visually-hidden">{showInspector ? '收起检查器' : '展开检查器'}</span></IconButton>
-          <IconButton label={showFolders || showInspector ? '隐藏两侧面板' : '还原面板'} aria-keyshortcuts="F9" title="显示或隐藏两侧面板（F9）"
-            onClick={togglePanels}>{showFolders || showInspector ? <Maximize size={16} /> : <Minimize size={16} />}</IconButton>
-        </div>}
+        {canBrowse && !overview && <MediaPanelTools workspace="classify" panels={panels} />}
       </ClassificationLocation>
 
       {undo.available && step !== 4 && !executing ? (
@@ -826,7 +761,7 @@ export function ClassificationWorkspace({
                         <div className="source-folder-row__select">
                           <SourceCheckbox checked={includeRootFiles} onToggle={() => setIncludeRootFiles((current) => !current)}
                             name="目录第一层文件" ariaLabel="选择目录第一层文件" />
-                          <button type="button" className="source-folder-row__open" aria-label="查看目录第一层的文件"
+                          <button type="button" className="source-folder-row__open" data-folder-open aria-label="查看目录第一层的文件"
                             aria-pressed={activeFolder === root} title={root} onClick={() => setActiveFolder(root)}>
                             <FolderInput size={15} /><span>目录第一层</span>
                           </button>
@@ -841,18 +776,8 @@ export function ClassificationWorkspace({
               <BrowserPanelDivider side="left" controls="classification-source-folders" label="调整归类目录宽度" {...tree} />
               <ClassificationPurposeEditor purposeResolver={purposeResolver}
                 mode={mode} density={density} showInspector={showInspector} feedbackArea={feedbackArea}
-                views={<div className="browser-view-mode" role="group" aria-label="归类浏览视图">
-                  {([['grid', '网格', LayoutGrid], ['single', '单图', ImageIcon], ['list', '列表', List]] as const).map(([value, title, Icon]) =>
-                    <button key={value} type="button" aria-pressed={mode === value} aria-label={title + '视图'}
-                      title={title + '视图' + (keyboard !== 'standard' ? '' : value === 'grid' ? ' (G)' : value === 'single' ? ' (E)' : '')}
-                      onClick={() => setMode(value)}>
-                      <Icon size={15} /><span>{title}</span>
-                    </button>)}
-                </div>}
-                densityControl={mode === 'grid' && <label className="thumbnail-size">
-                  <span>缩略图</span><input type="range" aria-label="缩略图大小" min="132" max="260" value={density}
-                    onChange={event => setDensity(Number(event.target.value))} />
-                </label>}
+                views={<MediaViewSwitch label="归类浏览视图" mode={mode} onChange={setMode} />}
+                densityControl={mode === 'grid' && <ThumbnailSize value={density} onChange={setDensity} />}
                 actions={<>
                   <Button tone="quiet" onClick={() => toggleOverview(true)}>查看概览 · {sourceSummary.categories.reduce((sum, item) => sum + item.count, 0)} 个文件</Button>
                   {configureRules}

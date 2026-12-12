@@ -1,3 +1,4 @@
+import type { ImportDraft } from './lib/import-draft';
 import type { ClassificationDraft } from './lib/classification-draft';
 import { KeyboardModeContext } from './lib/keyboard-mode';
 import type { CaptureTime } from '../shared/capture-time';
@@ -27,6 +28,7 @@ import { Button, Notice, Spinner } from './components/Ui';
 
 export function App({ startAtReconcile = false }: { startAtReconcile?: boolean }) {
   const [preferences, setPreferences] = useState<AppPreferences | null>(null);
+  const importDraft = useRef<ImportDraft | null>(null);
   const [classificationDraft, setClassificationDraft] = useState<ClassificationDraft | null>(null);
   const [settingsDraft, setSettingsDraft] = useState<SettingsDraft | null>(null);
   const classificationCaptureTimeCache = useRef(new Map<string, CaptureTime | null>());
@@ -101,6 +103,7 @@ export function App({ startAtReconcile = false }: { startAtReconcile?: boolean }
     try {
       const result = await window.photography.resetCorruptedPreferences();
       setPreferencesBackup(result.backupPath);
+      importDraft.current = null;
       setSettingsDraft(null); setClassificationDraft(null);
       await loadStartup();
     } catch (error) {
@@ -269,6 +272,7 @@ export function App({ startAtReconcile = false }: { startAtReconcile?: boolean }
           ) : null}
           {activeWorkspace === 'import' ? (
             <ImportWorkspace
+              session={importDraft}
               preferences={preferences}
               setPreferences={setPreferences}
               onOpenClassification={openClassification}

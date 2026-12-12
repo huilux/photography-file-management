@@ -8,7 +8,7 @@ import { BrowserWorkspace } from '../src/renderer/screens/BrowserWorkspace';
 import type { AppPreferences, BrowserFile, PhotographyApi } from '../src/shared/contracts';
 
 const rendererStyleSheet = document.createElement('style');
-rendererStyleSheet.textContent = ['styles.css', 'shell.css', 'workbench.css', 'viewer.css', 'ingest.css']
+rendererStyleSheet.textContent = ['styles.css', 'shell.css', 'workbench.css', 'viewer.css', 'ingest.css', 'selection.css']
   .map(file => fs.readFileSync(path.join(process.cwd(), 'src/renderer', file), 'utf8')).join('\n');
 document.head.append(rendererStyleSheet);
 
@@ -215,6 +215,19 @@ test('文件夹栏与检查器可独立收起，展开后保留目录树、当�
   expect(window.photography.listDirectory).toHaveBeenCalledTimes(reads);
 });
 
+test('从检查器打开大图，未换片返回原按钮，换片后回到新素材', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  const open = document.querySelector<HTMLButtonElement>('.media-inspector [aria-label="全窗口预览"]')!;
+  await act(async () => { open.focus(); open.click(); });
+  await press('Escape');
+  expect(document.activeElement).toBe(open);
+  await act(async () => open.click());
+  await press('ArrowRight');
+  await press('Escape');
+  expect(document.activeElement).toBe(document.querySelector('.media-card.is-selected'));
+  expect(document.activeElement?.textContent).toContain('1.jpg');
+});
+
 test.each(['Enter', ' '])('网格按 %j 打开大图，关闭后聚焦当前查看照片并可继续选片', async key => {
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
   const card = document.querySelector<HTMLButtonElement>('.media-card')!;
@@ -282,6 +295,28 @@ async function press(key: string, modifiers: KeyboardEventInit = {}) {
   });
   await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
 }
+
+test('列表视图复用单图与多选，恢复同一项且不重复列目录', async () => {
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  const control = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  await act(async () => control('列表视图').click());
+  expect(document.querySelector('.media-grid.is-list')?.getAttribute('data-columns')).toBe('1');
+  expect(document.querySelector('.thumbnail-size')).toBeNull();
+  document.querySelector<HTMLElement>('.media-card.is-selected')!.focus();
+  await press('ArrowDown');
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('1.jpg');
+  await press('a', { ctrlKey: true });
+  expect(document.querySelectorAll('.is-list .browser-batch-check.is-checked')).toHaveLength(2);
+  expect(control('单图视图').disabled).toBe(true);
+  await act(async () => control('结束多选').click());
+  expect(control('列表视图').getAttribute('aria-pressed')).toBe('true');
+  await press('e');
+  expect(document.querySelector('.file-preview__identity strong')?.textContent).toBe('1.jpg');
+  await press('g');
+  expect(document.querySelector('.media-card.is-selected strong')?.textContent).toBe('1.jpg');
+  expect(document.querySelector('.thumbnail-size')).not.toBeNull();
+  expect(window.photography.listDirectory).toHaveBeenCalledTimes(1);
+});
 
 test('F9 恢复原有单侧面板及自定义宽度，分隔条支持方向键和双击复位', async () => {
   await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));

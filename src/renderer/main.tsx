@@ -9,7 +9,10 @@ import './workbench.css';
 import './viewer.css';
 import './matching.css';
 import './ingest.css';
+import './selection.css';
 import './classification.css';
+import './plans.css';
+import './execution.css';
 import './preferences.css';
 
 const root = document.getElementById('root');

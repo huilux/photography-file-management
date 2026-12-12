@@ -95,24 +95,35 @@ export function Notice({
   );
 }
 
-export function EmptyState({
-  icon,
-  title,
-  children,
-  action,
-}: PropsWithChildren<{
-  icon?: ReactNode;
+/** One entry pattern for every workspace that starts with a folder choice. */
+export function WorkspaceHeading({ icon, title, description, children, className = '' }: PropsWithChildren<{
+  icon: ReactNode;
   title: string;
-  action?: ReactNode;
+  description: string;
+  className?: string;
 }>) {
-  return (
-    <div className="empty-state">
-      <div className="empty-state__icon">{icon ?? <FolderOpen />}</div>
-      <h2>{title}</h2>
-      <div className="empty-state__copy">{children}</div>
-      {action ? <div className="empty-state__action">{action}</div> : null}
+  return <header className={`scope-heading ${className}`}>
+    <span className="scope-heading__icon" aria-hidden="true">{icon}</span>
+    <div className="scope-heading__copy"><h2>{title}</h2><p>{description}</p></div>
+    {children}
+  </header>;
+}
+
+export function WorkspaceStart({ icon, title, description, hint, children, actions, className = '' }: PropsWithChildren<{
+  icon: ReactNode;
+  title: string;
+  description: string;
+  hint: string;
+  actions: ReactNode;
+  className?: string;
+}>) {
+  return <section className={`workspace-start ${className}`} aria-label={title}>
+    <div className="workspace-start__body">
+      <WorkspaceHeading icon={icon} title={title} description={description} />
+      {children}
     </div>
-  );
+    <footer className="workspace-start__footer"><span>{hint}</span>{actions}</footer>
+  </section>;
 }
 
 export function Spinner({ label = '正在处理' }: { label?: string }) {

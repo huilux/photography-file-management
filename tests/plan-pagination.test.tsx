@@ -54,7 +54,7 @@ test('不在视口内的冲突仍阻止整批，问题列表按需挂载', async
   const value = plan(201); value.entries[200].action = 'conflict'; value.summary.conflicts = 1;
   value.issues = Array.from({ length: 201 }, (_, i) => ({ id: String(i), severity: 'blocking', code: 'target-conflict', message: `问题 ${i}` }));
   await act(async () => root.render(<ImportPlanStep plan={value} onBack={vi.fn()} onExecute={vi.fn()} />));
-  expect(document.querySelectorAll('.import-plan__issues .notice').length).toBeLessThan(40);
+  expect(document.querySelectorAll('.import-plan__issues .plan-issue').length).toBeLessThan(40);
   expect([...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === '最终确认')?.disabled).toBe(true);
   await act(async () => document.querySelector('.import-plan__issues')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
   expect(document.querySelector('.import-plan__issues')?.textContent).toContain('问题 200');

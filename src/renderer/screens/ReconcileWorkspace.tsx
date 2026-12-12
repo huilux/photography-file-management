@@ -1,3 +1,4 @@
+import { WorkspaceHeading } from '../components/Ui';
 import { TaskReportAction } from '../components/TaskReportDialog';
 import {
   AlertTriangle,
@@ -903,17 +904,14 @@ export function ReconcileWorkspace({
       {result ? scopeControls : null}
       <section className="reconcile-setup matching-setup" id="reconcile-scope" hidden={!setupExpanded} aria-label="目录设置">
         {!result ? (
-          <header className="matching-heading">
-            <div>
-              <h2>对比两个目录</h2>
-              <p>按文件名主体配对，忽略后缀和大小写。只检查当前层，不包含子目录。</p>
-            </div>
+          <WorkspaceHeading icon={<Columns2 />} title="对比两个目录"
+            description="按文件名主体配对，忽略后缀和大小写。只检查当前层，不包含子目录。">
             <div className="matching-example" role="group" aria-label="配对示例">
               <code>DSC_0012<span>.JPG</span></code>
               <Link2 size={16} />
               <code>DSC_0012<span>.RW2</span></code>
             </div>
-          </header>
+          </WorkspaceHeading>
         ) : null}
         <div className="reconcile-side reconcile-side--a">
           <PathPicker label="目录 A" path={directoryA} disabled={deleting} onChoose={() => void choose('A')} />
@@ -1058,7 +1056,7 @@ export function ReconcileWorkspace({
             selectedKey={selectedKey} onSelect={setSelectedKey} onOpen={openPreview}
             onDeleteSide={requestRowDeletion} deleteDisabled={deleting || loading}
             checkedPaths={checkedPaths} onToggleFile={toggleFile} />
-          <div className="reconcile-selection" role="group" aria-label="批量选择文件">
+          <div className="stage-actions reconcile-selection" role="group" aria-label="批量选择文件">
             {sideSelections.map(({ side, visibleFiles, selectedFiles, visibleSelectedCount, allChecked, hiddenSelectedCount }) => {
               return (
                 <div className="reconcile-selection__side" key={side}>

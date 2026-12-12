@@ -168,10 +168,10 @@ export function setSelected(
 }
 
 export function selectionState(current: ReadonlySet<string>, ids: readonly string[]): SelectionState {
-  if (ids.length === 0) return 'none';
-  let selected = 0;
-  for (const id of ids) if (current.has(id)) selected += 1;
-  return selected === 0 ? 'none' : selected === ids.length ? 'all' : 'partial';
+  if (ids.length === 0 || !current.size) return 'none';
+  const first = current.has(ids[0]);
+  for (let i = 1; i < ids.length; i++) if (current.has(ids[i]) !== first) return 'partial';
+  return first ? 'all' : 'none';
 }
 
 export function selectionSummary(

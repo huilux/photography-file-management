@@ -27,12 +27,14 @@ npm test
 | 单实例启动 | 后续进程退出且不初始化存储/IPC/窗口；重复启动恢复、显示、聚焦已有窗口，已销毁窗口安全忽略。 | [single-instance](../tests/single-instance.test.ts) |
 | 全局互斥与门禁 | 取锁后检查恢复；归类恢复先于导入；拒绝并发写和越过恢复页的 IPC。 | [file-operation-lock](../tests/file-operation-lock.test.ts)、[recovery-write-gate](../tests/recovery-write-gate.test.ts)、[import-ipc-gate](../tests/import-ipc-gate.test.ts) |
 | 导入扫描与句柄 | 普通文件、隐藏与符号链接、动态后缀、扫描取消；仅完整且当前的快照可生成计划，旧扫描与计划回包失效。 | [import-scanner](../tests/import-scanner.test.ts)、[import-contracts](../tests/import-contracts.test.ts)、[import-service](../tests/import-service.test.ts) |
-| 导入选择与图库 | 格式/子树/单文件独立三态、同主体不联动、按文件名及相对路径定位、跨目录方向键、分组虚拟行及预览不改变勾选，Shift 跨目录连选或取消，收起目录保留状态、紧凑路径与编辑区互斥及焦点恢复。 | [import-workspace](../tests/import-workspace.test.tsx)、[import-selection](../tests/import-selection.test.ts)、[import-gallery](../tests/import-gallery.test.tsx) |
+| 导入切换与复核 | 已选单端和双端、未扫描、首次加载与重建、StrictMode 订阅、复核取消及失败、同名替换、ctime 变化、旧事件与计划、勾选和完整校验恢复。 | [import-session](../tests/import-session.test.tsx)、[原生工作流](../tests/electron/check-workflows.py) |
+| 归类目录预览 | 独立父级、深层同名节点、相同去向的合计与逐规则编辑。父子连线、长目录名和窄栏换行另在实际窗口中检查。 | [directory-sketch](../tests/directory-sketch.test.tsx) |
+| 导入选择与图库 | 格式/子树/单文件独立三态、同主体不联动、网格、单图与列表切换，目录折叠与换片返回不重复跳转，筛选外保留、按文件名及相对路径定位、跨目录方向键、分组虚拟行及预览不改变勾选，Shift 跨目录连选或取消，收起目录保留状态、紧凑路径与编辑区互斥及焦点恢复。 | [import-workspace](../tests/import-workspace.test.tsx)、[import-selection](../tests/import-selection.test.ts)、[import-gallery](../tests/import-gallery.test.tsx) |
 | 准备任务进度与取消 | 归属/主框架导航/退出、失败后中止并行读取、目录批次停止、大文件比较按字节取消、取消计划不授权、取消重试及迟到进度/结果过滤。 | [preparation-tasks](../tests/preparation-tasks.test.ts)、[preparation-cancellation](../tests/preparation-cancellation.test.ts)、[preparation-ui](../tests/preparation-ui.test.tsx) |
 | 导入路径与计划 | 绝对路径、双向包含、路径逃逸、身份变化、空间/硬链接失败；仅同路径同大小目标哈希，冲突阻止全计划。 | [import-path-step](../tests/import-path-step.test.tsx)、[import-plan](../tests/import-plan.test.ts) |
 | 复制执行 | 字节与 mtime、来源不变、排他发布；执行前停止（含全跳过计划）、外部目标抢占、分块停止、写入及同步失败；完整校验空文件/多块读取、同大小损坏、来源保留 mtime 的修改、校验中停止。 | [import-executor](../tests/import-executor.test.ts) |
 | 导入恢复 | 半成品、已发布硬链接、丢失/替换目标、根或父目录变化、日志损坏；只清理有依据对象，成功副本保留，来源可离线。 | [import-recovery](../tests/import-recovery.test.ts) |
-| 导入交互 | 过期计划失效、确认/停止错误恢复、结果分类、窗口内焦点、偏好保存晚到、只预填目录的归类交接；完整校验选项锁定、确认展示及可停止的独立校验进度。 | [import-workspace](../tests/import-workspace.test.tsx) |
+| 导入交互 | 过期计划失效、确认/停止错误恢复、结果分类、窗口内焦点、偏好保存晚到、只预填目录的归类交接；完整校验选项锁定、确认展示、可停止的独立校验进度、过滤冲突时只预览原件以及完成后返回路径选择。 | [import-workspace](../tests/import-workspace.test.tsx) |
 | 归类浏览与计划 | 目录查看、勾选与用途分离，类型过滤、搜索、方向键与 Vim 键位、网格/单图/列表切换、检查器及大图返回、面板恢复、底栏用途、延时组收起与恢复、输入法和重复按键边界、规则跳转、可见原片序列和全计划确认。 | [classification-viewport](../tests/classification-viewport.test.tsx)、[classification-workspace](../tests/classification-workspace.test.tsx)、[virtual-media-grid-viewport](../tests/virtual-media-grid-viewport.test.tsx) |
 | 归类用途与编号 | 手动文件/目录/代理优先级、全局排除、延时跨目录、独立后缀序列、显式来源顺序、附属改名、跨重启撤销及原字节/mtime/权限不变。 | [classification-purpose](../tests/classification-purpose.test.ts)、[classification-purpose-ui](../tests/classification-purpose-ui.test.tsx) |
 | 归类路径和外部改动 | 多层目标、空目录清理及重建、旧记录兼容、重复目标；全量检查后目标抢占、未移动文件被编辑、路径替换均不继承旧授权。 | [classification-nested](../tests/classification-nested.test.ts)、[classification-live-changes](../tests/classification-live-changes.test.ts) |
@@ -84,7 +86,7 @@ npm test
 | 清理停止与进度 | 主框架任务归属、取消/导航/退出保留完成前缀和释放监听；目录检查/字节比较中停止、主体清理后附属完成、后续组保留与可重试、停止同时系统失败仍报告、停止请求失败可重试及未处理勾选保留。 | [cleanup-tasks](../tests/cleanup-tasks.test.ts)、[reconcile-delete](../tests/reconcile-delete.test.ts)、[duplicate-service](../tests/duplicate-service.test.ts)、[reconcile-ipc](../tests/reconcile-ipc.test.ts)、[reconcile-workspace](../tests/reconcile-workspace.test.tsx)、[duplicates-workspace](../tests/duplicates-workspace.test.tsx) |
 | 连续计划与清理确认分页 | 万项导入/归类计划挂载有界、问题、来源和原位列表连续定位、筛选和数据变化重置、未挂载冲突仍阻止、确认全范围及取消初始焦点。 | [列表几何](../tests/list-geometry.test.ts)、[计划与清理列表](../tests/plan-pagination.test.tsx)、[classification-workspace](../tests/classification-workspace.test.tsx)、[reconcile-workspace](../tests/reconcile-workspace.test.tsx)、[duplicates-workspace](../tests/duplicates-workspace.test.tsx) |
 | 大目录与重排 | 万张网格和胶片条挂载有界、排序有界派发；密度/窗口/面板改变保持顶部锚点，结果集合变化重置；网格方向键/翻页/首尾跨虚拟行时保持焦点和挂载有界；合成两万项导入索引/批次/虚拟行与固定流缓冲。 | [browser-performance](../tests/browser-performance.test.tsx)、[virtual-media-grid-viewport](../tests/virtual-media-grid-viewport.test.tsx)、[import-performance](../tests/import-performance.test.ts) |
-| 浏览筛选与面板 | 组合条件下格式计数、零结果仍可切换、隐藏元数据输入仍显示活动条件、分别/全部清除及焦点；两侧面板独立收起保留树和照片，大图关闭回到当前选片。 | [browser-filter-controls](../tests/browser-filter-controls.test.tsx)、[browser-layout](../tests/browser-layout.test.tsx)、[browser-metadata-filter](../tests/browser-metadata-filter.test.tsx) |
+| 浏览筛选与面板 | 组合条件下格式计数、零结果仍可切换、隐藏元数据输入仍显示活动条件、分别/全部清除及焦点，列表多选、面板收起保留树和照片，大图关闭回到打开按钮或最后查看的素材。清理末项后即使动画帧未运行，焦点也落在前一张照片。 | [browser-filter-controls](../tests/browser-filter-controls.test.tsx)、[browser-layout](../tests/browser-layout.test.tsx)、[清理后焦点](../tests/browser-trash-ui.test.tsx)、[browser-metadata-filter](../tests/browser-metadata-filter.test.tsx) |
 
 ### 界面重排和范围核对
 

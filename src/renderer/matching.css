@@ -1,42 +1,37 @@
 /* Common scope selection. Once results exist, collapse paths to an inspectable line. */
 .workspace--reconcile, .workspace--duplicates {
-  --scope-width: 984px;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: auto;
 }
-.workspace--duplicates { --scope-width: 820px; }
 .matching-setup, .matching-controls { flex: none; min-width: 0; background: var(--surface); border-bottom: 1px solid var(--line); }
 .matching-setup { display: grid; gap: 16px; padding: 16px var(--edge); }
-.matching-heading, .matching-example, .matching-controls, .duplicates-scope-summary,
+.matching-example, .matching-controls, .duplicates-scope-summary,
 .reconcile-setup-summary__path, .directory-extensions__heading, .duplicates-extensions__heading,
 .extension-options, .extension-checks, .extension-tag, .extension-checks label {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.matching-heading { grid-column: 1 / -1; justify-content: space-between; gap: 24px; }
-.matching-heading h2 { font-size: 18px; }
-.matching-heading p { margin-top: 4px; color: var(--muted); }
 .matching-example { flex: none; gap: 12px; }
 .matching-example code { font-size: var(--body); }
 .matching-example span, .matching-example svg { color: var(--accent); }
 .matching-controls { padding: 7px var(--edge); }
 .matching-controls__hint { margin-right: auto; color: var(--muted); }
 .matching-controls > .button--primary { min-width: 116px; }
-.matching-setup .path-picker {
+:is(.matching-setup, .import-path-step) .path-picker {
   position: relative;
   border: 1px solid var(--line-strong);
   background: var(--input-bg);
   border-radius: var(--radius);
   min-height: 76px;
 }
-.matching-setup .path-picker__copy .eyebrow { font-size: 14px; }
-.matching-setup .path-picker .button { color: var(--accent); border-color: var(--accent-border); }
-.matching-setup .path-picker:has(.is-empty) { border-style: dashed; }
-.matching-setup .path-picker:has(.is-empty):is(:hover, :focus-within) { border-color: var(--accent); background: var(--accent-soft); }
-.matching-setup .path-picker:has(.is-empty) .button::after { position: absolute; content: ""; inset: 0; }
+:is(.matching-setup, .import-path-step--paths) .path-picker__copy .eyebrow { font-size: 14px; }
+:is(.matching-setup, .import-path-step) .path-picker .button { color: var(--accent); border-color: var(--accent-border); }
+:is(.matching-setup, .import-path-step--paths) .path-picker:has(.is-empty) { border-style: dashed; }
+:is(.matching-setup, .import-path-step--paths) .path-picker:has(.is-empty):is(:hover, :focus-within) { border-color: var(--accent); background: var(--accent-soft); }
+:is(.matching-setup, .import-path-step--paths) .path-picker:has(.is-empty) .button::after { position: absolute; content: ""; inset: 0; }
 .matching-feedback:empty { display: none; }
 .matching-feedback { flex: none; max-height: 20dvh; overflow: auto; }
 .matching-feedback .notice { margin: 4px 0; }
@@ -45,7 +40,7 @@
 .matching-feedback:has(> .button) > .notice { flex: 1; }
 
 .workspace:is(.workspace--reconcile, .workspace--duplicates):has(> .matching-setup:not([hidden])):not(:has(.reconcile-results, .duplicates-results)) {
-  padding: clamp(20px, 12dvh, 120px) max(16px, (100% - var(--scope-width)) / 2) 16px;
+  padding: var(--start-offset) max(16px, (100% - var(--scope-width)) / 2) 16px;
 }
 .workspace:not(:has(.reconcile-results, .duplicates-results)) > .matching-setup:not([hidden]) {
   border: 1px solid var(--line);
@@ -115,7 +110,7 @@
   display: grid;
   grid-template: auto auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
 }
-.results-toolbar, .reconcile-status-filter, .reconcile-selection, .reconcile-help,
+.results-toolbar, .reconcile-status-filter, .reconcile-help,
 .reconcile-selection__side, .reconcile-selection__side label { display: flex; align-items: center; gap: 8px; }
 .results-toolbar { padding: 6px var(--edge); border-bottom: 1px solid var(--line); background: var(--surface); }
 .reconcile-status-filter { margin-right: auto; gap: 2px; }
@@ -240,7 +235,6 @@ button.diff-file:hover { background: var(--row-hover); }
 .diff-row--conflict .diff-track__badge { color: var(--amber); }
 .diff-track__delete { min-height: var(--control); border-radius: 4px; color: var(--muted); padding: 0 4px; }
 .diff-track__delete:hover { color: var(--red); background: var(--red-soft); }
-.reconcile-selection { padding: 6px 12px; border-top: 1px solid var(--line-strong); background: var(--surface-raised); }
 .reconcile-selection__side { min-width: 0; flex: 1; flex-wrap: wrap; gap: 4px; }
 .reconcile-selection__side:last-child { justify-content: flex-end; }
 .reconcile-selection__side label { min-height: var(--control); cursor: pointer; }
@@ -275,7 +269,6 @@ button.diff-file:hover { background: var(--row-hover); }
   .matching-controls { padding-inline: 8px; }
 }
 @media (max-height: 580px) {
-  .workspace:is(.workspace--reconcile, .workspace--duplicates):has(> .matching-setup:not([hidden])):not(:has(.reconcile-results, .duplicates-results)) { padding-top: 16px; }
   .reconcile-help { padding-block: 3px; }
 }
 
@@ -308,7 +301,7 @@ button.diff-file:hover { background: var(--row-hover); }
 }
 .duplicate-summary, .duplicate-summary > div, .duplicate-summary label, .duplicate-selection__rule,
 .duplicate-selection__rule-choice, .duplicate-group__content header, .duplicate-group__content header > div,
-.duplicate-paths__actions, .duplicate-selection__footer, .duplicate-selection__actions,
+.duplicate-paths__actions, .duplicate-selection__actions,
 .duplicate-pagination, .duplicate-paths__sidecars {
   display: flex;
   align-items: center;
@@ -428,7 +421,6 @@ button.diff-file:hover { background: var(--row-hover); }
 .warning-details { flex: none; max-height: 25dvh; overflow: auto; }
 .warning-details > summary { display: flex; gap: 6px; align-items: center; min-height: var(--control); padding-inline: 12px; color: var(--amber); }
 :is(.warning-details, .duplicate-trash-failures) .paginated-list > div { padding: 6px 12px; display: grid; gap: 4px; border-top: 1px solid var(--line); }
-.duplicate-selection__footer { flex: none; padding: 8px 16px; border-top: 1px solid var(--line-strong); background: var(--surface-raised); }
 .duplicate-selection__footer > div:first-child { display: grid; gap: 2px; }
 .duplicate-selection__footer span { font-size: var(--caption); color: var(--muted); }
 .duplicate-selection__actions { margin-left: auto; }

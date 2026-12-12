@@ -154,6 +154,26 @@ test('deleting a focused card restores keyboard navigation to the next photo', a
   expect(document.activeElement?.textContent).toContain('B.JPG');
 });
 
+test('清理末项后在列表提交时聚焦前一张，不依赖下一帧的调度时机', async () => {
+  vi.mocked(window.photography.executeBrowserTrash).mockResolvedValueOnce({
+    removedPaths: [files[2].path], failures: [], listing: { ...listing, files: files.slice(0, 2) },
+  });
+  await render();
+  const card = document.querySelectorAll<HTMLButtonElement>('.media-card')[2];
+  await act(async () => { card.click(); card.focus(); });
+  await key(card, 'Delete');
+  // A frame requested in the IPC continuation may run before the dialog
+  // has left the DOM. Focus restoration must be tied to the React commit.
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+  await click(button('移入回收站'));
+  frame.mockRestore();
+  expect(document.querySelector('.browser-trash-dialog')).toBeNull();
+  expect(document.activeElement).toBe(document.querySelector('.media-card.is-selected'));
+  expect(document.activeElement?.textContent).toContain('B.JPG');
+  await key(document.activeElement as HTMLElement, 'ArrowLeft');
+  expect(document.activeElement?.textContent).toContain('A.JPG');
+});
+
 
 const cards = () => [...document.querySelectorAll<HTMLButtonElement>('.media-card')];
 const checked = () => cards().filter(card => card.getAttribute('aria-pressed') === 'true').map(card => card.querySelector('strong')?.textContent);

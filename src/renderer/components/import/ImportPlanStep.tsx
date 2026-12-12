@@ -1,18 +1,16 @@
 import {
-  AlertTriangle,
   ArrowLeft,
-  ChevronDown,
   CircleAlert,
   Copy,
   ShieldCheck,
 } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import type { ImportPlan, ImportPlanEntry } from '../../../shared/contracts';
+import type { ImportPlan, ImportPlanEntry, ImportSourceFile } from '../../../shared/contracts';
 import { formatBytes } from '../../lib/format';
 import { CopyRoute } from './CopyRoute';
 import { Button, Notice } from '../Ui';
-import { ContinuousList } from '../ContinuousList';
-import { MappingDetails, PlanEntries } from '../PlanEntries';
+import { PlanColumns, PlanFolders, PlanReview, TransferLine, usePlanPreview } from '../PlanReview';
+import { PlanEntries } from '../PlanEntries';
 import { ConfirmationHeading, ConfirmationHint, ConfirmationModal } from '../ConfirmationModal';
 
 type PlanFilter = 'all' | Exclude<ImportPlanEntry['action'], 'blocked'> | 'blocking';
@@ -83,15 +81,29 @@ function FinalCopyDialog({
 
 export function ImportPlanStep({
   plan,
+  filesById,
   route = <CopyRoute source={plan.sourceRoot} destination={plan.destinationRoot} />,
   onBack,
   onExecute,
 }: {
   plan: ImportPlan;
   onBack: () => void;
+  filesById?: ReadonlyMap<string, ImportSourceFile>;
   route?: React.ReactNode;
   onExecute: () => void;
 }) {
+  const preview = usePlanPreview<ImportPlanEntry>({
+    sourceRoot: plan.sourceRoot,
+    destinationRoot: plan.destinationRoot,
+    sourceFile: entry => {
+      const file = filesById?.get(entry.fileId);
+      if (!file || entry.source !== file.path || entry.action === 'blocked') return null;
+      return file.kind === 'image' || file.kind === 'raw' || file.kind === 'video' ? file : null;
+    },
+    destinationLabel: entry => entry.action === 'copy' ? '拟复制到' : actionCopy[entry.action].label,
+  });
+  const issues = useMemo(() => [...plan.issues].sort((a, b) =>
+    Number(b.severity === 'blocking') - Number(a.severity === 'blocking')), [plan.issues]);
   const [filter, setFilter] = useState<PlanFilter>('all');
   const [confirming, setConfirming] = useState(false);
   const folderFor = useCallback((entry: ImportPlanEntry) => {
@@ -115,54 +127,50 @@ export function ImportPlanStep({
   const verification = plan.verification === 'sha256' ? 'SHA-256 完整校验' : '写入与大小校验';
 
   return (
-    <section className="import-plan" aria-label="检查复制计划">
+    <section className="import-plan plan-stage" aria-label="检查复制计划">
       {route}
-      <div className="import-plan__body">
-        <aside className="import-plan__summary" aria-label="计划统计">
-          <header>
-            <h2>复制计划</h2>
-            <strong>{summary.copy} 个文件</strong>
-            <span>实际复制 {formatBytes(summary.copyBytes)}</span>
-          </header>
-          <div className="import-plan__filters" role="group" aria-label="筛选计划条目">
+      <PlanReview operation="copy" count={summary.copy} bytes={summary.copyBytes} blocking={blocking} issues={issues}
+        stats={[['已选', summary.selected], ['相同跳过', summary.skipped], ['新建目录', plan.foldersToCreate.length], ['阻止项', summary.blocking]]}
+        policy={<>
+          <section className="plan-policy">
+            <h3><ShieldCheck size={16} />复制前核对</h3>
+            <p>来源只读，保留相对路径。不会覆盖已有文件。</p>
+            <dl>
+              <div><dt>已选体积</dt><dd>{formatBytes(summary.selectedBytes)}</dd></div>
+              <div><dt>来源文件夹</dt><dd>{summary.sourceFolders}</dd></div>
+              <div><dt>新副本校验</dt><dd>{verification}</dd></div>
+            </dl>
+            <p>{plan.verification === 'sha256'
+              ? '发布前重读并比较来源与副本，相同跳过项不计入新副本校验。'
+              : '核对写入和大小。回到挑选页可改用 SHA-256 完整校验。'}</p>
+          </section>
+          <PlanFolders root={plan.destinationRoot} folders={plan.foldersToCreate} label="复制新建目录" expanded={!issues.length} />
+        </>}>
+        <nav className="plan-navigation" aria-label="计划内容定位">
+          <div className="plan-purpose-summary import-plan__filters" role="group" aria-label="筛选计划条目">
             {filters.map(item => (
-              <button key={item.id} aria-label={item.label} aria-description={`${counts[item.id]} 个文件`}
+              <button type="button" key={item.id} aria-label={item.label} aria-description={`${counts[item.id]} 个文件`}
                 className={counts[item.id] && (item.id === 'conflict' || item.id === 'blocking') ? 'is-risk' : undefined}
                 aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
                 {item.label}<strong>{counts[item.id]}</strong>
               </button>
             ))}
           </div>
-          <dl className="import-plan__facts">
-            <div><dt>已选体积</dt><dd>{formatBytes(summary.selectedBytes)}</dd></div>
-            <div><dt>来源文件夹</dt><dd>{summary.sourceFolders}</dd></div>
-            <div><dt>创建目录</dt><dd>{plan.foldersToCreate.length}</dd></div>
-            <div><dt>阻止项</dt><dd>{summary.blocking}</dd></div>
-          </dl>
-          <div className="import-plan__verification">
-            <strong><ShieldCheck size={16} />{verification}</strong>
-            <p>{plan.verification === 'sha256'
-              ? '发布前重新读取来源与副本，比较完整内容。相同跳过项不计入新副本校验。'
-              : '确认副本写入成功且大小一致。返回挑选可改用 SHA-256。'}</p>
-          </div>
-        </aside>
-        <section className="import-plan__review" aria-label="逐项核对复制位置">
-          {plan.issues.length > 0 && <ContinuousList items={plan.issues} label="复制计划问题"
-            estimate={84} className="import-plan__issues" itemKey={issue => issue.id}>
-            {issue => <Notice tone={issue.severity === 'blocking' ? 'danger' : 'warning'}
-              title={issue.severity === 'blocking' ? '这项问题会阻止复制' : '计划注意事项'}>
-              {issue.message}{issue.path && <code>{issue.path}</code>}
-            </Notice>}
-          </ContinuousList>}
-          <PlanEntries key={filter} entries={visibleEntries} estimate={38} folderFor={folderFor}
-            label="复制计划明细" className="import-plan__sheet" empty="这个筛选下没有计划条目。"
-            heading={<div className="import-plan__heading">
-              <span>来源文件</span><span>大小</span><span>计划动作</span><span>目标位置 · 相对于批次目录</span>
-            </div>}>
-            {(entry, expanded) => <CopyLine entry={entry} expanded={expanded} />}
-          </PlanEntries>
-        </section>
-      </div>
+        </nav>
+        <PlanEntries key={filter} entries={visibleEntries} estimate={54} folderFor={folderFor}
+          label="复制计划明细" className="plan-scroll import-plan__sheet" empty="这个筛选下没有计划条目。"
+          heading={<PlanColumns copy />}>
+          {(entry, expanded, reviewEntries) => {
+            const copy = actionCopy[entry.action];
+            return <TransferLine item={entry} sourceRoot={plan.sourceRoot} destinationRoot={plan.destinationRoot}
+              expanded={expanded} className={`import-plan-entry import-plan-entry--${entry.action}`}
+              action={copy.label} reason={copy.explanation} thumbnail={preview.thumbnail(entry, reviewEntries)}>
+              <div><dt>动作依据</dt><dd>{copy.explanation}</dd></div>
+            </TransferLine>;
+          }}
+        </PlanEntries>
+      </PlanReview>
+      {preview.dialog}
       <footer className="import-plan__actions stage-actions">
         <Button tone="quiet" onClick={onBack} title="返回会废弃这份计划，保留挑选"><ArrowLeft size={17} />返回挑选</Button>
         <div className="stage-actions__scope">
@@ -187,27 +195,5 @@ export function ImportPlanStep({
         />
       ) : null}
     </section>
-  );
-}
-
-function CopyLine({ entry, expanded }: { entry: ImportPlanEntry; expanded: Set<string> }) {
-  const copy = actionCopy[entry.action];
-  const name = entry.relativePath.split('/').at(-1);
-  const blocked = entry.action === 'blocked' || entry.action === 'conflict';
-  return (
-    <MappingDetails id={entry.id} expanded={expanded} className={`import-plan-entry import-plan-entry--${entry.action}`} summary={
-      <summary title={`${entry.source} → ${entry.target}\n${copy.explanation}`}>
-        <strong className="end-ellipsis"><bdi dir="ltr">{name}</bdi></strong>
-        <span>{formatBytes(entry.identity.size)}</span>
-        <span className="copy-action">{blocked && <AlertTriangle size={15} />}{copy.label}</span>
-        <code className="end-ellipsis"><bdi dir="ltr">{entry.relativePath}</bdi></code>
-        <ChevronDown size={15} aria-hidden="true" />
-      </summary>}>
-        <p>{copy.explanation}</p>
-        <dl>
-          <div><dt>只读来源</dt><dd><code>{entry.source}</code></dd></div>
-          <div><dt>目标路径</dt><dd><code>{entry.target}</code></dd></div>
-        </dl>
-    </MappingDetails>
   );
 }

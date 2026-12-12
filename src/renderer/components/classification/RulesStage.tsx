@@ -1,7 +1,8 @@
-import { ArrowLeft, ArrowRight, Folder, FolderOpen, FolderPlus, FolderTree, Plus, Settings2, Trash2 } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { ArrowLeft, ArrowRight, Folder, FolderPlus, FolderTree, Plus, Settings2, Trash2 } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { ClassificationPurpose, ClassificationPurposeConfig, ClassificationRule, ExtensionCount, TimeLapseGroup } from '../../../shared/contracts';
 import { suggestClassificationRules, validateClassificationFolder } from '../../../shared/classification-rules';
+import { DirectorySketch, type Destination } from './DirectorySketch';
 import { Button, IconButton } from '../Ui';
 
 export interface ScopeSummary {
@@ -21,65 +22,6 @@ interface Props {
   onKeepEmpty: (value: boolean) => void;
   onBack: () => void;
   onCheck: () => void;
-}
-
-interface Destination {
-  path: string;
-  count: number;
-  detail: string;
-  kind: ClassificationPurpose;
-  ruleId?: string;
-}
-
-/** Computed from the draft only. The main process determines the actual paths
- * and checks collisions when the user asks to prepare a plan. */
-function DirectorySketch({ root, destinations, onEdit }: {
-  root: string;
-  destinations: Destination[];
-  onEdit: (id: string) => void;
-}) {
-  const folders = useMemo(() => {
-    const result = new Map<string, { name: string; level: number; entries: Destination[] }>();
-    for (const item of destinations) {
-      const parts = item.path.split('/');
-      let path = '';
-      parts.forEach((name, level) => {
-        path = path ? path + '/' + name : name;
-        const branch = result.get(path) ?? { name, level, entries: [] };
-        if (level === parts.length - 1) branch.entries.push(item);
-        result.set(path, branch);
-      });
-    }
-    // Sort complete path segments so Photo and Photo/JPG stay adjacent
-    // even when another root is called Photo-2.
-    return [...result].sort(([a], [b]) => {
-      const left = a.split('/'), right = b.split('/');
-      for (let i = 0; i < Math.min(left.length, right.length); i++) {
-        if (left[i] !== right[i]) return left[i].localeCompare(right[i], 'zh-CN', { numeric: true })
-          || (left[i] < right[i] ? -1 : 1);
-      }
-      return left.length - right.length;
-    });
-  }, [destinations]);
-
-  return <div className="directory-sketch">
-    <div className="directory-sketch__root"><FolderOpen size={16} />
-      <strong title={root} className="end-ellipsis"><bdi dir="ltr">{root.split('/').at(-1) || '/'}</bdi></strong>
-    </div>
-    {folders.length ? <ul>{folders.map(([path, folder]) =>
-      <li key={path} style={{ marginLeft: Math.min(folder.level, 5) * 14 }}>
-        <div className="directory-sketch__name" title={path}>
-          <Folder size={15} /><code>{folder.level > 5 ? path : folder.name}</code>
-          {folder.entries.length > 0 && <strong>{folder.entries.reduce((sum, item) => sum + item.count, 0)}</strong>}
-        </div>
-        {folder.entries.map((item, index) => item.ruleId
-          ? <button key={item.ruleId} type="button" aria-label={`编辑 ${path} 的 ${item.detail} 规则`}
-            title={`定位到规则 · ${path}`} onClick={() => onEdit(item.ruleId!)}>
-            {item.detail}<ArrowLeft size={14} aria-hidden="true" />
-          </button>
-          : <small key={index} className={`purpose-badge--${item.kind}`}>{item.detail}</small>)}
-      </li>)}</ul> : <p>分配后缀后，可在这里预览目录层级。</p>}
-  </div>;
 }
 
 export function RulesStage({ root, summary, config, groups, rules, defaults, setRules, keepEmpty, onKeepEmpty, onBack, onCheck }: Props) {
@@ -153,7 +95,7 @@ export function RulesStage({ root, summary, config, groups, rules, defaults, set
         </header>
         <div ref={list} className="classification-rules-scroll">
           <div className="classification-rule-scope">
-            <p>每个后缀只能指定一个目录。路径从素材目录开始，用 / 分隔层级。</p>
+            <p>每种格式指定一个目标。用 / 分隔子目录。</p>
             {notice && <p role="status">{notice}</p>}
             <div className="unassigned-extensions">
               {unassigned.length ? <>
@@ -215,7 +157,7 @@ export function RulesStage({ root, summary, config, groups, rules, defaults, set
         <header><FolderTree size={17} /><h3>目录预览</h3><small>主体数</small></header>
         <DirectorySketch root={root} destinations={destinations} onEdit={focusRule} />
         <p>规则只处理普通素材。延时组归入 <code>{config.timeLapseTarget}</code>，代理归入 <code>{config.proxyTarget}</code>。</p>
-        <p>这里显示规则对应的目录。具体文件、附属关系和同名冲突在下一步核对。</p>
+        <p>点击目标可定位规则。下一步核对文件、附属关系和冲突。</p>
         <label className="classification-cleanup-option">
           <input type="checkbox" checked={keepEmpty} onChange={event => onKeepEmpty(event.target.checked)} />
           <span><strong>归类后保留空的来源文件夹</strong><small>取消后，仅清理本次勾选且已为空的来源目录。撤销会恢复目录结构。</small></span>

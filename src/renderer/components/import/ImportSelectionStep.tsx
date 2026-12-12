@@ -1,14 +1,21 @@
-import { Folder, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
+import { BrowserPanelDivider } from '../BrowserPanelDivider';
+import { FilePreviewDialog } from '../FilePreviewDialog';
+import { mediaKind, MediaKindFilter, type KindFilter } from '../MediaKindFilter';
+import { MediaPanelTools, MediaViewSwitch, ThumbnailSize, useFolderNavigation, type MediaView } from '../MediaTools';
+import { SelectionInspector, SelectionLoupe, useSelectionViewer } from '../SelectionViewer';
+import { PathDetails } from '../PathDetails';
+import { VideoDuration } from './VideoDuration';
+import type { useBrowserPanels } from '../../lib/use-browser-panels';
 import {
+  memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
-  type Dispatch,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type SetStateAction,
 } from 'react';
 import type {
   ExtensionCount,
@@ -24,13 +31,12 @@ import {
   setSelected,
   type SelectionState,
 } from '../../lib/import-selection';
-import { buildGalleryRows } from '../../lib/import-gallery';
+import { galleryFiles } from '../../lib/import-gallery';
 import { formatBytes } from '../../lib/format';
 import { Button, Notice } from '../Ui';
-import { FileLocator, type FileLocation } from '../FileLocator';
+import { FileLocator } from '../FileLocator';
 import { ContinuousList } from '../ContinuousList';
 import { CopyRoute } from './CopyRoute';
-import { ImportPreview } from './ImportPreview';
 import { VirtualFolderGallery } from './VirtualFolderGallery';
 
 function TriStateCheckbox({
@@ -57,11 +63,12 @@ function TriStateCheckbox({
   );
 }
 
-function FolderBranch({
+const FolderBranch = memo(function Branch({
   folder,
   index,
   selected,
   depth,
+  active,
   onSelectionChange,
   onNavigate,
 }: {
@@ -69,34 +76,42 @@ function FolderBranch({
   index: ReturnType<typeof createImportSelectionIndex>;
   selected: ReadonlySet<string>;
   depth: number;
+  active: string;
   onSelectionChange: (ids: readonly string[], checked: boolean) => void;
   onNavigate: (folderId: string) => void;
 }) {
+  const [expanded, setExpanded] = useState(true);
   const ids = index.byFolderSubtree.get(folder.id) ?? [];
   const state = selectionState(selected, ids);
   return (
     <li>
-      <div className={`import-folder-node is-${state}`} style={{ paddingInlineStart: `min(${10 + depth * 12}px, 30%)` }}>
+      <div className={`import-folder-node is-${state}`} style={{ paddingInlineStart: `min(${2 + depth * 12}px, 30%)` }}>
+        {folder.children.length ? <button type="button" className="source-folder-toggle"
+          aria-label={`${expanded ? '收起' : '展开'} ${folder.name} 的子目录`} aria-expanded={expanded}
+          onClick={() => setExpanded(open => !open)}>
+          {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        </button> : <span className="import-folder-spacer" />}
         <TriStateCheckbox
           state={state}
           label={`选择文件夹 ${folder.name}`}
           onChange={(checked) => onSelectionChange(ids, checked)}
         />
-        <button type="button" title={folder.path} onClick={() => onNavigate(folder.id)}>
-          <Folder size={14} />
+        <button type="button" className="import-folder-open" data-folder-open aria-pressed={folder.id === active}
+          title={folder.path} onClick={() => onNavigate(folder.id)}>
+          {folder.id === active ? <FolderOpen size={15} /> : <Folder size={15} />}
           <span>{folder.name}</span>
           <small>{folder.directFileIds.length} / {folder.totalFileCount}</small>
         </button>
       </div>
       {folder.children.length > 0 ? (
-        <ul>
+        <ul hidden={!expanded}>
           {folder.children.map((child) => (
-            <FolderBranch
+            <Branch
               key={child.id}
               folder={child}
               index={index}
               selected={selected}
-              depth={depth + 1}
+              depth={depth + 1} active={active}
               onSelectionChange={onSelectionChange}
               onNavigate={onNavigate}
             />
@@ -105,7 +120,7 @@ function FolderBranch({
       ) : null}
     </li>
   );
-}
+});
 
 export function ImportSelectionStep({
   sourceRoot,
@@ -117,8 +132,7 @@ export function ImportSelectionStep({
   extensions,
   issues,
   selected,
-  treeWidth,
-  onTreeWidthChange,
+  panels, mode, setMode, density, setDensity,
   onSelectedChange,
 }: {
   route?: ReactNode;
@@ -130,39 +144,19 @@ export function ImportSelectionStep({
   extensions: readonly ExtensionCount[];
   issues: readonly ImportIssue[];
   selected: ReadonlySet<string>;
-  treeWidth: number;
-  onTreeWidthChange: Dispatch<SetStateAction<number>>;
+  panels: ReturnType<typeof useBrowserPanels>;
+  mode: MediaView;
+  setMode: (mode: MediaView) => void;
+  density: number;
+  setDensity: (density: number) => void;
   onSelectedChange: (selected: Set<string>) => void;
 }) {
-  const [location, setLocation] = useState<FileLocation | null>(null);
   const [folderNavigation, setFolderNavigation] = useState({ id: '', activation: 0 });
-  const [showTree, setShowTree] = useState(true);
-  const hasBlockingIssue = issues.some((issue) => issue.severity === 'blocking');
+  const navigateFolders = useFolderNavigation();
+  const [kind, setKind] = useState<KindFilter>('all');
+  const hasBlockingIssue = issues.some(issue => issue.severity === 'blocking');
   const rangeAnchor = useRef<string | null>(null);
-  const [previewFileId, setPreviewFileId] = useState<string | null>(null);
-  const [bodyWidth, setBodyWidth] = useState(537);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-  const draggingTreeRef = useRef(false);
-  const maxTreeWidth = () => Math.max(160, bodyWidth - 327);
-  useEffect(() => {
-    const body = bodyRef.current;
-    if (!body) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry?.contentRect.width ?? body.clientWidth;
-      if (width <= 0) return;
-      setBodyWidth(width);
-      onTreeWidthChange((current) => Math.min(current, Math.max(160, width - 327)));
-    });
-    observer.observe(body);
-    return () => observer.disconnect();
-  }, [onTreeWidthChange]);
-  const setClampedTreeWidth = (width: number) => {
-    onTreeWidthChange(Math.round(Math.min(maxTreeWidth(), Math.max(160, width))));
-  };
-  const handleTreePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!draggingTreeRef.current || !bodyRef.current) return;
-    setClampedTreeWidth(event.clientX - bodyRef.current.getBoundingClientRect().left);
-  };
+  const { layoutRef, tree, inspector, showFolders, showInspector } = panels;
   const rootFolder = useMemo<ImportSourceFolderNode>(() => {
     const directFileIds = [...filesById.values()]
       .filter((file) => file.folderRelativePath === '')
@@ -189,20 +183,27 @@ export function ImportSelectionStep({
     () => selectionSummary(selected, index.filesById),
     [index.filesById, selected],
   );
-  const orderedFileIds = useMemo(
-    () => buildGalleryRows(projection, 1).flatMap((row) =>
-      row.kind === 'file-row' ? row.files.map((file) => file.id) : []
-    ),
-    [projection],
-  );
-  const paths = useMemo(() => orderedFileIds.map(id => {
-    const file = filesById.get(id)!;
-    return file.folderRelativePath ? `${file.folderRelativePath}/${file.name}` : file.name;
-  }), [orderedFileIds, filesById]);
-  const changeMany = (ids: readonly string[], checked: boolean) => {
+  const files = useMemo(() => galleryFiles(projection), [projection]);
+  const visible = useMemo(() => kind === 'all' ? files : files.filter(file => mediaKind(file) === kind), [files, kind]);
+  const visibleIds = useMemo(() => kind === 'all' ? undefined : new Set(visible.map(file => file.id)), [kind, visible]);
+  const hidden = useMemo(() => visibleIds ? [...selected].filter(id => !visibleIds.has(id)).length : 0, [selected, visibleIds]);
+  const orderedFileIds = useMemo(() => visible.map(file => file.id), [visible]);
+  const paths = useMemo(() => visible.map(file => file.relativePath), [visible]);
+  const viewer = useSelectionViewer(visible, { mode, enabled: true, showInspector, scope: files });
+  const { file, target, dialog, location, locate, setCursor } = viewer;
+  const navigateFolder = useCallback((id: string) => {
+    const subtree = index.byFolderSubtree.get(id) ?? [];
+    const key = subtree.find(item => !visibleIds || visibleIds.has(item));
+    if (!key && subtree.length) setKind('all');
+    const first = filesById.get(key ?? subtree[0]);
+    if (first) setCursor(first.path);
+    locate(null);
+    setFolderNavigation(current => ({ id, activation: current.activation + 1 }));
+  }, [filesById, index, locate, setCursor, visibleIds]);
+  const changeMany = useCallback((ids: readonly string[], checked: boolean) => {
     rangeAnchor.current = null;
     onSelectedChange(setSelected(selected, ids, checked));
-  };
+  }, [onSelectedChange, selected]);
   const changeFile = (id: string, checked: boolean, shift: boolean) => {
     if (shift && rangeAnchor.current !== null) {
       const start = orderedFileIds.indexOf(rangeAnchor.current);
@@ -219,39 +220,10 @@ export function ImportSelectionStep({
 
   return (
     <section className="import-selection" aria-label="选择要复制的素材">
-      <div className="import-selection-toolbar">
-        <Button tone="quiet" aria-expanded={showTree} aria-controls="import-folder-tree" onClick={() => setShowTree(!showTree)}>
-          {showTree ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-          {showTree ? '收起文件夹' : '展开文件夹'}
-        </Button>
-        {route}
-        <span className="import-selection-count">{folders.length} 个顶层目录 · {extensions.length} 种格式 · 共 {filesById.size} 个文件</span>
-        <Button tone="quiet" disabled={summary.files === filesById.size} onClick={() => changeMany(orderedFileIds, true)}>全选来源</Button>
-        <Button tone="quiet" disabled={!summary.files} onClick={() => changeMany(orderedFileIds, false)}>清空选择</Button>
-      </div>
-
-      <div className="import-extension-strip" role="group" aria-label="按实际格式选择">
-        <span className="eyebrow">按格式挑选</span>
-        <div className="import-extension-options">
-          {extensions.map((item) => {
-            const ids = index.byExtension.get(item.extension) ?? [];
-            const state = selectionState(selected, ids);
-            return (
-              <label key={item.extension} className={`import-extension-chip is-${state}`}>
-                <TriStateCheckbox
-                  state={state}
-                  label={`选择格式 ${item.extension}（${item.count} 个文件）`}
-                  onChange={(checked) => changeMany(ids, checked)}
-                />
-                <strong>{item.extension}</strong>
-                <span>{item.count}</span>
-              </label>
-            );
-          })}
-        </div>
-        {paths.length > 0 && <FileLocator label="定位来源文件或相对路径" names={paths} onLocate={setLocation} />}
-      </div>
-
+      <header className="import-selection-toolbar">
+        {route ?? <span>选择要复制的素材</span>}
+        <MediaPanelTools workspace="import" panels={panels} />
+      </header>
       {issues.length > 0 ? (
         <Notice tone={hasBlockingIssue ? 'danger' : 'warning'}>
           <details className="import-scan-issues">
@@ -266,79 +238,87 @@ export function ImportSelectionStep({
         </Notice>
       ) : null}
 
-      <div
-        ref={bodyRef}
-        className={`import-selection__body${showTree ? '' : ' is-tree-hidden'}`}
-        style={{ '--import-tree-width': `${treeWidth}px` } as CSSProperties}
-      >
-        <aside id="import-folder-tree" className="import-folder-tree" aria-label="来源文件夹">
-          <header><strong>来源文件夹</strong><span>本层 / 全部</span></header>
-          <ul>
-            <FolderBranch
-              folder={rootFolder}
-              index={index}
-              selected={selected}
-              depth={0}
-              onSelectionChange={changeMany}
-              onNavigate={(id) => setFolderNavigation((current) => ({
-                id,
-                activation: current.activation + 1,
-              }))}
-            />
+      <div ref={layoutRef} tabIndex={-1}
+        className={`browser-layout import-selection__body${showFolders ? '' : ' browser-layout--no-folders'}${showInspector ? '' : ' browser-layout--no-inspector'}`}
+        style={{ '--browser-tree-width': `${tree.width}px`, '--browser-inspector-width': `${inspector.width}px` } as CSSProperties}>
+        <aside id="import-folder-tree" className="folder-rail import-folder-tree" aria-label="来源文件夹">
+          <header className="folder-rail__toolbar">
+            <strong>来源目录</strong>
+            <Button tone="quiet" aria-label="全选来源" title="勾选全部来源文件" disabled={summary.files === filesById.size}
+              onClick={() => changeMany(projection.orderedFileIds, true)}>全选<span className="visually-hidden">来源</span></Button>
+            <Button tone="quiet" aria-label="清空选择" title="清空全部勾选" disabled={!summary.files} onClick={() => changeMany(projection.orderedFileIds, false)}>
+              清空<span className="visually-hidden">选择</span>
+            </Button>
+          </header>
+          <div className="source-selection__columns"><span>{folders.length} 个顶层目录</span><span>本层 / 全部</span></div>
+          <ul className="import-folders" onKeyDown={navigateFolders}>
+            <FolderBranch folder={rootFolder} index={index} selected={selected} depth={0}
+              active={target?.folderRelativePath ?? folderNavigation.id}
+              onSelectionChange={changeMany} onNavigate={navigateFolder} />
           </ul>
+          <div className="import-extension-strip" role="group" aria-label="按实际格式选择">
+            <h2>按格式勾选 <small>{extensions.length} 种</small></h2>
+            <div className="import-extension-options">
+              {extensions.map((item) => {
+                const ids = index.byExtension.get(item.extension) ?? [];
+                const state = selectionState(selected, ids);
+                return (
+                  <label key={item.extension} className={`import-extension-chip is-${state}`}>
+                    <TriStateCheckbox
+                      state={state}
+                      label={`选择格式 ${item.extension}（${item.count} 个文件）`}
+                      onChange={(checked) => changeMany(ids, checked)}
+                    />
+                    <strong>{item.extension}</strong>
+                    <span>{item.count}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
         </aside>
-
-        <div
-          className="import-folder-resizer"
-          role="separator"
-          aria-label="调整文件树宽度"
-          title="拖动调整文件树宽度"
-          aria-orientation="vertical"
-          aria-controls="import-folder-tree"
-          aria-valuemin={160}
-          aria-valuemax={maxTreeWidth()}
-          aria-valuenow={treeWidth}
-          tabIndex={0}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            draggingTreeRef.current = true;
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={handleTreePointerMove}
-          onPointerUp={(event) => {
-            draggingTreeRef.current = false;
-            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId);
-            }
-          }}
-          onPointerCancel={() => { draggingTreeRef.current = false; }}
-          onLostPointerCapture={() => { draggingTreeRef.current = false; }}
-          onDoubleClick={() => setClampedTreeWidth(210)}
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
-            if (event.key === 'ArrowLeft') setClampedTreeWidth(treeWidth - 20);
-            else if (event.key === 'ArrowRight') setClampedTreeWidth(treeWidth + 20);
-            else if (event.key === 'Home') setClampedTreeWidth(160);
-            else if (event.key === 'End') setClampedTreeWidth(maxTreeWidth());
-            else return;
-            event.preventDefault();
-          }}
-        />
-
-        {!filesById.size ? <div className="inline-empty">没有可挑选的文件，请检查素材来源与隐藏项目设置。</div> : <VirtualFolderGallery
-          projection={projection}
-          selected={selected}
-          previewOpen={previewFileId !== null}
-          location={location}
-          locatedId={location ? orderedFileIds[location.index] : undefined}
-          focusedFolderId={folderNavigation.id}
-          folderNavigationActivation={folderNavigation.activation}
-          onFileSelectionChange={changeFile}
-          onOpenPreview={setPreviewFileId}
-        />}
+        <BrowserPanelDivider side="left" controls="import-folder-tree" {...tree} />
+        <section className="media-grid-wrap import-media" aria-label="来源素材">
+          <header className="media-grid-heading subject-heading">
+            <h2>来源素材</h2>
+            {files.length > 0 && <div className="subject-tools">
+              <MediaKindFilter label="按类型查看来源" files={files} value={kind} onChange={value => {
+                setKind(value);
+                locate(null);
+              }} />
+              <FileLocator label="定位来源文件或相对路径" names={paths} onLocate={locate} />
+            </div>}
+          </header>
+          {!filesById.size ? <div className="inline-empty">没有可挑选的文件，请检查素材来源与隐藏项目设置。</div>
+            : !visible.length ? <div className="inline-empty">来源没有匹配的素材<Button onClick={() => setKind('all')}>显示全部类型</Button></div>
+            : viewer.single && file ? <SelectionLoupe viewer={viewer} checked={selected.has(file.id)}
+                onCheck={extend => changeFile(file.id, !selected.has(file.id), extend)} />
+            : <VirtualFolderGallery projection={projection} density={density} list={mode === 'list'} visibleIds={visibleIds}
+                currentId={target?.id} onActivate={item => setCursor(item.path)}
+                selected={selected} previewOpen={Boolean(dialog)} location={location}
+                locatedId={location ? orderedFileIds[location.index] : undefined}
+                focusedFolderId={folderNavigation.id} folderNavigationActivation={folderNavigation.activation}
+                onFileSelectionChange={changeFile} onOpenPreview={id => viewer.open(filesById.get(id)!.path)} />}
+          {!!files.length && <div className="subject-selection">
+            <MediaViewSwitch label="导入浏览视图" mode={mode} onChange={setMode} />
+            <span className="import-selection-count">共 {files.length} 个文件{visibleIds && ` · 显示 ${visible.length}`}{hidden > 0 && <em>（含筛选外勾选 {hidden}）</em>}</span>
+            {visibleIds && <Button tone="quiet" disabled={!visible.length} onClick={() => changeMany(orderedFileIds, true)}>全选当前结果</Button>}
+            {mode === 'grid' && <ThumbnailSize value={density} onChange={setDensity} />}
+          </div>}
+        </section>
+        {showInspector && <BrowserPanelDivider side="right" controls="import-inspector" {...inspector} />}
+        <SelectionInspector id="import-inspector" viewer={viewer}>
+          {file && <dl className="subject-facts">
+            <div><dt>来源位置</dt><dd><PathDetails label="来源文件" path={file.path} display={file.relativePath} /></dd></div>
+            <div><dt>复制到</dt><dd><PathDetails label="拟复制目录"
+              path={file.folderRelativePath ? destinationRoot.replace(/\/$/, '') + '/' + file.folderRelativePath : destinationRoot} /></dd></div>
+            <div><dt>本次挑选</dt><dd className={selected.has(file.id) ? 'is-included' : ''}>{selected.has(file.id) ? '已勾选' : '未勾选'}</dd></div>
+          </dl>}
+          {!file && <div className="inline-empty">暂无可查看的素材</div>}
+        </SelectionInspector>
       </div>
 
-      <footer className="import-selection-summary">
+      <footer className="stage-actions import-selection-summary">
         <div aria-live="polite">
           <strong>已选 {summary.files} 个文件 · {formatBytes(summary.bytes)}</strong>
           <small>{summary.files ? 'Shift 跨目录连选 · 空格勾选 · Enter 预览' : '每份文件独立勾选，同名 RAW、JPG 和附属文件互不联动'}</small>
@@ -346,15 +326,8 @@ export function ImportSelectionStep({
         {children}
       </footer>
 
-      {previewFileId ? (
-        <ImportPreview
-          orderedFileIds={orderedFileIds}
-          filesById={filesById}
-          activeFileId={previewFileId}
-          onActiveFileChange={setPreviewFileId}
-          onClose={() => setPreviewFileId(null)}
-        />
-      ) : null}
+      {dialog && <FilePreviewDialog {...dialog} displayPath={dialog.file.relativePath}
+        details={dialog.file.kind === 'video' ? <VideoDuration path={dialog.file.path} labelled /> : null} />}
     </section>
   );
 }

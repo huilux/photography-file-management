@@ -5,11 +5,11 @@ const minInspector = 252;
 const divider = 6;
 
 /** Remember each requested size separately from the space available in the current window. */
-export function useBrowserPanels(root: string, mounted = true) {
+export function useBrowserPanels(root: string, mounted = true, initial?: { folderTreeWidth?: number; inspectorWidth?: number }) {
   const layoutRef = useRef<HTMLDivElement>(null);
   const [layoutWidth, setLayoutWidth] = useState(0);
-  const [treeSize, setTreeSize] = useState<number>();
-  const [inspectorSize, setInspectorSize] = useState<number>();
+  const [treeSize, setTreeSize] = useState(initial?.folderTreeWidth);
+  const [inspectorSize, setInspectorSize] = useState(initial?.inspectorWidth);
   const [showFolders, setShowFolders] = useState(true);
   const [showInspector, setShowInspector] = useState(true);
   const previous = useRef({ folders: true, inspector: true });
@@ -47,7 +47,7 @@ export function useBrowserPanels(root: string, mounted = true) {
   const maxInspector = Math.max(minInspector, Math.min(480, available - (showFolders ? treeWidth : 0)));
 
   return {
-    layoutRef, showFolders, setShowFolders, showInspector, setShowInspector, togglePanels,
+    treeSize, inspectorSize, layoutRef, showFolders, setShowFolders, showInspector, setShowInspector, togglePanels,
     tree: { width: treeWidth, min: minTree, max: maxTree, onResize: setTreeSize },
     inspector: { width: inspectorWidth, min: minInspector, max: maxInspector, onResize: setInspectorSize },
   };

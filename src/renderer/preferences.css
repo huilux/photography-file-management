@@ -94,22 +94,13 @@
 .proxy-rule-row { display: grid; align-items: center; grid-template-columns: 120px minmax(0, 1fr) auto var(--control); gap: 10px; }
 .proxy-rule-row label { display: flex; gap: 6px; align-items: center; font-size: var(--caption); }
 .purpose-settings .extension-checks--static span { background: var(--surface-soft); padding: 2px 6px; border-radius: 4px; }
-.settings-save-bar {
-  flex: none;
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  padding: 12px var(--gutter);
-  background: var(--surface);
-  border-top: 1px solid var(--line-strong);
-}
+.settings-save-bar { padding-inline: var(--gutter); }
 .settings-save-state { display: grid; flex: 1; gap: 2px; min-width: 0; max-height: 16vh; overflow: auto; overflow-wrap: anywhere; }
 .settings-save-state > span { display: flex; align-items: flex-start; gap: 6px; color: var(--text-soft); }
 .settings-save-state svg { margin-top: 2px; }
 .settings-save-state .is-saved { color: var(--green); }
 .settings-save-state [role=alert] { color: var(--red); }
 .settings-save-bar[data-status=dirty] [role=status] { color: var(--amber); }
-.settings-save-bar .button--primary { min-height: 36px; }
 .settings-card--sidecars .preference-form, .settings-card--keyboard .preference-form { padding-block: 20px; }
 .tag-editor { max-width: 800px; display: grid; gap: 10px; margin-top: 16px; }
 .tag-editor__input, .tag-list, .tag-list > span { display: flex; align-items: center; gap: 8px; }

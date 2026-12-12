@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { BrowserFile } from '../../shared/contracts';
+import type { FileDescriptor } from '../../shared/contracts';
 
 export type KindFilter = 'all' | 'image' | 'raw' | 'video' | 'other';
 export const kindFilters: Array<{ value: KindFilter; label: string }> = [
@@ -7,9 +7,13 @@ export const kindFilters: Array<{ value: KindFilter; label: string }> = [
   { value: 'raw', label: 'RAW' }, { value: 'video', label: '视频' }, { value: 'other', label: '其他' },
 ];
 
-/** Counts refer to the same search results before filtering by kind in both workspaces. */
+export function mediaKind(file: FileDescriptor) {
+  return file.kind === 'sidecar' ? 'other' : file.kind;
+}
+
+/** Count and display the same files, including independently selectable sidecars. */
 export function MediaKindFilter({ files, value, onChange, label = '文件类型', compact, pending }: {
-  files: readonly BrowserFile[];
+  files: readonly FileDescriptor[];
   value: KindFilter;
   onChange: (kind: KindFilter) => void;
   label?: string;
@@ -18,7 +22,7 @@ export function MediaKindFilter({ files, value, onChange, label = '文件类型'
 }) {
   const counts = useMemo(() => {
     const totals = { all: files.length, image: 0, raw: 0, video: 0, other: 0 };
-    for (const file of files) if (file.kind !== 'sidecar') totals[file.kind]++;
+    for (const file of files) totals[mediaKind(file)]++;
     return totals;
   }, [files]);
 

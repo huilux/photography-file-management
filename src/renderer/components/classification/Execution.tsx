@@ -1,10 +1,10 @@
-import { ArrowRight, Check, CircleAlert, CircleCheck, Folder, FolderOpen, RotateCcw, ShieldCheck, Undo2 } from 'lucide-react';
+import { ArrowRight, CircleAlert, CircleCheck, Folder, FolderOpen, RotateCcw, Undo2 } from 'lucide-react';
 import { useEffect, useMemo, useRef } from 'react';
 import type { ClassificationExecutionResult, ClassificationPlan, ClassificationProgress, UndoSummary } from '../../../shared/contracts';
 import { formatBytes, formatDate } from '../../lib/format';
 import { ContinuousList } from '../ContinuousList';
-import { TaskReportAction } from '../TaskReportDialog';
-import { Button, Notice, Spinner } from '../Ui';
+import { BatchOutcome, BatchProgress } from '../BatchStatus';
+import { Button, Notice } from '../Ui';
 
 type Operation = 'classify' | 'undo';
 
@@ -36,17 +36,8 @@ export function ClassificationRunning({ operation, progress, total, finished, st
     : '停止后将回滚本次已完成的移动。';
 
   return <section className="classification-stage classification-progress" aria-label="归类执行状态">
-    <div className="execution-progress">
-      <div className="execution-progress__body">
-        <header>
-          <h2>{undo ? '撤销归类' : '执行归类'}</h2>
-          <span role="status"><Spinner label={label} /></span>
-        </header>
-        <ol className="execution-steps" aria-label="处理阶段">
-          {stages.map((stage, i) => <li key={stage} aria-current={active === i ? 'step' : undefined} data-finished={i < active || undefined}>
-            {i < active && <Check size={14} />}{stage}
-          </li>)}
-        </ol>
+    <BatchProgress title={undo ? '撤销归类' : '执行归类'} status={label} steps={stages} active={active} hint={hint}
+      stop={<Button tone="danger" disabled={finished || stopping || finalizing || rollback} onClick={onStop}>{stopLabel}</Button>}>
         <div className="execution-meter">
           <div><strong>{known ? completed.toLocaleString() : '—'}</strong>
             <span>{total ? ` / ${total.toLocaleString()} 个文件` : '正在核对总数'}</span>
@@ -62,12 +53,7 @@ export function ClassificationRunning({ operation, progress, total, finished, st
           </> : <p>{finished ? '正在核对可撤销的批次及任务报告。' : finalizing ? '正在同步移动记录。' : '正在核对来源和目标目录。'}</p>}
         </div>
         {error && <Notice tone="danger">{error}</Notice>}
-      </div>
-      <footer className="stage-actions">
-        <ShieldCheck size={16} /><span>{hint}</span>
-        <Button tone="danger" disabled={finished || stopping || finalizing || rollback} onClick={onStop}>{stopLabel}</Button>
-      </footer>
-    </div>
+    </BatchProgress>
   </section>;
 }
 
@@ -106,16 +92,12 @@ export function ClassificationResult({ result, operation, root, plan, undo, onUn
   const Icon = success ? CircleCheck : reverted ? RotateCcw : CircleAlert;
   return <section className="classification-stage execution-result" aria-label="归类执行结果">
     <div className="execution-result__scroll">
-      <header className={`execution-outcome${success ? ' is-success' : ''}`}>
-        <Icon aria-hidden="true" size={30} />
-        <div>
-          <h2 ref={heading} tabIndex={-1}>{title}</h2>
-          <p>{success ? `已${undoing ? '移回' : '移动'} ${result.moved} 个文件，恢复日志已安全关闭。`
-            : reverted ? '已开始的移动按原顺序反向处理。本次操作没有替换上一条撤销记录。'
-            : '请先核对文件位置和问题明细，重新检查计划后再继续。'}</p>
-        </div>
-        <TaskReportAction reportId={result?.reportId} reportError={result?.reportError} />
-      </header>
+      <BatchOutcome heading={heading} title={title} icon={<Icon aria-hidden="true" size={30} />} success={success}
+        reportId={result?.reportId} reportError={result?.reportError}>
+        {success ? `已${undoing ? '移回' : '移动'} ${result.moved} 个文件，恢复日志已安全关闭。`
+          : reverted ? '已开始的移动按原顺序反向处理。本次操作没有替换上一条撤销记录。'
+          : '请先核对文件位置和问题明细，重新检查计划后再继续。'}
+      </BatchOutcome>
       {result?.message && result.message !== title && <p className="execution-message">{result.message}</p>}
       <div className="outcome-layout">
         <div className="outcome-contents">

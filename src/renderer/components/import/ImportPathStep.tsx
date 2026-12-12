@@ -2,7 +2,7 @@ import { ArrowRight, Eye, EyeOff, HardDriveDownload, RefreshCw, ScanSearch, Squa
 import { useState } from 'react';
 import type { AppPreferences } from '../../../shared/contracts';
 import { errorMessage } from '../../lib/format';
-import { Button, Notice, PathPicker, Spinner } from '../Ui';
+import { Button, Notice, PathPicker, Spinner, WorkspaceHeading } from '../Ui';
 
 export function ImportPathStep({
   tools,
@@ -63,20 +63,16 @@ export function ImportPathStep({
   return (
     <section className={`import-path-step import-path-step--${phase}`} aria-label="导入路径与扫描范围">
       {phase === 'paths' ? (
-        <header className="import-path-step__intro">
-          <HardDriveDownload size={24} aria-hidden="true" />
-          <div>
-            <h2>从存储卡或文件夹复制素材</h2>
-            <p>扫描后逐份挑选素材，保留来源的相对路径。已有文件不会被覆盖。</p>
-          </div>
-        </header>
+        <WorkspaceHeading className="import-path-step__intro" icon={<HardDriveDownload />}
+          title="从存储卡或文件夹复制素材" description="先扫描来源，再挑选要复制的素材。保留来源目录结构和原文件，已有文件不会被覆盖。" />
       ) : null}
       <div className="import-path-step__bench">
         <PathPicker label="素材来源 · 只读" path={sourceRoot} onChoose={() => void chooseSource()} />
         <ArrowRight className="import-path-step__transfer" aria-hidden="true" size={20} />
         <PathPicker label="拍摄批次目录 · 电脑" path={destinationRoot} onChoose={() => void chooseDestination()} />
       </div>
-      {phase === 'paths' ? <p className="import-path-step__hint">来源须为已挂载的目录。两端不能相同或互相包含。</p> : null}
+      {phase === 'paths' && <p className="import-path-step__hint">来源须为已挂载的目录。两端不能相同或互相包含。</p>}
+      {choiceError && <Notice tone="danger">{choiceError}</Notice>}
       <div className="import-path-step__controls">
         <label className="switch-control import-hidden-toggle">
           <input
@@ -106,7 +102,6 @@ export function ImportPathStep({
         )}
         {tools}
       </div>
-      {choiceError ? <Notice tone="danger">{choiceError}</Notice> : null}
 
       {phase === 'scanning' ? (
         <div className="import-scan-line">

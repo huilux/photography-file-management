@@ -8,7 +8,7 @@ const inset = 4;
 const gap = 8;
 const frame = 2;
 const caption = 38;
-const gridStyle = {
+export const gridStyle = {
   '--sheet-inset': `${inset}px`,
   '--sheet-gap': `${gap}px`,
   '--sheet-frame': `${frame}px`,

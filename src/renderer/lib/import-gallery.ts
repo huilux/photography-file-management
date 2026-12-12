@@ -18,7 +18,7 @@ export interface GalleryFileRow {
   folderId: string;
   files: ImportSourceFile[];
   top: number;
-  height: typeof GALLERY_FILE_ROW_HEIGHT;
+  height: number;
 }
 
 export interface GalleryGroupGapRow {
@@ -79,6 +79,12 @@ function flattenedGroups(
   return groups;
 }
 
+/** The loupe, Shift selection and keyboard navigation follow the order of
+ * direct children first, then subfolders, independent of grid density. */
+export function galleryFiles(projection: ImportProjectionIndex) {
+  return flattenedGroups(projection).flatMap(group => group.fileIds.map(id => projection.filesById.get(id)!));
+}
+
 function normalizedColumns(columns: number): number {
   return Number.isFinite(columns) ? Math.max(1, Math.floor(columns)) : 1;
 }
@@ -87,6 +93,7 @@ function normalizedColumns(columns: number): number {
 export function buildGalleryRows(
   projection: ImportProjectionIndex,
   columns: number,
+  display?: { rowHeight: number; visibleIds?: ReadonlySet<string> },
 ): GalleryRow[] {
   const groups = flattenedGroups(projection);
   const countPerRow = normalizedColumns(columns);
@@ -100,9 +107,12 @@ export function buildGalleryRows(
 
   for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
     const group = groups[groupIndex];
+    const ids = display?.visibleIds ? group.fileIds.filter(id => display.visibleIds!.has(id)) : group.fileIds;
+    // Empty ancestors are already included in the child's relative path.
+    if (display && !ids.length) continue;
     add<GalleryFolderHeaderRow>({ kind: 'folder-header', folder: group.folder, height: FOLDER_HEADER_HEIGHT });
-    for (let index = 0; index < group.fileIds.length; index += countPerRow) {
-      const groupFiles = group.fileIds
+    for (let index = 0; index < ids.length; index += countPerRow) {
+      const groupFiles = ids
         .slice(index, index + countPerRow)
         .map((id) => projection.filesById.get(id))
         .filter((file): file is ImportSourceFile => file !== undefined);
@@ -110,7 +120,7 @@ export function buildGalleryRows(
         kind: 'file-row',
         folderId: group.folder.id,
         files: groupFiles,
-        height: GALLERY_FILE_ROW_HEIGHT,
+        height: display?.rowHeight ?? GALLERY_FILE_ROW_HEIGHT,
       });
     }
     if (groupIndex < groups.length - 1) {

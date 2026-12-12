@@ -1,3 +1,4 @@
+import { MediaPanelTools, MediaViewSwitch, ThumbnailSize, type MediaView } from '../components/MediaTools';
 import { useFileActions } from '../lib/use-file-actions';
 import { usePreviewFrame } from '../lib/use-preview-frame';
 import { InspectorSidecars } from '../components/InspectorSidecars';
@@ -10,10 +11,6 @@ import {
   ArrowDown,
   ArrowUp,
   SquareCheckBig,
-  PanelLeft,
-  PanelRight,
-  Maximize,
-  Minimize,
   ChevronLeft,
   ChevronRight,
   SlidersHorizontal,
@@ -25,9 +22,7 @@ import {
   FolderOpen,
   FolderSearch,
   Home,
-  Image as ImageIcon,
   Images,
-  LayoutGrid,
   Maximize2,
   RefreshCw,
   Search,
@@ -36,6 +31,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { BrowserThumbnail } from '../components/BrowserThumbnail';
+import { InspectorMedia } from '../components/InspectorMedia';
 import { PaginatedList } from '../components/PaginatedList';
 import { BrowserLocation } from '../components/BrowserLocation';
 import { BrowserPanelDivider } from '../components/BrowserPanelDivider';
@@ -43,6 +39,7 @@ import { useBrowserPanels } from '../lib/use-browser-panels';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -74,15 +71,13 @@ import { PhotoComparison } from '../components/PhotoComparison';
 import { MediaPreview } from '../components/MediaPreview';
 import { metadataReadFailure, retainMetadataOnFailure } from '../lib/metadata-read-failure';
 import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
-import { Button, EmptyState, IconButton, Notice, Spinner } from '../components/Ui';
+import { Button, WorkspaceStart, IconButton, Notice, Spinner } from '../components/Ui';
 import {
   errorMessage,
-  formatBytes,
-  formatDate,
   naturalCollator,
 } from '../lib/format';
 
-import { kindFilters, MediaKindFilter, type KindFilter } from '../components/MediaKindFilter';
+import { kindFilters, mediaKind, MediaKindFilter, type KindFilter } from '../components/MediaKindFilter';
 
 function isWithinBrowserRoot(directory: string, root: string): boolean {
   if (!root) return true;
@@ -144,7 +139,7 @@ export function BrowserWorkspace({
     total: number;
   } | null>(null);
   const [thumbSize, setThumbSize] = useState(172);
-  const [viewMode, setViewMode] = useState<'grid' | 'single'>('grid');
+  const [viewMode, setViewMode] = useState<MediaView>('grid');
   const [previewPath, setPreviewPath] = useState('');
   const [trashTarget, setTrashTarget] = useState<FileDescriptor[] | null>(null);
   const [multiMode, setMultiMode] = useState(false);
@@ -183,7 +178,8 @@ export function BrowserWorkspace({
       : current.length < 4 ? [...current, file] : current);
   };
   const [metadataExpanded, setMetadataExpanded] = useState(false);
-  const { layoutRef, tree, inspector, showFolders, setShowFolders, showInspector, setShowInspector, togglePanels } = useBrowserPanels(root);
+  const panels = useBrowserPanels(root);
+  const { layoutRef, tree, inspector, showFolders, showInspector, togglePanels } = panels;
   const panelsHidden = !showFolders && !showInspector;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -203,7 +199,7 @@ export function BrowserWorkspace({
     (gridRef.current ?? layout.querySelector<HTMLElement>('.browser-single-view')
       ?? layout.querySelector<HTMLElement>('.media-grid-wrap'))?.focus({ preventScroll: true });
   }, [layoutRef]);
-  const switchView = useCallback((mode: 'grid' | 'single') => {
+  const switchView = useCallback((mode: MediaView) => {
     if (mode === 'single' && (multiMode || compareMode)) return;
     setViewMode(mode);
     requestAnimationFrame(focusResults);
@@ -531,7 +527,12 @@ export function BrowserWorkspace({
 
   function closePreview() {
     setPreviewPath('');
-    requestAnimationFrame(focusResults);
+    requestAnimationFrame(() => {
+      // Keep the dialog's restored opener when the photographer stayed on
+      // that file. After navigating, continue on the last photo viewed.
+      if (previewPath === selectedPath && document.activeElement?.matches('[data-inspector-open], [data-loupe-open]')) return;
+      focusResults();
+    });
   }
 
   useEffect(() => {
@@ -713,7 +714,7 @@ export function BrowserWorkspace({
     );
   }, [listing, metadataFilter, metadataQuery, search]);
   const visibleFiles = useMemo(() => {
-    const filtered = kindFilter === 'all' ? matchingFiles : matchingFiles.filter(file => file.kind === kindFilter);
+    const filtered = kindFilter === 'all' ? matchingFiles : matchingFiles.filter(file => mediaKind(file) === kindFilter);
     const direction = sortDirection === 'asc' ? 1 : -1;
     return [...filtered].sort((left, right) => {
       if (sortField === 'modifiedTime') {
@@ -803,19 +804,32 @@ export function BrowserWorkspace({
   }
   function selectAllVisible() {
     if (loading || metadataFilterPending || !visibleFiles.length) return;
-    switchView('grid');
+    switchView(viewMode === 'single' ? 'grid' : viewMode);
     setMultiMode(true); setCompareMode(false); setSelectionNotice('');
     setBatchFiles(new Map(visibleFiles.map(file => [file.path, file])));
     selectionAnchor.current = selectedPath;
   }
-  function exitMultiMode() { setMultiMode(false); setBatchFiles(new Map()); selectionAnchor.current = ''; setSelectionNotice(''); restoreGridFocus(); }
-  function closeTrash() { setTrashTarget(null); restoreGridFocus(); }
-  function restoreGridFocus() {
-    requestAnimationFrame(() => {
-      if (document.querySelector('[role="dialog"][aria-modal="true"]') || document.activeElement !== document.body && !document.activeElement?.matches(':disabled')) return;
-      (gridRef.current?.querySelector<HTMLElement>('[tabindex="0"]') ?? gridRef.current ?? searchInputRef.current)?.focus();
-    });
+  const needsResultFocus = useRef(false);
+  function clearBatchSelection() {
+    needsResultFocus.current = true;
+    setBatchFiles(new Map());
+    selectionAnchor.current = '';
   }
+  function exitMultiMode() { setMultiMode(false); clearBatchSelection(); setSelectionNotice(''); }
+  function closeTrash() { needsResultFocus.current = true; setTrashTarget(null); }
+  // A frame scheduled from the IPC response can run before the confirmation
+  // unmounts. Wait for the actual replacement card and feedback bar to commit.
+  useLayoutEffect(() => {
+    if (!needsResultFocus.current || trashTarget) return;
+    needsResultFocus.current = false;
+    const active = document.activeElement;
+    if (document.querySelector('[role="dialog"][aria-modal="true"]') || (active !== document.body && !active?.matches(':disabled'))) return;
+    const grid = gridRef.current;
+    const next = grid?.querySelector<HTMLElement>('.media-card.is-selected') ?? grid
+      ?? layoutRef.current?.querySelector<HTMLElement>('.browser-single-view') ?? searchInputRef.current;
+    next?.focus();
+  }, [trashTarget, batchFiles, layoutRef]);
+
   function receiveTrashResult(result: BrowserTrashResult) {
     setTrashResult(result);
     if (!listing || !result.removedPaths.length) return;
@@ -858,14 +872,17 @@ export function BrowserWorkspace({
 
   if (!root && !listing) {
     return (
-      <EmptyState
-        icon={<Images />}
-        title="选择一处素材目录"
-        action={<Button tone="primary" onClick={() => void chooseRoot()}><FolderOpen size={17} />选择浏览起点</Button>}
-      >
-        浏览当前文件夹中的图片、RAW、视频与元数据；清理素材前会单独核对并确认回收范围。
-        {error ? <Notice tone="danger">{error}</Notice> : null}
-      </EmptyState>
+      <WorkspaceStart icon={<Images />} title="选择一处素材目录"
+        description="从一个本地文件夹开始，查看照片、RAW、视频和拍摄参数。"
+        hint="按目录读取，清理前单独核对回收范围。"
+        actions={<Button tone="primary" onClick={() => void chooseRoot()}><FolderOpen size={17} />选择浏览起点</Button>}>
+        <dl className="scope-reference">
+          <div><dt>浏览照片</dt><dd>方向键选片，Enter 打开大图</dd></div>
+          <div><dt>调整视图</dt><dd>F9 收起或恢复两侧面板</dd></div>
+          <div><dt>检查细节</dt><dd>大图中按 1 查看 100%，按 0 适应窗口</dd></div>
+        </dl>
+        {error && <Notice tone="danger">{error}</Notice>}
+      </WorkspaceStart>
     );
   }
 
@@ -952,16 +969,7 @@ export function BrowserWorkspace({
               <Film size={16} /><span>延时素材体检</span>
             </Button>
           </div>
-          <div className="browser-panel-tools" role="group" aria-label="浏览面板">
-            <IconButton label={showFolders ? '收起文件夹栏' : '展开文件夹栏'} aria-expanded={showFolders}
-              aria-controls="browser-folder-rail" onClick={() => setShowFolders(value => !value)}><PanelLeft size={17} /></IconButton>
-            <IconButton label={showInspector ? '收起检查器' : '展开检查器'} aria-pressed={showInspector}
-              onClick={() => setShowInspector(value => !value)}><PanelRight size={17} /></IconButton>
-            <IconButton label={panelsHidden ? '还原面板' : '隐藏两侧面板'} aria-keyshortcuts="F9"
-              title={panelsHidden ? '还原面板 (F9)' : '隐藏两侧面板 (F9)'} onClick={togglePanels}>
-              {panelsHidden ? <Minimize size={16} /> : <Maximize size={16} />}
-            </IconButton>
-          </div>
+          <MediaPanelTools workspace="browse" panels={panels} />
         </div>
         <div id="browser-metadata-filter" className="browser-metadata-filter search-field" hidden={!metadataExpanded}>
           <Search size={16} />
@@ -1034,7 +1042,7 @@ export function BrowserWorkspace({
         <span className="browser-batch-hint">Shift 连选 · 空格勾选</span>
         <span className="browser-mode-warning">{compareFiles.length ? '对比队列已保留 · ' : ''}切到对比将清空多选</span>
         <Button tone="quiet" disabled={loading || metadataFilterPending || !visibleFiles.length} onClick={selectAllVisible}>全选当前结果</Button>
-        <Button tone="quiet" disabled={!batchFiles.size} onClick={() => { setBatchFiles(new Map()); selectionAnchor.current = ''; restoreGridFocus(); }}>清空选择</Button>
+        <Button tone="quiet" disabled={!batchFiles.size} onClick={clearBatchSelection}>清空选择</Button>
         <Button tone="danger" disabled={!canTrash || !batchFiles.size} title={trashBlocked || (!batchFiles.size ? '请先勾选素材' : undefined)} onClick={requestBatchTrash}>将所选素材移入回收站</Button>
       </div> : null}
       {selectionNotice ? <div className="browser-compare-notice" role="status">{selectionNotice}</div> : null}
@@ -1085,7 +1093,7 @@ export function BrowserWorkspace({
                 externalMetadataLoading={metadataLoading || !metadataCurrent}
                 onRetryExternalMetadata={refreshSelectedMetadata}
                 position={{ index: currentSingleIndex, total: visibleFiles.length, move: moveSingle }}
-                headerActions={<IconButton disabled={switchingFile} label="全窗口预览" title="全窗口预览" onClick={() => setPreviewPath(currentSingleFile.path)}><Maximize2 size={16} /></IconButton>}
+                headerActions={<IconButton disabled={switchingFile} data-loupe-open label="全窗口预览" onClick={() => setPreviewPath(currentSingleFile.path)}><Maximize2 size={16} /></IconButton>}
               />
               {!previewPath && <VirtualFilmstrip files={visibleFiles} index={currentSingleIndex} onSelect={(nextIndex) => {
                 const next = visibleFiles[nextIndex];
@@ -1093,7 +1101,10 @@ export function BrowserWorkspace({
               }} />}
             </div>
           ) : (
-            <VirtualMediaGrid files={visibleFiles} preserveAnchorRevision={preserveAnchorRevision} thumbSize={thumbSize} gridRef={gridRef} selectedPath={selectedPath} onSelect={setSelectedPath} onRangeSelect={compareMode ? undefined : path => selectBatch(path, true)}
+            <VirtualMediaGrid files={visibleFiles} preserveAnchorRevision={preserveAnchorRevision}
+              listMode={viewMode === 'list'} className={viewMode === 'list' ? 'is-list browser-file-list' : ''}
+              thumbSize={thumbSize} gridRef={gridRef} selectedPath={selectedPath} onSelect={setSelectedPath}
+              onRangeSelect={compareMode ? undefined : path => selectBatch(path, true)}
               renderFile={(file, index) => {
                 const comparison = compareFiles.findIndex(item => item.path === file.path) + 1;
                 const checked = multiMode ? batchFiles.has(file.path) : undefined;
@@ -1138,17 +1149,9 @@ export function BrowserWorkspace({
           <div className="browser-inspector-heading"><h2>检查器</h2>{showProgress && <span role="status">正在切换…</span>}</div>
           {selected ? (
             <>
-              {!singleViewActive && <div className="media-inspector__preview" inert={switchingFile} onDoubleClick={() => !switchingFile && setPreviewPath(selected.path)}>
-                {previewPath ? null : trashExecuting ? <Spinner label="正在移入回收站" /> : <Thumbnail path={selected.path} kind={selected.kind} identity={selected.identity} ctimeMs={selected.ctimeMs} size={760} alt={selected.name} progressive retryable />}
-                <IconButton label="全窗口预览" onClick={() => setPreviewPath(selected.path)}>
-                  <Maximize2 size={17} />
-                </IconButton>
-              </div>}
-              <div className="media-inspector__title">
-                <span className={`format-stamp format-stamp--${selected.kind}`}>{selected.kind === 'raw' ? 'RAW · 内嵌预览' : selected.extension || 'FILE'}</span>
-                <strong className="end-ellipsis" title={selected.name}><bdi dir="ltr">{selected.name}</bdi></strong>
-                <small>{formatBytes(selected.size)} · {formatDate(selected.mtimeMs)}</small>
-              </div>
+              <InspectorMedia file={selected} single={singleViewActive} waiting={switchingFile}
+                covered={Boolean(previewPath)} status={trashExecuting ? '正在移入回收站' : undefined}
+                onOpen={setPreviewPath} />
               {!singleViewActive && <div className="media-inspector__actions" inert={switchingFile}>
                 <Button tone="quiet" aria-label={copiedPath === selected.path ? '已复制路径' : '复制路径'} onClick={() => void copySelectedPath(selected.path)}>{copiedPath === selected.path ? <Check size={15} /> : <Copy size={15} />}{copiedPath === selected.path ? '已复制' : '复制路径'}</Button>
                 <Button tone="quiet" aria-label="在文件管理器中显示" onClick={() => void showSelectedInFolder(selected.path)}><FolderSearch size={15} />定位</Button>
@@ -1166,29 +1169,20 @@ export function BrowserWorkspace({
         </aside> : null}
       </div>
       <footer className="browser-statusbar" role="group" aria-label="浏览状态">
-        <div className="browser-view-mode" role="group" aria-label="浏览视图">
-          <button type="button" aria-label="网格视图" aria-pressed={!singleViewActive} onClick={() => switchView('grid')}
-            title={keyboardMode === 'standard' ? '网格视图 (G)' : '网格视图'}>
-            <LayoutGrid size={15} aria-hidden="true" /><span>网格</span>
-          </button>
-          <button type="button" aria-label="单图视图" aria-pressed={singleViewActive} disabled={multiMode || compareMode}
-            title={multiMode || compareMode ? '结束挑选后可切换单图' : keyboardMode === 'standard' ? '单图视图 (E)' : '单图视图'}
-            onClick={() => switchView('single')}>
-            <ImageIcon size={15} aria-hidden="true" /><span>单图</span>
-          </button>
-        </div>
+        <MediaViewSwitch label="浏览视图" mode={viewMode}
+          singleDisabled={multiMode || compareMode} onChange={switchView} />
         <div className="browser-view-tools" role="group" aria-label="素材操作">
           <Button tone="quiet" aria-pressed={multiMode} aria-label={multiMode ? '结束多选' : '多选素材'}
             title={multiMode ? '退出并清空多选' : '勾选当前目录素材，可批量移入回收站。对比队列会保留。'} onClick={() => {
             if (multiMode) exitMultiMode();
-            else { setViewMode('grid'); setMultiMode(true); setCompareMode(false); }
+            else { if (singleViewActive) setViewMode('grid'); setMultiMode(true); setCompareMode(false); }
             requestAnimationFrame(focusResults);
           }}>
             <SquareCheckBig size={16} /><span>{multiMode ? '结束多选' : '多选素材'}</span>
           </Button>
           <Button tone="quiet" aria-pressed={compareMode} aria-label={compareMode ? '结束挑选照片' : '挑选照片对比'}
             title={compareMode ? '退出挑选，保留对比队列' : '跨目录比较 2–4 张照片，切换会清空多选勾选'} onClick={() => {
-            setViewMode('grid');
+            if (singleViewActive) setViewMode('grid');
             exitMultiMode();
             setCompareMode(value => !value);
             requestAnimationFrame(focusResults);
@@ -1209,12 +1203,7 @@ export function BrowserWorkspace({
           {singleViewActive ? <><kbd>1</kbd> 100%</> : <><kbd>空格</kbd> {multiMode || compareMode ? '勾选' : '大图'}</>}
           <kbd>F9</kbd> {panelsHidden ? '还原面板' : '隐藏面板'}
         </span>
-        {!singleViewActive ? (
-          <label className="thumbnail-size">
-            <span>缩略图</span>
-            <input type="range" aria-label="缩略图大小" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
-          </label>
-        ) : null}
+        {viewMode === 'grid' && <ThumbnailSize value={thumbSize} onChange={setThumbSize} />}
       </footer>
       {copiedPath ? <span className="browser-copy-feedback" role="status">已复制完整路径</span> : null}
       {!previewPath ? trashFeedback : null}

@@ -1,11 +1,11 @@
 import { Check, CircleAlert, FileText, Paperclip } from 'lucide-react';
 import type { ReactNode, RefObject } from 'react';
-import type { BrowserFile } from '../../shared/contracts';
+import type { BrowserFile, FileDescriptor } from '../../shared/contracts';
 import { formatBytes } from '../lib/format';
 import { Thumbnail } from './Thumbnail';
 
 type Props = {
-  file: BrowserFile;
+  file: FileDescriptor & Partial<Pick<BrowserFile, 'sidecars' | 'possibleSidecars' | 'sidecarStatus'>>;
   root: RefObject<HTMLDivElement | null>;
   checked?: boolean;
   comparison: number;
@@ -24,7 +24,7 @@ export function BrowserThumbnail({ file, root, checked, comparison, captureStatu
   return <>
     <div className="media-card__visual">
       {/* Every 132–260 px grid setting maps to the same 512 px cache bucket. */}
-      {file.kind === 'other' && detail ? <FileText className="document-icon" size={28} aria-hidden="true" /> :
+      {file.kind === 'other' || file.kind === 'sidecar' ? <FileText className="document-icon" size={28} aria-hidden="true" /> :
         <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs}
         size={512} alt={file.name} lazy root={root} />}
       {checked !== undefined && <span className={`browser-batch-check ${checked ? 'is-checked' : ''}`} aria-hidden="true">

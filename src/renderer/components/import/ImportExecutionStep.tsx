@@ -17,10 +17,10 @@ import type {
   ImportRecoverySummary,
 } from '../../../shared/contracts';
 import { errorMessage, formatBytes } from '../../lib/format';
-import { Button, Notice, Spinner } from '../Ui';
+import { Button, Notice } from '../Ui';
 import { CopyRoute } from './CopyRoute';
 import { ContinuousList } from '../ContinuousList';
-import { TaskReportAction } from '../TaskReportDialog';
+import { BatchOutcome, BatchProgress } from '../BatchStatus';
 
 function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '计算中';
@@ -45,6 +45,7 @@ export function ImportExecutionStep({
   onStop,
   onOpenDestination,
   onOpenClassification,
+  onNewBatch,
   onReplan,
 }: {
   plan: ImportPlan;
@@ -55,6 +56,7 @@ export function ImportExecutionStep({
   onStop: () => void;
   onOpenDestination: (destinationRoot: string) => Promise<string>;
   onOpenClassification: (destinationRoot: string) => void;
+  onNewBatch?: () => void;
   onReplan: () => void;
 }) {
   const [accepted, setAccepted] = useState(false);
@@ -95,25 +97,41 @@ export function ImportExecutionStep({
     const stopPending = stopping || current.phase === 'stopping';
     const measuredBytes = verifying ? current.verifiedBytes ?? 0 : current.copiedBytes;
     const measuredTotal = verifying ? current.totalVerificationBytes ?? 0 : current.totalBytes;
+    const status = stopPending ? '正在安全停止' : finishing ? '正在整理复制结果' : waiting ? '正在重新核对磁盘状态'
+      : verifying ? '正在进行 SHA-256 完整校验' : '正在复制到批次目录';
+    const stopLabel = stopPending ? '正在停止…' : finishing ? '正在收尾' : '停止导入';
+    const meterKnown = !waiting && measuredTotal > 0;
     return (
       <section className="import-execution" aria-label="正在复制素材">
         <CopyRoute source={plan.sourceRoot} destination={plan.destinationRoot} />
-        <header>
-          <span className="eyebrow">复制进行中</span>
-          <h2 aria-live="polite">{stopPending ? '正在安全停止' : finishing ? '正在整理复制结果' : waiting ? '正在重新核对磁盘状态' : verifying ? '正在进行 SHA-256 完整校验' : '正在复制到批次目录'}</h2>
-          <p>来源文件始终保留。停止导入后，已经完成的副本会保留。</p>
-        </header>
-        <div className="import-execution__meter">
-          <div><Spinner label={stopPending ? '等待当前文件安全收尾' : finishing ? '正在保存结果' : waiting ? '核对来源与目标' : verifying ? '正在比较文件内容' : '无覆盖复制'} /><strong>{current.completedFiles} / {current.totalFiles}</strong></div>
-          <progress aria-label={verifying ? '素材完整校验进度' : '素材复制进度'} aria-valuetext={`${formatBytes(measuredBytes)} / ${formatBytes(measuredTotal)}`} value={!waiting && measuredTotal > 0 ? measuredBytes : undefined} max={measuredTotal || undefined} />
+        <BatchProgress title="复制素材" status={status} active={waiting ? 0 : finishing ? 2 : 1}
+          steps={['复核文件', plan.verification === 'sha256' ? '复制与完整校验' : '复制与大小校验', '安全收尾']}
+          hint={stopPending ? '等待当前文件安全收尾。已完成的副本会保留。' : '来源文件始终保留。停止导入后，已经完成的副本会保留。'}
+          stop={<Button tone="danger" disabled={stopPending || finishing} onClick={onStop}><Square size={15} />{stopLabel}</Button>}>
+          <div className="execution-meter">
+            <div>
+              <strong>{current.completedFiles}</strong><span> / {current.totalFiles} 个文件</span>
+              {meterKnown && <b>{Math.floor(measuredBytes / measuredTotal * 100)}%</b>}
+            </div>
+            <progress aria-label={verifying ? '素材完整校验进度' : '素材复制进度'}
+              aria-valuetext={`${formatBytes(measuredBytes)} / ${formatBytes(measuredTotal)}`}
+              value={meterKnown ? measuredBytes : undefined} max={measuredTotal || undefined} />
+          </div>
           <div className="import-execution__telemetry">
             <span><small>已复制</small><strong>{formatBytes(current.copiedBytes)} / {formatBytes(current.totalBytes)}</strong></span>
-            <span><small>{verifying ? '校验读取' : '当前速度'}</small><strong>{verifying ? `${formatBytes(measuredBytes)} / ${formatBytes(measuredTotal)}` : current.bytesPerSecond ? `${formatBytes(current.bytesPerSecond)}/s` : '计算中'}</strong></span>
+            <span><small>{verifying ? '校验读取' : '当前速度'}</small>
+              <strong>{verifying ? `${formatBytes(measuredBytes)} / ${formatBytes(measuredTotal)}`
+                : current.bytesPerSecond ? `${formatBytes(current.bytesPerSecond)}/s` : '计算中'}</strong>
+            </span>
             <span><small>预计剩余</small><strong>{stopPending || finishing ? '收尾中' : verifying ? '校验中' : eta}</strong></span>
           </div>
-          <code>{current.currentRelativePath ?? '正在准备第一项…'}</code>
-        </div>
-        <Button tone="danger" disabled={stopPending || finishing} onClick={onStop}><Square size={15} />{stopPending ? '正在停止…' : finishing ? '正在收尾' : '停止导入'}</Button>
+          <div className="execution-paths">
+            <div className="copy-current">
+              <small>当前文件 · 相对于来源目录</small>
+              <code>{current.currentRelativePath ?? '正在准备第一项…'}</code>
+            </div>
+          </div>
+        </BatchProgress>
       </section>
     );
   }
@@ -143,58 +161,62 @@ export function ImportExecutionStep({
   return (
     <section
       ref={resultRef}
-      className={`import-result import-result--${result.status}`}
+      className={`execution-result import-result import-result--${result.status}`}
       aria-label="素材复制结果"
       aria-live="polite"
       role="status"
       tabIndex={-1}
     >
-      <header>
-        <span className="import-result__mark"><ResultIcon size={30} /></span>
-        <div><span className="eyebrow">复制结果</span><h2>{resultTitle[result.status]}</h2><p>{result.message}</p></div>
-      </header>
-      <div className="import-result__counts" role="group" aria-label="复制结果统计">
-        <span><small>已复制</small><strong>{result.copied}</strong></span>
-        <span><small>已跳过</small><strong>{result.skipped}</strong></span>
-        <span className={failed ? 'is-danger' : ''}><small>文件失败</small><strong>{failed}</strong></span>
-        {stopped > 0 && <span className="is-stopped"><small>中途停止</small><strong>{stopped}</strong></span>}
-        <span><small>未开始</small><strong>{unstarted}</strong></span>
-      </div>
-      <div className="import-result__destination">
-        <small>本次结果的批次目录</small>
-        <code>{result.destinationRoot || '未生成批次目录'}</code>
-      </div>
-      {result.verification === 'sha256' ? <p>新副本 SHA-256 完整校验通过：{result.verified ?? 0} 个。已跳过文件沿用计划中的相同内容检查。</p> : null}
-      <Notice tone={attention ? 'danger' : result.status === 'completed' ? 'success' : 'warning'} title={attention ? '需要人工检查恢复状态' : '来源未被移动'}>
-        源文件仍在原处。已发布的副本会保留。{result.status !== 'completed' ? '重试前请重新检查复制计划。' : ''}
-        {stopped > 0 && <code className="import-result__issue">中途停止 · {interrupted?.relativePath}</code>}
-        {result.issues.length > 0 && <ContinuousList items={result.issues} label="导入结果问题" estimate={52} className="result-issues">{issue => (
-          <div key={issue.id} className="import-result__issue">{issue.message}{issue.path && <code>{issue.path}</code>}</div>
-        )}</ContinuousList>}
-        {recoverySummary?.paths?.map((recoveryPath, index) => (
-          <code key={`${index}:${recoveryPath}`} className="import-result__recovery-path">{recoveryPath}</code>
-        ))}
-      </Notice>
-      {(result.status === 'stopped' || result.status === 'failed') && attention ? (
-        <div className="import-result__accept import-result__accept--blocked">
-          <p><strong>请先处理恢复状态</strong>列出的路径仍需人工核对；恢复状态解决前，不能接受结果或进入导入归类。</p>
+      <div className="execution-result__scroll">
+        <BatchOutcome title={resultTitle[result.status]} icon={<ResultIcon size={30} aria-hidden="true" />}
+          success={result.status === 'completed'} reportId={result.reportId} reportError={result.reportError}>
+          {result.message}
+        </BatchOutcome>
+        <div className="outcome-layout">
+          <div className="outcome-contents">
+            <div className="import-result__counts" role="group" aria-label="复制结果统计">
+              <span><small>已复制</small><strong>{result.copied}</strong></span>
+              <span><small>已跳过</small><strong>{result.skipped}</strong></span>
+              <span className={failed ? 'is-danger' : ''}><small>文件失败</small><strong>{failed}</strong></span>
+              {stopped > 0 && <span className="is-stopped"><small>中途停止</small><strong>{stopped}</strong></span>}
+              <span><small>未开始</small><strong>{unstarted}</strong></span>
+            </div>
+            {result.verification === 'sha256' ? <p>新副本 SHA-256 完整校验通过：{result.verified ?? 0} 个。已跳过文件沿用计划中的相同内容检查。</p> : null}
+            <Notice tone={attention ? 'danger' : result.status === 'completed' ? 'success' : 'warning'} title={attention ? '需要人工检查恢复状态' : '来源未被移动'}>
+              源文件仍在原处。已发布的副本会保留。{result.status !== 'completed' ? '重试前请重新检查复制计划。' : ''}
+              {stopped > 0 && <code className="import-result__issue">中途停止 · {interrupted?.relativePath}</code>}
+              {result.issues.length > 0 && <ContinuousList items={result.issues} label="导入结果问题" estimate={52} className="result-issues">{issue => (
+                <div key={issue.id} className="import-result__issue">{issue.message}{issue.path && <code>{issue.path}</code>}</div>
+              )}</ContinuousList>}
+              {recoverySummary?.paths?.map((recoveryPath, index) => (
+                <code key={`${index}:${recoveryPath}`} className="import-result__recovery-path">{recoveryPath}</code>
+              ))}
+            </Notice>
+            {(result.status === 'stopped' || result.status === 'failed') && attention ? (
+              <div className="import-result__accept import-result__accept--blocked">
+                <p><strong>请先处理恢复状态</strong>列出的路径仍需人工核对；恢复状态解决前，不能接受结果或进入导入归类。</p>
+              </div>
+            ) : null}
+            {(result.status === 'stopped' || result.status === 'failed') && !attention && !accepted ? (
+              <div className="import-result__accept">
+                <p>先核对上方统计与批次目录；接受当前结果后，才能把已复制内容交给归类工作区。</p>
+                <Button tone="secondary" onClick={() => setAccepted(true)}><CopyCheck size={17} />接受当前结果</Button>
+              </div>
+            ) : null}
+          </div>
+          <aside className="outcome-action import-result__destination">
+            <h3><FolderOpen size={17} />本次结果的批次目录</h3>
+            <code>{result.destinationRoot || '未生成批次目录'}</code>
+            {result.destinationRoot && <Button onClick={() => void openDestination(result.destinationRoot)}>打开批次目录</Button>}
+            {openError && <Notice tone="danger">{openError}</Notice>}
+          </aside>
         </div>
-      ) : null}
-      {(result.status === 'stopped' || result.status === 'failed') && !attention && !accepted ? (
-        <div className="import-result__accept">
-          <p>先核对上方统计与批次目录；接受当前结果后，才能把已复制内容交给归类工作区。</p>
-          <Button tone="secondary" onClick={() => setAccepted(true)}><CopyCheck size={17} />接受当前结果</Button>
-        </div>
-      ) : null}
-      {openError ? <Notice tone="danger">{openError}</Notice> : null}
-      <footer>
-        <TaskReportAction reportId={result.reportId} reportError={result.reportError} />
+      </div>
+      <footer className="stage-actions execution-result__actions">
+        <span>归类需重新检查，确认前不会移动文件。</span>
         {result.status === 'blocked' ? (
           <Button tone="secondary" onClick={onReplan}><RefreshCw size={17} />返回挑选并重新检查</Button>
-        ) : null}
-        {result.destinationRoot ? (
-          <Button tone="quiet" onClick={() => void openDestination(result.destinationRoot)}><FolderOpen size={17} />打开批次目录</Button>
-        ) : null}
+        ) : !attention && onNewBatch ? <Button tone="quiet" onClick={onNewBatch}>返回路径选择</Button> : null}
         {canHandoff ? (
           <Button
             tone="primary"

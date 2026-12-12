@@ -289,3 +289,56 @@ progress:indeterminate { opacity: .65; }
 .continuous-list tbody::before { height: var(--space-before); }
 .continuous-list tbody::after { height: var(--space-after); }
 .result-issues { max-height: min(26dvh, 300px); margin-top: 6px; }
+
+/* The first folder decision has one starting position and one heading hierarchy. */
+.workspace { --scope-width: 944px; --start-offset: clamp(20px, 14dvh, 148px); }
+.scope-heading { display: flex; grid-column: 1 / -1; align-items: center; gap: 14px; min-width: 0; }
+.scope-heading__icon { color: var(--accent); display: grid; place-items: center; flex: none; }
+.scope-heading__icon svg { width: 25px; height: 25px; stroke-width: 1.75; }
+.scope-heading__copy { flex: 1; min-width: 0; }
+.scope-heading h2 { font-size: 18px; line-height: 1.5; }
+.scope-heading p { margin-top: 4px; color: var(--muted); }
+.workspace-start {
+  width: min(var(--scope-width), calc(100% - 32px));
+  margin: var(--start-offset) auto 16px;
+  min-height: 0;
+  overflow: auto;
+  flex: 0 1 auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.workspace-start__body { padding: 24px; }
+.scope-reference { border-top: 1px solid var(--line); margin-top: 20px; }
+.scope-reference > div { display: grid; grid-template-columns: minmax(100px,22%) minmax(0,1fr); padding-block: 10px; }
+.scope-reference > div + div { border-top: 1px solid var(--line); }
+.scope-reference dt { font-weight: 500; }
+.scope-reference dd { color: var(--text-soft); overflow-wrap: anywhere; }
+.workspace-start__footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-raised);
+  padding: 12px 24px;
+}
+.workspace-start__footer > span { font-size: var(--caption); color: var(--muted); margin-right: auto; }
+.workspace-start__footer .button { flex: none; }
+/* One persistent action edge for workspaces with a pending change. */
+.stage-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px var(--edge);
+  min-height: 54px;
+  background: var(--surface-raised);
+  border-top: 1px solid var(--line-strong);
+}
+.stage-actions > .button--primary, .stage-actions > .button--danger { min-height: 36px; }
+@media (max-height: 620px) {
+  .stage-actions { min-height: 44px; padding-block: 4px; }
+  .workspace { --start-offset: 16px; }
+  .workspace-start__body { padding-block: 16px; }
+  .scope-reference { margin-top: 12px; }
+}
