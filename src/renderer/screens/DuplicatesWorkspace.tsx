@@ -1,3 +1,5 @@
+import { useFileActions } from '../lib/use-file-actions';
+import { FileLocator, type FileLocation } from '../components/FileLocator';
 import { TaskReportAction } from '../components/TaskReportDialog';
 import { usePreparationTask } from '../lib/usePreparationTask';
 import { PreparationStatus } from '../components/PreparationStatus';
@@ -20,6 +22,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -111,6 +114,7 @@ interface DuplicateCopyProps {
   group: DuplicateGroup;
   index: number;
   selected: boolean;
+  located: boolean;
   keeper: boolean;
   copied: boolean;
   trashing: boolean;
@@ -123,11 +127,11 @@ interface DuplicateCopyProps {
 
 /** Unrelated rows keep their path disclosure, keyboard focus and existing thumbnail state. */
 const DuplicateCopy = memo(function DuplicateCopy({
-  file, root, group, index, selected, keeper, copied, trashing,
+  file, root, group, index, selected, keeper, copied, trashing, located,
   setPreview, togglePath, copyFilePath, showFileInFolder, openFile,
 }: DuplicateCopyProps) {
   return (
-  <div className={`duplicate-paths__row ${selected ? 'is-selected' : ''}`}>
+  <div data-located={located || undefined} className={`duplicate-paths__row ${selected ? 'is-selected' : ''}`}>
     <label className="duplicate-paths__select" title={keeper ? '每组至少保留一份。先取消勾选其他副本，再调整保留项。' : selected ? `取消选择 ${file.name}` : `选择清理 ${file.name}`}>
       <input
         type="checkbox"
@@ -137,8 +141,8 @@ const DuplicateCopy = memo(function DuplicateCopy({
         onChange={() => togglePath(file.path, group)}
       />
     </label>
-    <button type="button" className="duplicate-paths__identity" title={`预览 ${file.path}`} onClick={() => setPreview({ files: group.files, path: file.path })}>
-      <strong className="end-ellipsis"><bdi dir="ltr">{file.name}</bdi></strong>
+    <button type="button" className="duplicate-paths__identity" aria-label={`预览 ${file.name}`} title={`预览 ${file.path}`} onClick={() => setPreview({ files: group.files, path: file.path })}>
+      <Maximize2 size={14} aria-hidden="true" /><strong className="end-ellipsis"><bdi dir="ltr">{file.name}</bdi></strong>
     </button>
     <PathDetails label={`第 ${index + 1} 组 · ${file.name}`} path={file.path} display={containingDirectory(root, file)} />
     <div className="duplicate-paths__modified">
@@ -149,7 +153,6 @@ const DuplicateCopy = memo(function DuplicateCopy({
       <Paperclip size={13} />{sidecarLabel(file)}
     </span>
     <div className="duplicate-paths__actions">
-      <IconButton label={`预览 ${file.name}`} onClick={() => setPreview({ files: group.files, path: file.path })}><Maximize2 size={15} /></IconButton>
       <IconButton label={copied ? `已复制 ${file.name} 路径` : `复制 ${file.name} 路径`} onClick={() => void copyFilePath(file.path)}>{copied ? <Check size={15} /> : <Copy size={15} />}</IconButton>
       <IconButton label={`在文件管理器中显示 ${file.name}`} onClick={() => void showFileInFolder(file.path)}><FolderSearch size={15} /></IconButton>
       <IconButton label={`用默认应用打开 ${file.name}`} onClick={() => void openFile(file.path)}><SquareArrowOutUpRight size={15} /></IconButton>
@@ -195,8 +198,9 @@ export function DuplicatesWorkspace({
   const [stopping, setStopping] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [actionError, setActionError] = useState('');
-  const [copiedPath, setCopiedPath] = useState('');
+  const {
+    copiedPath, actionError, copyPath: copyFilePath, showInFolder: showFileInFolder, openPath: openFile,
+  } = useFileActions(result, page);
   const [preview, setPreview] = useState<{ files: FileDescriptor[]; path: string } | null>(null);
   const activeScanId = useRef<string | null>(null);
   const cleanup = useCleanupTask();
@@ -204,42 +208,10 @@ export function DuplicatesWorkspace({
   const detectGeneration = useRef(0);
   const preferenceSaveGeneration = useRef(0);
 
-  const copyFilePath = useCallback(async (pathValue: string) => {
-    setCopiedPath('');
-    setActionError('');
-    try {
-      await window.photography.copyPath(pathValue);
-      setCopiedPath(pathValue);
-    } catch (cause) {
-      setActionError(`复制路径失败：${errorMessage(cause)}`);
-    }
-  }, []);
-
-  const showFileInFolder = useCallback(async (pathValue: string) => {
-    setActionError('');
-    try {
-      await window.photography.showInFolder(pathValue);
-    } catch (cause) {
-      setActionError(`无法定位文件：${errorMessage(cause)}`);
-    }
-  }, []);
-
-  const openFile = useCallback(async (pathValue: string) => {
-    setActionError('');
-    try {
-      const openError = await window.photography.openPath(pathValue);
-      if (openError) setActionError(`无法打开文件：${openError}`);
-    } catch (cause) {
-      setActionError(`无法打开文件：${errorMessage(cause)}`);
-    }
-  }, []);
-
   function clearResult() {
     setPage(0);
     setResult(null);
     setResultScanId(null);
-    setActionError('');
-    setCopiedPath('');
     setSelectedPaths(new Set());
     setStatus('');
     setSelectionNote('');
@@ -502,6 +474,18 @@ export function DuplicatesWorkspace({
   const pageSize = 100;
   const pages = Math.max(1, Math.ceil(involved / pageSize));
   const currentPage = Math.min(page, pages - 1);
+  const paths = useMemo(() => groups.flatMap(group => group.files.map(file => file.path)), [groups]);
+  const [located, setLocated] = useState<FileLocation | null>(null);
+  const locateCopy = useCallback((location: FileLocation | null) => {
+    setLocated(location);
+    if (location) setPage(Math.floor(location.index / pageSize));
+  }, []);
+  useLayoutEffect(() => {
+    if (!located) return;
+    const row = groupsRef.current?.querySelector<HTMLElement>('[data-located]');
+    row?.scrollIntoView?.({ block: 'center' });
+    if (located.focus) row?.querySelector<HTMLButtonElement>('.duplicate-paths__identity')?.focus({ preventScroll: true });
+  }, [located]);
   const visibleGroups = useMemo(() => {
     let offset = 0;
     return groups.flatMap((group, index) => {
@@ -710,6 +694,7 @@ export function DuplicatesWorkspace({
             <div><span>重复组</span><strong>{result.groups.length}</strong></div>
             <div><span>涉及文件</span><strong>{involved}</strong></div>
             <div><span>本次扫描文件</span><strong>{result.scannedFiles}</strong></div>
+            {groups.length > 0 && <FileLocator key={sort} label="定位重复文件或目录" names={paths} onLocate={locateCopy} />}
             <label>
               <span>排序</span>
               <select value={sort} onChange={(event) => {
@@ -780,7 +765,7 @@ export function DuplicatesWorkspace({
                 const selectedOffPage = selectedCount - pageFiles.filter(file => selectedPaths.has(file.path)).length;
                 return (
                   <article className="duplicate-group" key={group.id}>
-                    <button type="button" className="duplicate-group__visual" aria-label={`预览 ${exemplar.name}`} onClick={() => setPreview({ files: group.files, path: exemplar.path })}>
+                    <button type="button" className="duplicate-group__visual" aria-label={`预览第 ${index + 1} 组代表图 ${exemplar.name}`} onClick={() => setPreview({ files: group.files, path: exemplar.path })}>
                       <Thumbnail path={exemplar.path} kind={exemplar.kind} identity={exemplar.identity} ctimeMs={exemplar.ctimeMs} size={512} alt={exemplar.name} lazy />
                     </button>
                     <div className="duplicate-group__content">
@@ -802,6 +787,7 @@ export function DuplicatesWorkspace({
                           const keeper = !selected && selectedCount === group.files.length - 1;
                           return (
                             <DuplicateCopy key={file.path} file={file} root={result.root} group={group} index={index}
+                              located={located !== null && paths[located.index] === file.path}
                               selected={selected} keeper={keeper} copied={copiedPath === file.path} trashing={trashing}
                               setPreview={setPreview} togglePath={togglePath} copyFilePath={copyFilePath}
                               showFileInFolder={showFileInFolder} openFile={openFile} />

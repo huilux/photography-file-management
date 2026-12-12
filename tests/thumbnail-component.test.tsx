@@ -207,3 +207,23 @@ test('ordinary consumers joining a rebuild release its actual request key and ca
   await act(async () => root.render(<Thumbnail path="/rebuild-lease.jpg" kind="image" />));
   expect(window.photography.getThumbnail).toHaveBeenCalledTimes(3);
 });
+
+test('preview paints the available size of the same observation without rereading it or reusing a replaced file', async () => {
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  roots.push(root);
+  const props = { path: '/qa/handoff.jpg', kind: 'image' as const, identity: { dev: 1, ino: 7, size: 35, mtimeMs: 3 }, ctimeMs: 8 };
+  const api = vi.mocked(window.photography.getThumbnail);
+  api.mockResolvedValueOnce({ dataUrl: 'data:image/jpeg;base64,SMALL', width: 300, height: 200, source: 'cache' });
+  await act(async () => root.render(<Thumbnail {...props} size={320} />));
+  let finish!: (result: Awaited<ReturnType<typeof api>>) => void;
+  api.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await act(async () => root.render(<Thumbnail {...props} progressive size={2048} />));
+  expect(document.querySelector('img')?.src).toContain('SMALL');
+  expect(document.querySelector('img')?.getAttribute('aria-busy')).toBe('true');
+  await act(async () => finish({ dataUrl: 'data:image/jpeg;base64,FULL', width: 1800, height: 1200, source: 'cache' }));
+  expect(document.querySelector('img')?.src).toContain('FULL');
+  expect(api).toHaveBeenCalledTimes(2);
+  api.mockImplementationOnce(() => new Promise(() => {}));
+  await act(async () => root.render(<Thumbnail {...props} ctimeMs={9} progressive size={2048} />));
+  expect(document.querySelector('img')).toBeNull();
+});

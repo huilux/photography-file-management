@@ -1,7 +1,7 @@
 /* The header uses the same component heights at every supported content size. */
 .app-shell {
   display: grid;
-  grid-template: 44px minmax(0, 1fr) / minmax(0, 1fr);
+  grid-template: 40px minmax(0, 1fr) / minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
 }
@@ -19,29 +19,30 @@
   border-bottom: 1px solid var(--line);
   user-select: none;
 }
-.brand { gap: 8px; padding-right: 20px; border-right: 1px solid var(--line-strong); font-size: 14px; }
+.brand { gap: 8px; padding-right: 16px; border-right: 1px solid var(--line); font-size: 13px; }
 .brand svg { color: var(--accent); }
-.sidebar__nav { height: 100%; gap: 2px; }
+.sidebar__nav { height: 100%; gap: 4px; }
 .nav-item {
   position: relative;
   height: 100%;
   gap: 8px;
-  padding-inline: clamp(10px, 1.12vw, 20px);
+  padding-inline: clamp(8px, 1vw, 16px);
   color: var(--muted);
   font-weight: 500;
 }
 .nav-item:hover:not(:disabled) { color: var(--text); background: var(--row-hover); }
-.nav-item[aria-current] { color: var(--accent); font-weight: 600; background: var(--surface); }
+.nav-item[aria-current] { color: var(--text); font-weight: 600; }
+.nav-item[aria-current] svg { color: var(--accent); }
 .nav-item[aria-current]::after {
   content: "";
   position: absolute;
-  inset: auto 0 -1px;
+  inset: auto 8px -1px;
   height: 2px;
   background: var(--accent);
 }
 .nav-item:focus-visible { outline-offset: -4px; }
 .workspace-heading__safety { margin-left: auto; gap: 6px; color: var(--muted); font-size: var(--caption); }
-.workspace-heading__safety svg { color: var(--accent); }
+.workspace-heading__safety svg { color: var(--muted); }
 .workspace-heading__safety.is-busy { color: var(--amber); }
 .workbench-utilities { gap: 4px; border-left: 1px solid var(--line); padding-left: 12px; }
 .workbench-utilities .shortcuts-toggle { width: auto; padding-inline: 6px; font-size: var(--caption); }
@@ -245,7 +246,7 @@ progress:indeterminate { opacity: .65; }
   background: var(--sunken);
   border-radius: 4px;
 }
-.recovery-paths li { display: grid; gap: 4px; padding: 8px 12px; }
+.recovery-paths.continuous-list > ul > li { display: grid; gap: 4px; padding: 8px 12px; }
 .recovery-paths li + li { border-top: 1px solid var(--line); }
 .recovery-paths code { white-space: pre-wrap; }
 .recovery-warning { flex: none; align-items: flex-start; padding: 10px 16px; font-size: var(--caption); background: var(--amber-soft); color: var(--text-soft); }
@@ -257,3 +258,21 @@ progress:indeterminate { opacity: .65; }
   .recovery-heading { padding-block: 8px; }
   .recovery-actions { padding-block: 8px; }
 }
+
+/* Rows stay in normal flow so open path disclosures and wrapped errors can grow. */
+.continuous-list {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 4px;
+}
+.continuous-list > ul { margin: 0; padding: 0; list-style: none; }
+.continuous-list > ul > li { display: flow-root; min-width: 0; }
+.continuous-list [data-list-index]:focus-visible { outline-offset: -2px; }
+.continuous-list tbody::before, .continuous-list tbody::after { content: ''; display: table-row; }
+.continuous-list tbody::before { height: var(--space-before); }
+.continuous-list tbody::after { height: var(--space-after); }
+.result-issues { max-height: min(26dvh, 300px); margin-top: 6px; }

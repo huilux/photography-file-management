@@ -250,3 +250,33 @@ test('附属后缀区分待添加输入和已修改列表，合成输入不触�
     host.remove();
   }
 });
+
+test('侧栏方向键与首尾键切换模块，不保存或丢弃草稿', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
+  const updatePreferences = vi.fn();
+  window.photography = { updatePreferences } as unknown as PhotographyApi;
+  const step = (key: string) => act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+  try {
+    await act(async () => root.render(<SettingsWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} setPreferences={vi.fn()} />));
+    const buttons = host.querySelectorAll<HTMLButtonElement>('.settings-sidebar button');
+    const target = host.querySelector<HTMLInputElement>('[aria-label="规则 1 目标目录"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(target, 'Photo/Fuji');
+      target.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    buttons[0].focus();
+    await step('ArrowDown');
+    expect(document.activeElement).toBe(buttons[1]);
+    expect(buttons[1].getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelector('.settings-sidebar [role=status]')?.textContent).toContain('1 个模块');
+    await step('ArrowDown');
+    await step('Home');
+    expect(document.activeElement).toBe(buttons[0]);
+    expect(target.value).toBe('Photo/Fuji');
+    expect(updatePreferences).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

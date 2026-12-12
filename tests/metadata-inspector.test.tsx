@@ -18,7 +18,7 @@ test('共用预览突出焦距快门光圈ISO，缺失参数明确标记且概�
     {group:'拍摄',label:'快门',value:'1/250 s'},
     {group:'拍摄',label:'光圈',value:'F5.6'},
   ];
-  await act(async()=>root.render(<MetadataInspector file={file} onClose={vi.fn()} metadata={{path:file.path,source:'exiv2',summary,fields:summary}} />));
+  await act(async()=>root.render(<MetadataInspector file={file} metadata={{path:file.path,source:'exiv2',summary,fields:summary}} />));
   const exposure=document.querySelector('[aria-label="拍摄参数"]');
   expect(exposure?.textContent).toContain('焦距50.0 mm');
   expect(exposure?.textContent).toContain('1/250 s');
@@ -39,7 +39,7 @@ test('缺失焦距时回退突出等效焦距', async () => {
   root=createRoot(document.body.appendChild(document.createElement('div')));
   const file={path:'/equiv.jpg',name:'equiv.jpg',kind:'image',extension:'JPG',size:10,mtimeMs:1} as FileDescriptor;
   const summary=[{group:'拍摄',label:'等效焦距',value:'35 mm'}];
-  await act(async()=>root.render(<MetadataInspector file={file} onClose={vi.fn()} metadata={{path:file.path,source:'exiv2',summary,fields:summary}} />));
+  await act(async()=>root.render(<MetadataInspector file={file} metadata={{path:file.path,source:'exiv2',summary,fields:summary}} />));
   const exposure=document.querySelector('[aria-label="拍摄参数"]');
   expect(exposure?.textContent).toContain('等效焦距35 mm');
   expect(document.querySelector('.metadata-fields')?.textContent).not.toContain('35 mm');
@@ -67,7 +67,7 @@ test('预览检查器沿用概要/全部视图，原始字段搜索可清除且�
   root = createRoot(document.body.appendChild(document.createElement('div')));
   const retry = vi.fn();
   const file = { path: '/photo.jpg', name: 'photo.jpg', kind: 'image', extension: 'JPG', size: 10, mtimeMs: 1 } as FileDescriptor;
-  await act(async () => root.render(<MetadataInspector file={file} onClose={vi.fn()} onRetry={retry} metadata={{
+  await act(async () => root.render(<MetadataInspector file={file} onRetry={retry} metadata={{
     path: file.path, source: 'exiv2', warning: '部分字段读取失败',
     summary: [{ group: '拍摄', label: '相机', value: 'Panasonic' }],
     fields: [{ group: 'Exif', label: 'Exif.Image.Model', value: 'DC-S5M2' }],

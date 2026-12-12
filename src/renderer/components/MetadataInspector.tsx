@@ -1,7 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { PanelRightClose } from 'lucide-react';
 import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
-import { IconButton } from './Ui';
 import { MetadataReadWarning } from './MetadataReadWarning';
 import { MetadataRefreshButton } from './MetadataRefreshButton';
 import { formatBytes } from '../lib/format';
@@ -9,39 +7,62 @@ import { fileWithMetadataInfo } from '../lib/metadata-file-info';
 import { MetadataFields, type MetadataViewMode } from './MetadataFields';
 import { ExposureSummary, exposureFields } from './ExposureSummary';
 
-export function MetadataInspector({ file: sourceFile, metadata, onClose, onRetry, loading, children, mode: controlledMode, onModeChange }: {
+interface MetadataProps {
   file?: FileDescriptor;
   metadata: MediaMetadata | null;
-  onClose: () => void;
   onRetry?: () => void;
   loading?: boolean;
   children?: ReactNode;
+  captioned?: boolean;
   mode?: MetadataViewMode;
   onModeChange?: (mode: MetadataViewMode) => void;
-}) {
-  const file = sourceFile ? fileWithMetadataInfo(sourceFile, metadata) : undefined;
+}
+
+/** The controls and field grid survive file changes. Values belong to the current observation only. */
+export function MetadataDetails({ file, metadata, onRetry, loading, mode: controlledMode, onModeChange, embedded = false }: MetadataProps & { embedded?: boolean }) {
   const [localMode, setLocalMode] = useState<MetadataViewMode>('summary');
   const mode = controlledMode ?? localMode;
-  const setMode = (next: MetadataViewMode) => { setLocalMode(next); onModeChange?.(next); };
+  const summary = mode === 'summary';
+  const excluded = metadata && summary ? exposureFields(metadata) : [];
+  const fields = metadata ? (summary ? metadata.summary.filter(item => !excluded.includes(item)) : metadata.fields) : [];
+  // Put technical video data first, keeping every original field in the full view.
+  if (summary && file?.kind === 'video') fields.sort((a, b) => Number(a.group === '文件') - Number(b.group === '文件'));
+  return <>
+    <div className={embedded ? 'media-inspector__metadata-toolbar' : 'preview-inspector__tabs'}>
+      <div className="tab-switch" role="group" aria-label="元数据显示方式">
+        {(['summary', 'all'] as const).map(option => (
+          <button type="button" key={option} aria-pressed={mode === option} className={mode === option ? 'is-active' : ''}
+            aria-label={option === 'summary' ? '概要' : '全部元数据'}
+            onClick={() => { setLocalMode(option); onModeChange?.(option); }}>
+            {option === 'summary' ? '概要' : '全部元数据'}
+          </button>
+        ))}
+      </div>
+      {file && onRetry && <MetadataRefreshButton onRefresh={onRetry} loading={loading} />}
+    </div>
+    {file && file.kind !== 'video' && <ExposureSummary metadata={metadata} pending={!metadata} />}
+    <div className={embedded ? 'media-inspector__metadata' : 'preview-inspector__metadata'} aria-busy={loading || undefined}>
+      {metadata?.warning && <MetadataReadWarning warning={metadata.warning} onRetry={onRetry} loading={loading} />}
+      <MetadataFields fields={fields} mode={mode} filePath={file?.path} pending={!metadata && Boolean(file)} />
+    </div>
+  </>;
+}
+
+export function MetadataInspector({ file: sourceFile, children, captioned, ...props }: MetadataProps) {
+  const file = sourceFile ? fileWithMetadataInfo(sourceFile, props.metadata) : undefined;
+  // The loupe already names the current file. Comparison panels still need
+  // a source label, and failed/partial reads may not contain file attributes.
+  const showIdentity = !captioned || (props.metadata && !props.metadata.summary.some(field => field.group === '文件'));
   return <aside className="preview-inspector" aria-label="元数据">
-    <header className="preview-inspector__header"><h2>文件信息</h2><div className="preview-inspector__tools">
-      {file && onRetry ? <MetadataRefreshButton onRefresh={onRetry} loading={loading} /> : null}
-      <IconButton label="收起元数据" onClick={onClose}><PanelRightClose size={18} /></IconButton>
-    </div></header>
     {children}
     <div className="preview-inspector__scroll">
       {file ? <>
-        <div className="preview-inspector__file"><strong>{file.name}</strong><span>{file.extension || '无后缀'} · {formatBytes(file.size)}</span><small>{file.path}</small></div>
-        {!metadata ? <p role="status">正在读取元数据…</p> : null}
-        {metadata?.warning ? <MetadataReadWarning warning={metadata.warning} onRetry={onRetry} loading={loading} /> : null}
-        {metadata ? <>
-          {file.kind !== 'video' ? <ExposureSummary metadata={metadata} /> : null}
-          <div className="tab-switch preview-inspector__tabs" role="group" aria-label="元数据显示方式">
-            <button type="button" aria-label="概要" aria-pressed={mode === 'summary'} className={mode === 'summary' ? 'is-active' : ''} onClick={() => setMode('summary')}>概要</button>
-            <button type="button" aria-label="全部元数据" aria-pressed={mode === 'all'} className={mode === 'all' ? 'is-active' : ''} onClick={() => setMode('all')}>全部元数据</button>
-          </div>
-          <MetadataFields key={file.path} fields={mode === 'summary' ? metadata.summary.filter(field => !exposureFields(metadata).includes(field)) : metadata.fields} mode={mode} />
-        </> : null}
+        {showIdentity && <div className="preview-inspector__file">
+          <strong className="end-ellipsis" title={file.name}><bdi dir="ltr">{file.name}</bdi></strong>
+          <span>{file.extension || '无后缀'} · {formatBytes(file.size)}</span>
+          <small title={file.path}>{file.path}</small>
+        </div>}
+        <MetadataDetails file={file} {...props} />
       </> : <p>此侧没有对应文件</p>}
     </div>
   </aside>;

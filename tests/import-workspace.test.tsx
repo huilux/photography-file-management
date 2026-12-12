@@ -585,7 +585,10 @@ describe('mounted-media import workspace', () => {
     const card = document.querySelector<HTMLElement>('.recovery-card');
     const pathList = document.querySelector<HTMLElement>('.recovery-paths');
     if (!card || !pathList) throw new Error('recovery layout was not rendered');
-    expect(pathList.children).toHaveLength(60);
+    expect(pathList.dataset.listCount).toBe('60');
+    expect(pathList.querySelectorAll('li').length).toBeLessThan(60);
+    await act(async () => pathList.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+    expect(pathList.querySelector('[data-list-index="59"]')).not.toBeNull();
     expect(pathList.tabIndex).toBe(0);
     expect(getComputedStyle(pathList).overflowY).toBe('auto');
     expect(getComputedStyle(pathList).maxHeight).not.toBe('');
@@ -835,6 +838,44 @@ describe('mounted-media import workspace', () => {
     expect(api.executeImport).not.toHaveBeenCalled();
   });
 
+  test('图库可跨目录定位及移动焦点，定位不改变勾选、连选顺序或预览文件', async () => {
+    await choosePathsAndScan(vi.mocked(window.photography));
+    await emit({ type: 'progress', scanId, files: Object.values(files).map(file => ({ ...file, ctimeMs: 301 })), scannedFiles: 4, scannedBytes: 1_000 });
+    await emit(completeEvent());
+    const field = document.querySelector<HTMLInputElement>('[aria-label="定位来源文件或相对路径"] input')!;
+    const press = (key: string, ctrlKey = false) => act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true }));
+    });
+    await click(checkbox('选择文件 clip.MP4'));
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true })));
+    expect(document.activeElement).toBe(field);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'A/sub/STEM');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(document.querySelector('.file-locator')?.textContent).toContain('1 / 2');
+    await press('ArrowDown');
+    expect(document.querySelector('[data-located]')?.getAttribute('data-file-id')).toBe(files.raw.id);
+    await press('Enter');
+    expect(document.activeElement?.getAttribute('data-file-id')).toBe(files.raw.id);
+    await press('ArrowRight');
+    expect(document.activeElement?.getAttribute('data-file-id')).toBe(files.bVideo.id);
+    await press('Home');
+    expect(document.activeElement?.getAttribute('data-file-id')).toBe(files.aVideo.id);
+    await press('End');
+    expect(document.activeElement?.getAttribute('data-file-id')).toBe(files.bVideo.id);
+    await press('ArrowUp');
+    expect(document.activeElement?.getAttribute('data-file-id')).toBe(files.jpeg.id);
+    await press('Enter');
+    expect(document.querySelector('.file-preview__identity strong')?.textContent).toBe(files.jpeg.name);
+    await press('f', true);
+    expect(document.activeElement).not.toBe(field);
+    await press('Escape');
+    expect(document.querySelector('.import-selection-summary')?.textContent).toContain('已选 1 个文件 · 100 B');
+    await act(async () => checkbox('选择文件 stem.RW2').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true })));
+    expect(document.querySelector('.import-selection-summary')?.textContent).toContain('已选 3 个文件');
+  });
+
   test('导入图库重排后焦点仍在原文件或它的复选框，不改变选择或抢走其他控件焦点', async () => {
     let resize!: (width: number) => void;
     vi.stubGlobal('ResizeObserver', class {
@@ -938,7 +979,7 @@ describe('mounted-media import workspace', () => {
     const notice = document.querySelector<HTMLElement>('.import-selection > .notice');
     expect(notice).not.toBeNull();
     expect(notice?.querySelector('summary')?.textContent).toContain('扫描注意事项 · 1 项');
-    expect(notice?.querySelector('.paginated-list')?.textContent).toContain('已跳过符号链接');
+    expect(notice?.querySelector('.continuous-list')?.textContent).toContain('已跳过符号链接');
     expect(getComputedStyle(notice!).gridRow).toBe('3');
     expect(getComputedStyle(document.querySelector<HTMLElement>('.import-selection__body')!).gridRow).toBe('4');
     expect(getComputedStyle(document.querySelector<HTMLElement>('.import-selection-summary')!).gridRow).toBe('5');

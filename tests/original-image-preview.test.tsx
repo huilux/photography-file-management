@@ -29,6 +29,7 @@ test('decode failure does not silently fall back to a resized image and can retr
   await click('100%'); await act(async () => document.querySelector('img')!.dispatchEvent(new Event('error')));
   expect(document.querySelector('img')).toBeNull(); expect(document.body.textContent).toContain('无法解码');
   await click('重试原图'); expect(window.photography.openOriginal).toHaveBeenCalledTimes(2); expect(document.querySelector('img')!.src).toBe(url);
+  expect(window.photography.releaseOriginal).toHaveBeenCalledTimes(1);
 });
 test('a late grant after closing 100% is released without rendering', async () => {
   let finish!: (url: string) => void;
@@ -83,4 +84,17 @@ test('a second failure returns keyboard focus to retry and image loading never s
   const rotate = document.querySelector<HTMLButtonElement>('button[aria-label="顺时针旋转 90°"]')!; rotate.focus();
   await act(async () => document.querySelector<HTMLImageElement>(`img[src="${url}"]`)!.dispatchEvent(new Event('load')));
   expect(document.activeElement).toBe(rotate);
+});
+
+test('100% 解码期间保留同文件的旋转预览，不额外申请缩略图，载入后撤下预览', async () => {
+  const before = document.querySelector<HTMLImageElement>('.compare-preview__media > img')!.src;
+  vi.mocked(window.photography.getThumbnail).mockClear();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'r' })));
+  await click('100%');
+  const poster = document.querySelector<HTMLImageElement>('.original-image-poster')!;
+  expect(poster.src).toBe(before);
+  expect(poster.style.transform).toBe('rotate(90deg)');
+  expect(window.photography.getThumbnail).not.toHaveBeenCalled();
+  await act(async () => document.querySelector('img[src^="photo-original:"]')!.dispatchEvent(new Event('load')));
+  expect(poster.isConnected).toBe(false);
 });

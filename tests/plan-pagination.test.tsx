@@ -17,18 +17,30 @@ function plan(count: number): ImportPlan {
     issues: [], foldersToCreate: [], summary: { selected: count, copy: count, skipped: 0, conflicts: 0, blocking: 0, selectedBytes: count, copyBytes: count, sourceFolders: 1 } };
 }
 
-test('ten thousand plan entries mount only one hundred, filters reset pagination, final confirmation keeps the full scope', async () => {
+test('万份复制计划可连续定位和搜索，确认范围不受视口限制', async () => {
   const value = plan(10000), execute = vi.fn(); value.entries[9999].action = 'skip-identical';
   value.summary.copy--; value.summary.skipped++;
   await act(async () => root.render(<ImportPlanStep plan={value} onBack={vi.fn()} onExecute={execute} />));
-  expect(document.querySelectorAll('.import-plan-entry')).toHaveLength(100);
+  expect(document.querySelectorAll('.import-plan-entry').length).toBeLessThan(60);
   expect(document.querySelectorAll('*').length).toBeLessThan(1200);
-  const scrollToPageStart = vi.fn();
-  document.querySelector<HTMLElement>('.import-plan__sheet .paginated-list')!.scrollIntoView = scrollToPageStart;
-  await click('复制计划明细下一页');
-  expect(scrollToPageStart).toHaveBeenCalledWith({ block: 'start' });
-  expect(document.querySelector('.import-plan-entry')?.textContent).toContain('100.JPG');
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('复制计划明细分页');
+  expect(document.querySelector('.list-pagination')).toBeNull();
+  const sheet = document.querySelector<HTMLElement>('.import-plan__sheet')!;
+  expect(sheet.textContent).toContain('0.JPG');
+  await act(async () => sheet.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+  expect(document.activeElement?.closest('.import-plan-entry')?.textContent).toContain('9999.JPG');
+  expect(document.querySelectorAll('.import-plan-entry').length).toBeLessThan(60);
+  await act(async () => sheet.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
+  expect(sheet.scrollTop).toBe(0);
+  expect(sheet.textContent).toContain('0.JPG');
+  const input = document.querySelector<HTMLInputElement>('[aria-label="搜索复制计划明细"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '/source/8456');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(document.querySelectorAll('.import-plan-entry')).toHaveLength(1);
+  expect(sheet.textContent).toContain('8456.JPG');
+  expect(document.querySelector('.stage-actions__scope')?.textContent).toContain('复制 9999 份');
+  await click('清除计划搜索');
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.import-plan__filters button')].find(b => b.getAttribute('aria-label') === '相同跳过')!.click());
   expect(document.querySelectorAll('.import-plan-entry')).toHaveLength(1);
   expect(document.querySelector('.import-plan-entry')?.textContent).toContain('9999.JPG');
@@ -38,14 +50,14 @@ test('ten thousand plan entries mount only one hundred, filters reset pagination
   expect(execute).toHaveBeenCalledOnce();
 });
 
-test('an off-page conflict still blocks the entire import plan and problem rows are bounded', async () => {
+test('不在视口内的冲突仍阻止整批，问题列表按需挂载', async () => {
   const value = plan(201); value.entries[200].action = 'conflict'; value.summary.conflicts = 1;
   value.issues = Array.from({ length: 201 }, (_, i) => ({ id: String(i), severity: 'blocking', code: 'target-conflict', message: `问题 ${i}` }));
   await act(async () => root.render(<ImportPlanStep plan={value} onBack={vi.fn()} onExecute={vi.fn()} />));
-  expect(document.querySelectorAll('.import-plan__issues .notice')).toHaveLength(100);
+  expect(document.querySelectorAll('.import-plan__issues .notice').length).toBeLessThan(40);
   expect([...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === '最终确认')?.disabled).toBe(true);
-  await click('复制计划问题下一页');
-  expect(document.querySelector('.import-plan__issues')?.textContent).toContain('问题 100');
+  await act(async () => document.querySelector('.import-plan__issues')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+  expect(document.querySelector('.import-plan__issues')?.textContent).toContain('问题 200');
 });
 
 test('changing a paginated list resets to the first page and empty lists stay usable', async () => {
@@ -87,10 +99,14 @@ test('同名来源按目录分组，打开明细可核对两个绝对路径，�
   await act(async () => { line.open = true; line.dispatchEvent(new Event('toggle')); });
   expect(line.querySelector('.transfer-detail')?.textContent).toContain(value.entries[0].source);
   expect(line.querySelector('.transfer-detail')?.textContent).toContain(value.entries[0].target);
+  await click('折叠所有目录组');
+  expect(document.querySelector('.import-plan-entry')).toBeNull();
+  await click('展开所有目录组');
+  expect(document.querySelector('.transfer-detail')?.textContent).toContain(value.entries[0].source);
   expect(document.querySelector('.import-plan__actions')?.textContent).toContain('复制 2 份');
 });
 
-test('即使统计缺少冲突，页外冲突条目仍禁止执行，并可直接定位核对', async () => {
+test('即使统计缺少冲突，远端冲突条目仍禁止执行，并可直接定位核对', async () => {
   const value = plan(101);
   value.entries[100].action = 'conflict';
   const execute = vi.fn();

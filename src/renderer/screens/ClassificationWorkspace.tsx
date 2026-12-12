@@ -47,7 +47,7 @@ import type {
   RecoverySummary,
 } from '../../shared/contracts';
 import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
-import { PaginatedList } from '../components/PaginatedList';
+import { ContinuousList } from '../components/ContinuousList';
 import { ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
 import { errorMessage, formatBytes, formatDate } from '../lib/format';
 import { DEFAULT_CLASSIFICATION_RULES, suggestClassificationRules } from '../../shared/classification-rules';
@@ -1009,9 +1009,9 @@ export function ClassificationWorkspace({
           <span className="eyebrow">执行结果</span>
           <h2>{execution?.message ?? '操作完成'}</h2>
           <TaskReportAction reportId={execution?.reportId} reportError={execution?.reportError} />
-          {execution?.issues.length ? <PaginatedList items={execution.issues} label="归类结果问题">{page => page.map(item =>
+          {execution?.issues.length ? <ContinuousList items={execution.issues} label="归类结果问题" estimate={52} className="result-issues">{item => (
             <Notice key={item.id} tone="warning">{item.message}{item.path && <code>{item.path}</code>}</Notice>
-          )}</PaginatedList> : null}
+          )}</ContinuousList> : null}
           <p>
             {execution?.status === 'completed'
               ? `已移动 ${execution.moved} 个文件，恢复日志已安全关闭。`

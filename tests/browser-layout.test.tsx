@@ -348,3 +348,60 @@ test('弹层打开期间，双侧面板、搜索和网格模式快捷键不影�
   expect(document.activeElement).not.toBe(document.querySelector('[aria-label="搜索当前目录"]'));
   expect(document.querySelector('.file-preview-dialog')).not.toBeNull();
 });
+
+test('大图切换不请求被遮住的检查器预览，退出后检查器跟随当前选择', async () => {
+  const fresh = files.map(file => ({ ...file, ctimeMs: 29 }));
+  vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({
+    directory: '/photos', parent: '/', files: fresh, sidecarCount: 0, directories: [], warnings: [],
+  });
+  await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+  await act(async () => document.querySelector<HTMLElement>('.media-card')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  vi.mocked(window.photography.getThumbnail).mockClear();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+  const calls = vi.mocked(window.photography.getThumbnail).mock.calls;
+  expect(calls.some(([path, size]) => path === files[1].path && size === 760)).toBe(false);
+  expect(calls.some(([path, size]) => path === files[1].path && size === 2048)).toBe(true);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('.media-inspector__title strong')?.textContent).toBe(files[1].name);
+  expect(vi.mocked(window.photography.getThumbnail).mock.calls.map(([path, size]) => [path, size])).toContainEqual([files[1].path, 760]);
+});
+
+test('拖动缩略图密度时复用 512 档观察，单图只保留一处清理入口和排序控件', async () => {
+  const callbacks: ((entries: { isIntersecting: boolean }[]) => void)[] = [];
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(target: Element) {
+      if (target.closest('.media-card')) callbacks.push(this.callback);
+    }
+    disconnect() {}
+  });
+  try {
+    const fresh = files.map(file => ({ ...file, ctimeMs: 813 }));
+    vi.mocked(window.photography.listDirectory).mockResolvedValueOnce({
+      directory: '/photos', parent: '/', files: fresh, sidecarCount: 0, directories: [], warnings: [],
+    });
+    vi.mocked(window.photography.getThumbnail).mockResolvedValue({
+      dataUrl: 'data:image/png;base64,Y2FjaGU=', width: 512, height: 256, source: 'cache',
+    });
+    await act(async () => root.render(<BrowserWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+    const show = async () => act(async () => callbacks.splice(0).forEach(callback => callback([{ isIntersecting: true }])));
+    await show();
+    const slider = document.querySelector<HTMLInputElement>('.thumbnail-size input')!;
+    for (const value of [132, 136, 175, 191, 218, 260]) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, String(value));
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await show();
+    }
+    const sizes = vi.mocked(window.photography.getThumbnail).mock.calls.map(([, size]) => size);
+    expect(sizes.filter(size => size !== 760)).toEqual([512, 512]);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="单图视图"]')!.click());
+    expect(document.querySelectorAll('[aria-label="移入回收站"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[aria-label="排序字段"]')).toHaveLength(1);
+    expect(document.querySelector('.browser-statusbar [aria-label="排序字段"]')).not.toBeNull();
+    expect(document.querySelector('.media-grid-heading')).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

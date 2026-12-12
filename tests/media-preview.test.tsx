@@ -70,7 +70,7 @@ test('紧凑预览缩放、旋转、切换和文件操作针对当前文件', as
 test('水平滚动不改变图片缩放，垂直滚动继续缩放', async () => {
   const canvas = document.querySelector('.compare-preview__canvas')!;
   await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaX: 80, deltaY: 0, bubbles: true })));
-  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+  expect(Number(document.querySelector<HTMLElement>('.compare-preview__zoom-readout')?.dataset.scale)).toBeCloseTo(1, 2);
   await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
 });
@@ -85,7 +85,7 @@ test('滚轮围绕鼠标位置缩放并阻止默认滚动，触控板小位移�
   expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).toMatch(/, 18(?:\.|px)/u);
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '0' })));
   await act(async () => canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true })));
-  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+  expect(Number(document.querySelector<HTMLElement>('.compare-preview__zoom-readout')?.dataset.scale)).toBeCloseTo(1, 2);
   expect(document.querySelector('.compare-preview__media')?.getAttribute('style')).not.toContain('scale(1.12)');
 });
 
@@ -113,18 +113,19 @@ test('失去指针捕获后停止拖动，不会继续跟随鼠标移动', async
 });
 
 test('图片可用加减键缩放并受限于 25%～800%，单按钮可在 100% 与适应窗口间切换', async () => {
-  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('适应比例 100%');
+  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toBe('适应窗口');
+  expect(document.querySelector('.preview-readouts')?.textContent?.match(/100%/gu)).toHaveLength(1);
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('112%');
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '-' })));
-  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+  expect(Number(document.querySelector<HTMLElement>('.compare-preview__zoom-readout')?.dataset.scale)).toBeCloseTo(1, 2);
   for (let i = 0; i < 30; i++) await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '+' })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('800%');
   for (let i = 0; i < 40; i++) await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: '-' })));
   expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('25%');
   const fitToggle = [...document.querySelectorAll<HTMLButtonElement>('.single-file-preview__zoom-controls button')].find(b => b.textContent === '适应窗口')!;
   await act(async () => fitToggle.click());
-  expect(document.querySelector('.compare-preview__zoom-readout')?.textContent).toContain('100%');
+  expect(Number(document.querySelector<HTMLElement>('.compare-preview__zoom-readout')?.dataset.scale)).toBeCloseTo(1, 2);
 });
 
 test('组合键及正在编辑的控件不会旋转图片、缩放或切换素材', async () => {
@@ -254,6 +255,13 @@ test('万张目录只渲染视口附近的胶片，跳转仍能显示当前项',
   expect(vi.mocked(window.photography.getThumbnail).mock.calls.length).toBeLessThan(40);
   await click('下一项');
   expect(document.querySelector('.filmstrip .is-active')?.getAttribute('title')).toBe('5001.jpg');
+  expect(document.querySelectorAll('.filmstrip button[tabindex="0"]')).toHaveLength(1);
+  document.querySelector<HTMLButtonElement>('.filmstrip .is-active')!.focus();
+  for (let n = 0; n < 15; n++) {
+    await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+  }
+  expect(document.activeElement?.getAttribute('title')).toBe('5016.jpg');
+  expect(document.activeElement).toBe(document.querySelector('.filmstrip .is-active'));
   await click('隐藏胶片栏');
   expect(document.querySelector('.filmstrip')).toBeNull();
 });
@@ -271,4 +279,20 @@ test('连续换片时焦点停留在同一个导航操作，抵达末项后不�
   await click('上一项');
   expect(document.activeElement?.getAttribute('aria-label')).toBe('上一项');
   expect(onClose).not.toHaveBeenCalled();
+});
+
+test('旧照片的复制失败和外部打开回包不会在新文件或快速折返后闪现', async () => {
+  let failCopy!: (cause: Error) => void;
+  vi.mocked(window.photography.copyPath).mockReturnValueOnce(new Promise((_, reject) => { failCopy = reject; }));
+  await clickMoreAction('复制路径');
+  await click('下一项');
+  await act(async () => failCopy(new Error('旧照片的复制请求')));
+  expect(document.body.textContent).not.toContain('旧照片的复制请求');
+  let finishOpen!: (message: string) => void;
+  vi.mocked(window.photography.openPath).mockReturnValueOnce(new Promise(resolve => { finishOpen = resolve; }));
+  await clickMoreAction('用默认应用打开');
+  await click('上一项');
+  await click('下一项');
+  await act(async () => finishOpen('已经离开的播放请求'));
+  expect(document.body.textContent).not.toContain('已经离开的播放请求');
 });

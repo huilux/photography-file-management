@@ -6,7 +6,7 @@ import { Button, Notice, Spinner } from '../components/Ui';
 import { errorMessage, formatDate } from '../lib/format';
 import { useRecoveryProgress } from '../lib/use-recovery-progress';
 import { FileTaskProgress } from '../components/FileTaskProgress';
-import { PaginatedList } from '../components/PaginatedList';
+import { ContinuousList } from '../components/ContinuousList';
 
 export function ImportRecoveryWorkspace({
   summary,
@@ -116,13 +116,9 @@ export function ImportRecoveryWorkspace({
           </Notice>
         ) : null}
         {paths.length > 0 && currentSummary.needsAttention ? (
-          <PaginatedList items={paths} label="需要人工检查的路径">{visible => <ul
-            className="recovery-paths"
-            aria-label="需要人工检查的路径"
-            tabIndex={0}
-          >
-            {visible.map((path) => <li key={path}><code>{path}</code></li>)}
-          </ul>}</PaginatedList>
+          <ContinuousList items={paths} label="需要人工检查的路径" estimate={38} className="recovery-paths">
+            {path => <code>{path}</code>}
+          </ContinuousList>
         ) : null}
         {error ? <Notice tone="danger">{error}</Notice> : null}
         {busy === 'recover' ? <FileTaskProgress progress={progress} /> : null}

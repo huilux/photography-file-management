@@ -48,6 +48,7 @@ import { PathDetails } from '../components/PathDetails';
 import { DirectoryExtensions } from '../components/DirectoryExtensions';
 import { CleanupStatus } from '../components/CleanupStatus';
 import { useCleanupTask } from '../lib/useCleanupTask';
+import { useFindField } from '../components/FileLocator';
 import { PaginatedList } from '../components/PaginatedList';
 import { PreparationStatus } from '../components/PreparationStatus';
 import { usePreparationTask } from '../lib/usePreparationTask';
@@ -475,7 +476,6 @@ function ComparePreview({
       }>
       <div className={`compare-preview ${showInspector ? 'has-inspector' : ''}`}>
         <PreviewPanel
-          externalInspector
           label="A"
           file={fileA}
           metadata={metadataA.metadata}
@@ -483,7 +483,6 @@ function ComparePreview({
           onViewChange={(updater) => updateView('A', updater)}
         />
         <PreviewPanel
-          externalInspector
           label="B"
           file={fileB}
           metadata={metadataB.metadata}
@@ -493,10 +492,7 @@ function ComparePreview({
         {showInspector ? <MetadataInspector file={inspectorSide === 'A' ? fileA : fileB}
           metadata={inspectorMetadata.metadata}
           loading={inspectorMetadata.loading}
-          onRetry={inspectorMetadata.retry} onClose={() => {
-            setShowInspector(false);
-            document.querySelector<HTMLButtonElement>('.preview-overlay .reconcile-preview__metadata-toggle')?.focus();
-          }}>
+          onRetry={inspectorMetadata.retry}>
           <div className="preview-inspector__sides" role="group" aria-label="查看哪侧元数据">
             {(['A', 'B'] as const).map((side) => <button key={side} aria-pressed={inspectorSide === side} disabled={side === 'A' ? !fileA : !fileB} onClick={() => setInspectorSide(side)}>目录 {side}</button>)}
           </div>
@@ -567,6 +563,9 @@ export function ReconcileWorkspace({
   const [extensionBusy, setExtensionBusy] = useState({ A: false, B: false });
   const [search, setSearch] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
+  useFindField(searchRef);
+  const [reviewChecks, setReviewChecks] = useState(false);
+  const checkedToggle = useRef<HTMLButtonElement>(null);
   const [sort, setSort] = useState<'name' | 'modified'>('name');
   const [selectedKey, setSelectedKey] = useState('');
   const [checkedPaths, setCheckedPaths] = useState<Set<string>>(new Set());
@@ -598,6 +597,7 @@ export function ReconcileWorkspace({
     void window.photography.invalidateReconcile?.().catch(() => undefined);
     setResult(null);
     setCheckedPaths(new Set());
+    setReviewChecks(false);
     setPreviewRow(null);
     setPendingDeletion(null);
     setDeletionNotice(null);
@@ -748,6 +748,7 @@ export function ReconcileWorkspace({
     setLoading(true);
     setResult(null);
     setCheckedPaths(new Set());
+    setReviewChecks(false);
     setPreviewRow(null);
     setError('');
     setCleanupFailures([]);
@@ -790,12 +791,20 @@ export function ReconcileWorkspace({
     }
   }
 
+  // A review row can disappear when the last check in it is cleared.
+  useLayoutEffect(() => {
+    if (reviewChecks && document.activeElement === document.body && !document.querySelector('[aria-modal="true"]')) {
+      checkedToggle.current?.focus({ preventScroll: true });
+    }
+  }, [reviewChecks, checkedPaths]);
+  const reviewedPaths = reviewChecks ? checkedPaths : null;
   const visibleRows = useMemo(() => {
     if (!result) return [];
     const normalizedSearch = search.trim().toLocaleLowerCase('zh-CN');
     const rows = result.rows.filter(
-      (row) =>
-        (statusFilter === 'all' || (statusFilter === 'differences' ? row.status !== 'matched' : row.status === statusFilter)) &&
+      (row) => reviewedPaths
+        ? row.filesA.some(file => reviewedPaths.has(file.path)) || row.filesB.some(file => reviewedPaths.has(file.path))
+        : (statusFilter === 'all' || (statusFilter === 'differences' ? row.status !== 'matched' : row.status === statusFilter)) &&
         (!normalizedSearch ||
           row.displayStem.toLocaleLowerCase('zh-CN').includes(normalizedSearch) ||
           [...row.filesA, ...row.filesB].some((file) =>
@@ -816,7 +825,7 @@ export function ReconcileWorkspace({
       }
       return naturalCollator.compare(left.displayStem, right.displayStem);
     });
-  }, [result, search, statusFilter, sort]);
+  }, [result, search, statusFilter, sort, reviewedPaths]);
 
   const totals = useMemo(() => result?.rows.reduce((counts, row) => {
     counts.A += row.filesA.length;
@@ -863,7 +872,7 @@ export function ReconcileWorkspace({
     return { attached, retained: [...retained], bytes };
   }, [result, pendingDeletion]);
   const allMatched = result && result.rows.length > 0 && result.summary.matched === result.rows.length;
-  const canReset = result && result.rows.length > 0 && (statusFilter !== 'all' || search.trim());
+  const canReset = result && result.rows.length > 0 && (reviewChecks || statusFilter !== 'all' || search.trim());
 
   const scopeControls = (
     <div className="reconcile-setup-summary matching-controls">
@@ -946,8 +955,8 @@ export function ReconcileWorkspace({
                 ['all', '全部', result.rows.length],
               ] as const).map(([value, label, count]) => (
                 <button className="segmented-action" key={value} aria-label={label} data-count={count}
-                  aria-description={`${count} 项`} aria-pressed={statusFilter === value}
-                  onClick={() => setStatusFilter(value)}
+                  aria-description={`${count} 项`} aria-pressed={!reviewChecks && statusFilter === value}
+                  onClick={() => { setReviewChecks(false); setStatusFilter(value); }}
                   title={value === 'conflict' ? '同一文件名主体在任意一侧有多个文件，无法唯一配对' : undefined}
                 >{label}</button>
               ))}
@@ -957,8 +966,15 @@ export function ReconcileWorkspace({
               <input
                 ref={searchRef}
                 type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                value={reviewChecks ? '' : search}
+                title="Ctrl+F 搜索文件名 · Esc 清空"
+                aria-keyshortcuts="Control+f"
+                onKeyDown={event => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+                  if (reviewChecks) setReviewChecks(false);
+                  else setSearch('');
+                }}
+                onChange={(event) => { setReviewChecks(false); setSearch(event.target.value); }}
                 placeholder="搜索文件名"
                 aria-label="搜索对账文件名"
               />
@@ -1009,7 +1025,14 @@ export function ReconcileWorkspace({
               <small title={extensionsA}>{parseExtensionInput(extensionsA).join(' / ')}</small>
               <span>{totals?.A} 个文件</span>
             </div>
-            <span aria-live="polite">{visibleRows.length} / {result.rows.length} 项</span>
+            <div className="diff-result-count">
+              <span aria-live="polite">{visibleRows.length} / {result.rows.length} 项</span>
+              {checkedPaths.size || reviewChecks ? <button ref={checkedToggle} type="button" aria-pressed={reviewChecks}
+                title={reviewChecks ? '恢复之前的搜索与筛选' : '核对全部已选行，包括筛选外的选择'}
+                onClick={() => setReviewChecks(value => !value)}>
+                {reviewChecks ? '返回筛选' : '只看已选行'}
+              </button> : null}
+            </div>
             <div>
               <span className="directory-letter">B</span>
               <strong>{directoryB.split('/').filter(Boolean).at(-1)}</strong>
@@ -1021,15 +1044,17 @@ export function ReconcileWorkspace({
           <VirtualReconcileRows key={result.planId} rows={visibleRows}
             emptyContent={<>
               {!result.rows.length ? '当前范围内没有参与对账的文件' :
+                reviewChecks ? '已清空勾选，可返回原筛选' :
                 allMatched && !search.trim() ? <><Check size={18} />{result.summary.matched} 项均已配对</> :
                 <><Search size={18} />当前筛选下没有素材项</>}
               {canReset ? <Button onClick={() => {
+                setReviewChecks(false);
                 setSearch('');
                 setStatusFilter('all');
                 searchRef.current?.focus();
               }}>查看全部结果</Button> : null}
             </>}
-            resetKey={`${result.planId}\0${statusFilter}\0${sort}\0${search}`}
+            resetKey={`${reviewChecks}\0${result.planId}\0${statusFilter}\0${sort}\0${search}`}
             selectedKey={selectedKey} onSelect={setSelectedKey} onOpen={openPreview}
             onDeleteSide={requestRowDeletion} deleteDisabled={deleting || loading}
             checkedPaths={checkedPaths} onToggleFile={toggleFile} />

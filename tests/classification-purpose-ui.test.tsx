@@ -406,5 +406,32 @@ test('10,000 single-file purpose marks update source and directory summaries wit
   expect(document.querySelector('[aria-label="暂不处理统计"]')?.textContent).toContain('10000 个文件');
   expect(document.querySelector('[aria-label="普通素材统计"]')?.textContent).toContain('0 个文件');
   expect(document.querySelector('[aria-label="编辑 mixed 的用途"]')?.textContent).toContain('单独 暂不处理 · 10000');
-  expect(document.querySelectorAll('.purpose-file-card')).toHaveLength(60);
+  const surface = document.querySelector<HTMLElement>('.purpose-file-grid')!;
+  expect(surface.dataset.listCount).toBe('10000');
+  expect(document.querySelectorAll('.purpose-file-card').length).toBeLessThan(60);
+  await act(async () => surface.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+  expect(document.activeElement?.closest('[data-list-index]')?.getAttribute('data-list-index')).toBe('9999');
+  expect(document.querySelectorAll('.purpose-file-card').length).toBeLessThan(60);
+  expect(document.body.textContent).not.toContain('下一页');
+});
+
+test('定位远处文件后可从勾选框继续移动和连选，查找本身不改用途', async () => {
+  const many = Array.from({ length: 2000 }, (_, index) => file(index));
+  vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', parent: '/media', files: many, warnings: [], sidecarCount: 0, directories: [] });
+  const assign = vi.fn();
+  await act(async () => root.render(<ClassificationPurposeEditor root="/media" directory="/media/mixed"
+    selectedFolders={new Set(['/media/mixed'])} sidecarExtensions={['XMP']} assignments={[]} groups={[]}
+    config={DEFAULT_PURPOSE_CONFIG} onAssignments={assign} onGroups={vi.fn()} initialSortDirection="asc" />));
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="定位本层文件"]')!;
+  await change(field, '1599.jpg');
+  expect(document.querySelector('[data-located]')?.textContent).toContain('1599.JPG');
+  await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('预览 1599.JPG');
+  const checkbox = document.querySelector<HTMLInputElement>('[aria-label="选择文件 1599.JPG"]')!;
+  await act(async () => { checkbox.focus(); checkbox.click(); });
+  await act(async () => checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true })));
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('选择文件 1600.JPG');
+  expect(document.querySelector('.purpose-target')?.textContent).toContain('2 个文件');
+  expect(document.querySelectorAll('.purpose-file-card').length).toBeLessThan(60);
+  expect(assign).not.toHaveBeenCalled();
 });

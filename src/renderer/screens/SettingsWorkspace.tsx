@@ -219,7 +219,18 @@ export function SettingsWorkspace({
     <div className="settings-layout">
       <aside className="settings-sidebar" aria-label="设置模块">
         <h2>设置</h2>
-        <nav aria-label="设置分类">
+        <nav aria-label="设置分类" onKeyDown={event => {
+          if (event.defaultPrevented || event.nativeEvent.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+          const controls = [...event.currentTarget.querySelectorAll('button')];
+          const index = controls.indexOf(event.target as HTMLButtonElement);
+          if (index < 0) return;
+          const next = event.key === 'ArrowDown' ? index + 1 : event.key === 'ArrowUp' ? index - 1
+            : event.key === 'Home' ? 0 : event.key === 'End' ? controls.length - 1 : undefined;
+          if (next === undefined) return;
+          event.preventDefault();
+          controls[next]?.focus();
+          controls[next]?.click();
+        }}>
           {moduleGroups.map((group) => (
             <div key={group.title}>
               <h3>{group.title}</h3>
@@ -235,7 +246,10 @@ export function SettingsWorkspace({
             </div>
           ))}
         </nav>
-        <p>每个模块独立保存。<br />切换工作区会保留本次草稿，重启后只保留已保存的设置。</p>
+        <p>
+          {Object.values(unsaved).some(Boolean) && <strong role="status">{Object.values(unsaved).filter(Boolean).length} 个模块有未保存的更改</strong>}
+          每个模块独立保存。切换工作区保留本次草稿，重启后只保留已保存的设置。
+        </p>
       </aside>
 
       <section ref={content} className="settings-main" aria-label="设置内容">

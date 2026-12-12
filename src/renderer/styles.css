@@ -7,35 +7,35 @@
   --caption: 12px;
   --step: 4px;
   --control: 32px;
-  --radius: 5px;
-  --bar: 40px;
+  --radius: 4px;
+  --bar: 38px;
   --edge: 16px;
   --fast: 100ms;
-  --media-canvas: #121212;
-  --thumb-canvas: #181818;
-  --sunken: #171819;
+  --media-canvas: #151515;
+  --thumb-canvas: #111111;
+  --sunken: #1d1e20;
   --bg: #1b1c1e;
-  --shell: #1e2022;
-  --surface: #242628;
-  --surface-raised: #2e3033;
-  --surface-soft: #36393c;
-  --input-bg: #191b1d;
-  --row-hover: #303336;
-  --line: #393c3e;
-  --line-strong: #53585b;
-  --text: #f3f4f4;
-  --text-soft: #d4d7d8;
-  --muted: #b5bbbf;
-  --faint: #aab1b5;
-  --primary: #0d7162;
-  --primary-hover: #107c6a;
-  --primary-active: #0b6053;
+  --shell: #191a1c;
+  --surface: #26272a;
+  --surface-raised: #303236;
+  --surface-soft: #383a3e;
+  --input-bg: #1c1d20;
+  --row-hover: #34363a;
+  --line: #3c3e41;
+  --line-strong: #55585f;
+  --text: #f1f2f4;
+  --text-soft: #d8dbdf;
+  --muted: #b9bfc6;
+  --faint: #adb3bc;
+  --primary: #225f9f;
+  --primary-hover: #2a6ead;
+  --primary-active: #194e88;
   --primary-contrast: #ffffff;
-  --accent: #81d6bf;
-  --accent-hover: #a2ecd4;
-  --accent-soft: #273e39;
-  --accent-border: #477f73;
-  --accent-contrast: #10241e;
+  --accent: #95c9ff;
+  --accent-hover: #b0d8ff;
+  --accent-soft: #273b54;
+  --accent-border: #4a82bb;
+  --accent-contrast: #0b2137;
   --amber: #f2c37a;
   --amber-soft: #403528;
   --amber-border: #85663c;
@@ -47,7 +47,7 @@
   --green: #86d398;
   --green-soft: #263c30;
   --green-border: #427252;
-  --focus: #a5cfff;
+  --focus: #b3dbff;
   --scrim: rgb(6 7 8 / 74%);
   --overlay-badge-bg: rgb(17 18 19 / 90%);
   --overlay-badge-text: #fafafa;
@@ -59,29 +59,29 @@
 
 :root[data-theme='light'] {
   color-scheme: light;
-  --media-canvas: #232323;
-  --thumb-canvas: #dedede;
-  --sunken: #e7eaeb;
-  --bg: #eff1f2;
+  --media-canvas: #222222;
+  --thumb-canvas: #dadbdd;
+  --sunken: #e4e6ea;
+  --bg: #edeef1;
   --shell: #ffffff;
-  --surface: #f8f9f9;
+  --surface: #f8f9fb;
   --surface-raised: #ffffff;
-  --surface-soft: #e9edee;
+  --surface-soft: #e8ebf0;
   --input-bg: #ffffff;
-  --row-hover: #e7ecec;
-  --line: #d2d7d9;
-  --line-strong: #adb6ba;
-  --text: #181b1d;
-  --text-soft: #374148;
-  --muted: #515c62;
-  --faint: #566168;
-  --primary: #086c5d;
-  --primary-hover: #055d4e;
-  --primary-active: #064c41;
-  --accent: #006451;
-  --accent-hover: #004b3e;
-  --accent-soft: #d9eee8;
-  --accent-border: #77b6a9;
+  --row-hover: #e6eaf1;
+  --line: #d4d8de;
+  --line-strong: #b3b9c2;
+  --text: #181b21;
+  --text-soft: #38414f;
+  --muted: #505c6b;
+  --faint: #556071;
+  --primary: #1a5d9e;
+  --primary-hover: #144c88;
+  --primary-active: #0e427b;
+  --accent: #154e89;
+  --accent-hover: #113f72;
+  --accent-soft: #daeafa;
+  --accent-border: #74a1d0;
   --accent-contrast: #ffffff;
   --amber: #88500b;
   --amber-soft: #fff2db;
@@ -301,6 +301,25 @@ summary.path-picker__path:hover { color: var(--accent); }
 .format-stamp--raw { color: var(--amber); }
 .format-stamp--video { color: var(--accent); }
 
+/* Only transitions between user-initiated modes move. A frame change never animates the image. */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes enter-panel {
+    from { opacity: .35; transform: translateX(7px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes enter-menu {
+    from { opacity: .35; transform: translateY(-4px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes enter-surface { from { opacity: .72; } to { opacity: 1; } }
+  .preview-inspector, .media-inspector { animation: enter-panel 145ms ease-out; }
+  .preview-actions-menu, .path-details-popover, .browser-current-path[open] .browser-path-popover,
+  .reconcile-cleanup-menu[open] .cleanup-actions { animation: enter-menu 110ms ease-out; }
+  .confirmation-dialog, .workspace > .empty-state, .import-plan, .plan-stage, .settings-module,
+  .filmstrip, .browser-comparison-tools, .browser-batch-tools { animation: enter-surface 125ms ease-out; }
+  .nav-item, .folder-row, .media-card, .tab-switch button, .browser-kind-filters button,
+  .browser-view-mode button { transition: background-color var(--fast), color var(--fast), border-color var(--fast); }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::after, *::before { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }

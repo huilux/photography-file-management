@@ -3,63 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { FileIdentity, MediaKind, ThumbnailResult } from '../../shared/contracts';
 import { errorMessage } from '../lib/format';
 import { Button } from './Ui';
-
-const cache = new Map<string, ThumbnailResult>();
-interface PendingThumbnailRequest { promise: Promise<ThumbnailResult>; id: string; key: string; consumers: number; settled: boolean }
-const pending = new Map<string, PendingThumbnailRequest>();
-let cacheBytes = 0;
-const resultBytes = (result: ThumbnailResult) => (result.dataUrl?.length ?? 0) * 2;
-
-function readCache(key: string): ThumbnailResult | undefined {
-  const value = cache.get(key);
-  if (value) {
-    cache.delete(key);
-    cache.set(key, value);
-  }
-  return value;
-}
-
-function forgetCache(key: string): void {
-  const previous = cache.get(key);
-  if (previous) cacheBytes -= resultBytes(previous);
-  cache.delete(key);
-}
-
-function requestThumbnail(key: string, path: string, size: number, regenerate = false) {
-  const requestKey = `${key}:${regenerate}`;
-  let entry = pending.get(`${key}:true`) ?? (!regenerate ? pending.get(requestKey) : undefined);
-  if (!entry) {
-    const id = crypto.randomUUID();
-    let operation: Promise<ThumbnailResult>;
-    try { operation = window.photography.getThumbnail(path, size, regenerate, id); }
-    catch (error) { operation = Promise.reject(error); }
-    const created: PendingThumbnailRequest = { id, key: requestKey, consumers: 0, settled: false, promise: operation.then(value => {
-      if (!value.dataUrl || !created.consumers) return value;
-      forgetCache(key);
-      cache.set(key, value); cacheBytes += resultBytes(value);
-      while (cache.size > 128 || cacheBytes > 24 * 1024 * 1024) {
-        const oldest = cache.keys().next().value!;
-        cacheBytes -= resultBytes(cache.get(oldest)!); cache.delete(oldest);
-      }
-      return value;
-    }).finally(() => {
-      created.settled = true;
-      if (pending.get(requestKey) === created) pending.delete(requestKey);
-    }) };
-    pending.set(requestKey, created); entry = created;
-  }
-  entry.consumers += 1;
-  const shared = entry;
-  let released = false;
-  return { promise: shared.promise, release: () => {
-    if (released) return;
-    released = true; shared.consumers -= 1;
-    if (!shared.consumers && !shared.settled) {
-      if (pending.get(shared.key) === shared) pending.delete(shared.key);
-      void window.photography.cancelThumbnail?.(shared.id).catch(() => undefined);
-    }
-  } };
-}
+import { cachedThumbnail, forgetCache, interimFrame, readCache, requestThumbnail, thumbnailRevision } from '../lib/thumbnail-store';
 
 interface ThumbnailProps {
   path: string;
@@ -72,6 +16,7 @@ interface ThumbnailProps {
   identity?: FileIdentity;
   ctimeMs?: number;
   retryable?: boolean;
+  progressive?: boolean;
 }
 
 function useInView(enabled: boolean, root: RefObject<Element | null> | null) {
@@ -99,13 +44,16 @@ export function Thumbnail({
   identity,
   ctimeMs,
   retryable = false,
+  progressive = false,
 }: ThumbnailProps) {
-  const key = JSON.stringify([path, size, identity?.dev, identity?.ino, identity?.size, identity?.mtimeMs, ctimeMs]);
+  const revision = thumbnailRevision(path, identity, ctimeMs);
+  const key = revision + size;
   const resultKey = useRef(key);
   const [storedResult, setResult] = useState<ThumbnailResult | null>(() => readCache(key) ?? null);
-  const result = resultKey.current === key ? storedResult : null;
+  const changed = resultKey.current !== key;
+  const result = changed ? cachedThumbnail(key) ?? null : storedResult;
   const lease = useRef<(() => void) | null>(null);
-  const [loading, setLoading] = useState(!cache.has(key));
+  const [loading, setLoading] = useState(!cachedThumbnail(key));
   const { ref: placeholderRef, inView } = useInView(lazy, root);
   const shouldLoad = !lazy || inView;
   const requestGeneration = useRef(0);
@@ -142,19 +90,34 @@ export function Thumbnail({
   }, [key, path, size]);
 
   useEffect(() => {
-    if (shouldLoad && !(resultKey.current === key && result?.dataUrl)) load();
+    // Capture the result from this render before the decoder releases its lease.
+    if (shouldLoad && result) {
+      if (resultKey.current !== key) {
+        resultKey.current = key;
+        setResult(result);
+        setLoading(false);
+      }
+    } else if (shouldLoad) load();
     return () => { requestGeneration.current += 1; lease.current?.(); lease.current = null; };
   }, [load, shouldLoad]);
 
-  if (result?.dataUrl) {
+  const interim = !result && progressive && identity && ctimeMs !== undefined && (changed || loading)
+    ? interimFrame(revision) : undefined;
+  const src = result?.dataUrl ?? interim?.result.dataUrl;
+  if (src) {
     return (
       <img
         ref={lazy ? placeholderRef : undefined}
         className={`thumbnail-image ${className}`}
-        src={result.dataUrl}
+        src={src}
+        aria-busy={Boolean(interim) || undefined}
         alt={alt}
         draggable={false}
         onError={() => {
+          if (interim) {
+            forgetCache(interim.key);
+            return;
+          }
           requestGeneration.current += 1;
           forgetCache(key);
           setLoading(false);

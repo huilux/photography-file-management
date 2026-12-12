@@ -1,3 +1,5 @@
+import { FileLocator, type FileLocation } from './FileLocator';
+import { ContinuousList } from './ContinuousList';
 import { useWorkspaceDraft, useDraftField, type DraftSession } from '../lib/workspace-draft';
 import { compareCaptureTimes, metadataCaptureTime, type CaptureTime } from '../../shared/capture-time';
 import { requestDirectoryListing } from '../lib/directory-request';
@@ -68,6 +70,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   const [loaded, setLoaded] = useState(false);
   const [showFiles, setShowFiles] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [location, setLocation] = useState<FileLocation | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const anchor = useRef<string | undefined>(undefined);
   const [sort, setSort] = useState<ClassificationFileSortField>(initialSortField);
@@ -81,11 +84,6 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   const [captureProgress, setCaptureProgress] = useState({ completed: 0, total: 0 });
   const captureRetryPaths = useRef<Set<string> | null>(null);
   const captureBusy = useRef(false);
-  const [page, setPage] = useState(0);
-  const filesRef = useRef<HTMLDetailsElement>(null);
-  useLayoutEffect(() => {
-    if (filesRef.current) filesRef.current.scrollTop = 0;
-  }, [page]);
   const [preview, setPreview] = useState<string | null>(null);
   const current = purposeResolver.resolve(directory);
   const inScope = directory === root ? includeRootFiles : selectedFolders.has(directory);
@@ -104,7 +102,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
   useEffect(() => {
     if (!showFiles) return;
     let active = true;
-    setLoading(true); setLoaded(false); setFileError(''); setTimes({}); setCaptureErrors({}); captureRetryPaths.current = null; setPage(0); anchor.current = undefined; setPreview(null);
+    setLoading(true); setLoaded(false); setFileError(''); setTimes({}); setCaptureErrors({}); captureRetryPaths.current = null; anchor.current = undefined; setPreview(null);
     const request = requestDirectoryListing(directory, sidecarExtensions);
     void request.promise.then((result) => {
       if (!active) return;
@@ -180,7 +178,7 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
       if (active) {
         captureRetryPaths.current = null; captureBusy.current = false;
         setTimes(values); setCaptureErrors(errors); setReadingTimes(false);
-        if (!retryPaths) { setPage(0); anchor.current = undefined; }
+        if (!retryPaths) { anchor.current = undefined; }
       }
     });
     return () => { active = false; captureBusy.current = false; for (const request of requests) request.cancel(); };
@@ -273,22 +271,25 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
     setScope('files'); setMessage('');
   }
 
+  const names = useMemo(() => ordered.map(file => file.name), [ordered]);
   const previewIndex = ordered.findIndex((file) => file.path === preview);
   return <aside className="classification-purpose-editor" aria-label="素材用途编辑">
     <header><span>正在查看</span><h2>{directory === root ? '素材目录根层' : directory.split('/').at(-1)}</h2>
       <PathDetails label="正在查看的目录" path={directory} /><p><strong>{current.purpose === 'timelapse' ? `延时 · ${groupById.get(current.timeLapseGroupId!)?.name}` : PURPOSE_LABELS[current.purpose]}</strong> · {current.reason}</p>
       {!inScope ? <Notice>{scope === 'files' ? '此目录尚未勾选，请先勾选来源目录，才能应用单个文件的用途。' : '此目录尚未勾选，用途可以预先设置，勾选后才会参与归类。'}</Notice> : null}
     </header>
-    <details ref={filesRef} open={showFiles} onToggle={(event) => setShowFiles(event.currentTarget.open)} className="purpose-files">
+    <details open={showFiles} onToggle={(event) => setShowFiles(event.currentTarget.open)} className="purpose-files">
       <summary>本层文件 · {loading ? '读取中' : loaded ? `${listing.length} 个主体` : fileError ? '读取失败' : '点击查看'}</summary>
       {loading ? <Spinner label="读取当前目录文件" /> : null}
       {fileError ? <Notice tone="danger">{fileError}</Notice> : null}
       {loaded ? <>
-        {listing.length > 0 ? <><div className="purpose-file-tools"><select aria-label="文件排序" value={sort} onChange={(event) => { const value = event.target.value as ClassificationFileSortField; setSort(value); onSortFieldChange?.(value); setPage(0); anchor.current = undefined; }}><option value="name">文件名</option><option value="capture">拍摄时间</option><option value="modified">修改时间</option></select>
-          <IconButton label={sortDirection === 'asc' ? '当前升序，点击改为降序' : '当前降序，点击改为升序'} onClick={() => { const value = sortDirection === 'asc' ? 'desc' : 'asc'; setSortDirection(value); onSortDirectionChange?.(value); setPage(0); anchor.current = undefined; }}>
+        {listing.length > 0 ? <><div className="purpose-file-tools">
+          <FileLocator names={names} label="定位本层文件" onLocate={setLocation} />
+          <select aria-label="文件排序" value={sort} onChange={(event) => { const value = event.target.value as ClassificationFileSortField; setSort(value); onSortFieldChange?.(value); anchor.current = undefined; }}><option value="name">文件名</option><option value="capture">拍摄时间</option><option value="modified">修改时间</option></select>
+          <IconButton label={sortDirection === 'asc' ? '当前升序，点击改为降序' : '当前降序，点击改为升序'} onClick={() => { const value = sortDirection === 'asc' ? 'desc' : 'asc'; setSortDirection(value); onSortDirectionChange?.(value); anchor.current = undefined; }}>
             {sortDirection === 'asc' ? <ArrowUp size={16} /> : <ArrowDown size={16} />}
           </IconButton>
-          <Button tone="quiet" disabled={loading || !loaded} onClick={() => { setChosen(new Set(eligiblePaths)); setScope('files'); }}>全选本层文件</Button><Button tone="quiet" onClick={() => { setChosen(new Set()); anchor.current = undefined; }}>清空选择</Button>
+          <Button tone="quiet" disabled={loading || !loaded} onClick={() => { setChosen(new Set(eligiblePaths)); setScope('files'); }}>全选本层文件</Button><Button tone="quiet" disabled={!chosen.size} onClick={() => { setChosen(new Set()); anchor.current = undefined; }}>清空选择</Button>
         </div><p>已选 {selectedFiles.length} / {listing.length} · 点图预览，Shift 连选。附属文件跟随主体。</p>
         {scope === 'files' ? <p>未选文件仍按原用途处理；需要留在原位时，将它们设为“暂不处理”。切换目录会清空尚未应用的选择，已应用的用途会保留。</p> : null}
         {readingTimes ? <Spinner label={`${captureRetryPaths.current ? '正在重试拍摄时间' : '正在读取拍摄时间'} ${captureProgress.completed} / ${captureProgress.total}${captureReady ? '；保留当前顺序，完成后统一排序' : `；期间按修改时间${sortDirection === 'desc' ? '倒序' : '正序'}显示，仍可选择文件`}`} /> : null}
@@ -300,7 +301,10 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
           </div>
         </Notice></div> : null}
         {sort === 'capture' ? <small>有时区的时间先按实际时刻排序；未知时区另组按相机时间排序，缺失时间排末尾。</small> : null}
-        <div className="purpose-file-grid">{ordered.slice(page * 60, page * 60 + 60).map((file) => {
+        <ContinuousList className="purpose-file-grid" items={ordered} location={location} label="本层主体文件" estimate={64}
+          itemKey={file => file.path} resetKey={JSON.stringify([directory, sort, sortDirection])}
+          onExtend={file => toggleFile(file.path, true)}>
+          {file => {
           const role = purposeResolver.resolve(directory, file.path);
           return <div className={`purpose-file-card ${chosen.has(file.path) ? 'is-selected' : ''}`} key={file.path}>
             <button type="button" aria-label={`预览 ${file.name}`} onClick={() => setPreview(file.path)}><Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={160} lazy /><span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span></button>
@@ -309,8 +313,8 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
             <small className="purpose-file-size">{formatBytes(file.size)}</small>
             {sort === 'capture' ? <small className="purpose-file-time" title={captureErrors[file.path]}>{!captureReady ? '读取拍摄时间中' : captureErrors[file.path] ? `拍摄时间读取失败${times[file.path] == null ? '' : ` · ${formatCaptureTime(times[file.path]!)}`}` : times[file.path] == null ? '无拍摄时间' : formatCaptureTime(times[file.path]!)}</small> : null}
           </div>;
-        })}</div>
-        {ordered.length > 60 ? <div className="purpose-file-tools purpose-file-pagination"><Button tone="quiet" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</Button><span>{page + 1} / {Math.ceil(ordered.length / 60)}</span><Button tone="quiet" disabled={(page + 1) * 60 >= ordered.length} onClick={() => setPage(page + 1)}>下一页</Button></div> : null}</> : <p className="purpose-files__empty">本层没有主体文件。点击左侧子文件夹名称查看其中的文件。</p>}
+          }}
+        </ContinuousList></> : <p className="purpose-files__empty">本层没有主体文件。点击左侧子文件夹名称查看其中的文件。</p>}
       </> : null}
     </details>
     <div className="purpose-editor-controls" id="classification-purpose-controls" ref={editorRef}>
@@ -358,8 +362,9 @@ export function ClassificationPurposeEditor({ root, directory, selectedFolders, 
       <div><strong>{group.name}</strong><small>{config.timeLapseTarget}/{group.name} · {group.layout === 'flat' ? '合并同层' : '保留结构'}{group.splitFormats ? ' · JPG / RAW 分目录' : ''}{group.sequenceNaming ? ' · 连续编号' : ''}</small>
         <details><summary>查看组来源 · {sources.length - fileCount} 个目录，{fileCount} 个单独文件</summary>
           <small>仅勾选范围内的素材会归入本组；子目录或文件可以另设用途。</small>
-          {sources.slice(0, 20).map((item) => <code key={`${item.scope}:${item.path}`}>{item.scope === 'folder' ? '目录及子目录' : item.scope === 'directory' ? '仅本层' : '文件'} · {item.path.slice(root.length + 1) || '素材目录根层'}</code>)}
-          {sources.length > 20 ? <small>其余来源请在计划中查看。</small> : null}
+          {sources.length > 0 && <ContinuousList items={sources} label={group.name + '的延时来源'} estimate={38} className="group-origin-list">
+            {item => <code key={`${item.scope}:${item.path}`}>{item.scope === 'folder' ? '目录及子目录' : item.scope === 'directory' ? '仅本层' : '文件'} · {item.path.slice(root.length + 1) || '素材目录根层'}</code>}
+          </ContinuousList>}
         </details></div>
       <Button tone="quiet" onClick={() => editGroup(group)}>编辑</Button>
       <Button tone="quiet" onClick={() => { onGroups(groups.filter((item) => item.id !== group.id)); onAssignments(assignments.filter((item) => item.timeLapseGroupId !== group.id)); setChoice('ordinary'); setEditingGroup(null); setMessage('已移除分组，相关素材恢复继承或自动用途。'); }}>移除</Button>

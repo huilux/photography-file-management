@@ -112,7 +112,18 @@ check('更多操作展开文件操作菜单', js('!!document.querySelector(".fil
 cli('find', 'role', 'menuitem', 'click', '--name', '选择打开应用', '--exact')
 waitfor('!!document.querySelector(".application-picker__default:not(:disabled)")')
 check('原生应用列表跳过FIFO和超大配置并保留普通配置链接', js('(()=>{const names=[...document.querySelectorAll(".application-picker__item strong")].map(e=>e.textContent);return names.length===3&&names.includes("合成图像查看器")&&names.includes("合成链接查看器")&&!names.includes("超大配置应用")})()'))
-check('应用选择隔离底层查看器', js('document.querySelector(".file-preview-dialog .file-preview__generic-bar").inert===true && document.querySelector(".file-preview-dialog .file-preview__paper").inert===true'))
+check('应用选择隔离底层查看器', js('''(()=>{
+    const viewer=document.querySelector('.file-preview-dialog');
+    const header=viewer.querySelector('.file-preview__generic-bar');
+    const paper=viewer.querySelector('.file-preview__paper');
+    const canvas=paper.closest('.compare-preview__canvas');
+    const focus=document.activeElement;
+    if (!header.inert || !paper.closest('[inert][aria-hidden=true]') || !canvas || !focus.closest('.application-picker')) return false;
+    header.querySelector('[aria-label=更多操作]').focus();
+    if (document.activeElement!==focus) return false;
+    canvas.focus();
+    return document.activeElement===focus;
+})()'''))
 cli('fill', '[aria-label=搜索应用]', '不可能匹配XYZ')
 check('应用空结果保留默认应用', js('!!document.querySelector(".application-picker__empty") && !document.querySelector(".application-picker__default").disabled'))
 inspect('open-with'); cli('press', 'Escape')

@@ -56,13 +56,13 @@
 - 同路径同档位的显式重新生成，必须排在已有普通读取之后，后续消费者共享重建请求；普通或失败缓存不能满足显式重试。这种串行关系不能扩大为同路径全部尺寸串行，否则大图会重新被小图队列阻塞。
 - [thumbnail-cache.ts](../src/main/services/thumbnail-cache.ts) 使用 256、512、1024、2048 档位，成功、失败与较大档位命中均校验文件身份、ctime 及渲染版本。较大缓存可以缩小生成目标档位，小图不能放大冒充高清图。修改方向或像素生成规则时更新渲染版本，避免旧图和旧失败记录遮挡修复。
 - [thumbnail-render.ts](../src/main/services/thumbnail-render.ts) 使用 sharp 在缩放前处理 EXIF 方向，输出不放大、不裁切的 JPEG。RAW 优先使用内嵌图方向，仅缺失时调用父文件方向读取；临时提取目录在 finally 中清理。缓存写入失败不应阻止已经生成的图像显示。
-- [Thumbnail.tsx](../src/renderer/components/Thumbnail.tsx) 的成功内存缓存同时限制数量与字节估算，当前为 128 项、24 MiB；无图失败不进入成功缓存，解码失败移除对应缓存。文件切换使旧响应失效，错误及重试层不随图片变换，不将重试按钮嵌套进素材选择按钮。
+- [Thumbnail.tsx](../src/renderer/components/Thumbnail.tsx) 经 [thumbnail-store.ts](../src/renderer/lib/thumbnail-store.ts) 复用缩略图，成功缓存同时限制数量与字节估算，当前为 128 项、24 MiB；无图失败不进入成功缓存，解码失败移除对应缓存。文件切换使旧响应失效，错误及重试层不随图片变换，不将重试按钮嵌套进素材选择按钮。
 
 档位向上归一化并封顶，例如 520 会落在 1024，而非 512；网格请求控制在 512 以内，检查器和大图使用较大档位。失败记录当前七天过期，但显式重新生成必须立即绕过它。缓存读取复用 `file-content.ts` 的只读句柄检查和有界缓冲，JSON 限 64 KiB、JPEG 限 16 MiB；链接、特殊文件、空图像、越限、变化及缺失按未命中处理，异常项不能堵住缓存串行队列。浏览器解码失败由组件移除成功缓存并提供重建。较大 JPEG 再缩小会产生二次有损编码，不能用缓存尺寸推断原图细节。
 
 128 项和 24 MiB 只限制模块持有的 data URL 数量及字符串字节估算，不包含当前画面引用、原图解码或 Chromium GPU 内存，不能据此声称整个应用内存固定。按需原图及二至四图上限同样用于控制解码压力。
 
-缩略图组件持续观察滚动视口，离开视口、换文件或卸载时释放请求租约。渲染器按相同请求共享消费者，主进程按路径和尺寸档位再共享任务；只有最后一个消费者释放后才取消未开始的队列项，重新进入可重新请求。已开始的任务继续完成并更新技术缓存，不强行中断解码或清理流程。取消不写失败缓存，也不允许迟到的弃用响应重填渲染器成功缓存。窗口的导航/退出监听由所有在途准备和预览请求共享，避免逐图片累积监听器。
+缩略图组件持续观察滚动视口，离开视口、换文件或卸载时释放请求租约。网格在 132 至 260 px 密度下统一复用 512 px 档位。渲染器按相同请求共享消费者，主进程按路径和尺寸档位再共享任务；只有最后一个消费者释放后才取消未开始的队列项，重新进入可重新请求。已开始的任务继续完成并更新技术缓存，不强行中断解码或清理流程。取消不写失败缓存，也不允许迟到的弃用响应重填渲染器成功缓存。窗口的导航/退出监听由所有在途准备和预览请求共享，避免逐图片累积监听器。
 
 磁盘缓存由 `thumbnail-cache.ts` 管理，固定上限 1 GiB，首次访问扫描既有缓存并建立文件大小索引；后续写入增量更新，不为每张新预览重扫整个目录。缓存读取、写入、容量淘汰和清理通过独立队列串行；目录观测批次失败时，也需等待已派发观测结束再释放队列。按路径及尺寸档位成组淘汰，运行时命中更新最近使用次序，重启后以缓存修改时间初始化。设置页显式刷新用量时重新扫描并保留当前会话的使用观察。管理只接受内部文件名格式的普通文件，跳过链接、目录和未知项；拒绝链接根目录，不递归删除应用数据。缓存失败仍可显示已生成的图像，当前界面内存与后续生成不会因清理磁盘缓存而禁用。
 
@@ -99,14 +99,15 @@ App 仅在当前会话内持有设置与归类的编辑草稿，`workspace-draft
 
 默认采用目录树、接触表和可收起检查器，优先支持跨目录定位及一次扫描多张照片；另提供显式的网格/单图视图切换以就地复用共享查看器，逐张全屏与多图对比仍交给共用弹层。借鉴的是摄影软件的中性背景、工具位置稳定和面板可隐藏原则，不引入素材库、评分、编辑工具或它们的快捷键。默认启动视图仍保持网格接触表。
 
-[WorkbenchHeader](../src/renderer/components/WorkbenchHeader.tsx) 将六个工作区、键位速查和主题开关放在同一行，工作区顺序对应 Alt+1 至 Alt+6。顶栏高 44px。浏览路径、搜索和挑选工具共用一行，默认高 40px。面板标题默认高 40px，网格密度与范围共用底栏。中栏按实际可用宽度调整视图切换、格式计数和单图参数的排列。正文使用 13px 中文无衬线字体和 1.5 倍行高，辅助文字为 12px，常规按钮最小高度 32px。
+[WorkbenchHeader](../src/renderer/components/WorkbenchHeader.tsx) 将六个工作区、键位速查和主题开关放在同一行，工作区顺序对应 Alt+1 至 Alt+6。顶栏高 40px。浏览路径、搜索、体检和面板开关共用一行，高度由控件与间距决定。面板标题默认高 38px，网格密度、视图、挑选与范围共用底栏。单图的格式与排序移动到底栏。中栏按实际可用宽度调整视图切换、格式计数和单图参数的排列。正文使用 13px 中文无衬线字体和 1.5 倍行高，辅助文字为 12px，常规按钮最小高度 32px。
 
 - [useBrowserPanels](../src/renderer/lib/use-browser-panels.ts) 分开记录两侧面板的目标宽度和窗口可用宽度。F9 在当前工作区内恢复上次收起的面板组合。面板收起时保留目录树状态，宽度和显隐不写入偏好。
 - [VirtualMediaGrid.tsx](../src/renderer/components/VirtualMediaGrid.tsx) 的 `mediaGridLayout` 根据实测宽度和期望密度计算列数，用 3:2 照片框、边框、两行文字和间隔推导行高。几何常量通过 CSS 自定义属性传入网格。键盘翻页、顶部照片锚点和可见区使用同一几何模型。[BrowserThumbnail](../src/renderer/components/BrowserThumbnail.tsx) 仅呈现已有选择和文件观察。
-- [VirtualFolderGallery](../src/renderer/components/import/VirtualFolderGallery.tsx) 用分组行偏移定位视口，列宽变化时按文件 ID 或文件夹 ID 恢复顶部锚点。原焦点所在行重新挂载后，区分卡片与复选框恢复焦点。点击目录名发出的定位命令优先于尺寸重排。
+- [VirtualFolderGallery](../src/renderer/components/import/VirtualFolderGallery.tsx) 用分组行偏移定位视口，列宽变化时按文件 ID 或文件夹 ID 恢复顶部锚点。原焦点所在行重新挂载后，区分卡片与复选框恢复焦点。点击目录名发出的定位命令优先于尺寸重排。 定位与键盘跳转使用现有分组行的索引，选择和预览使用同一排列。
 - [PreviewPanel.tsx](../src/renderer/components/PreviewPanel.tsx) 管理画布，[ExposureSummary.tsx](../src/renderer/components/ExposureSummary.tsx) 复用已有参数，[MetadataFields.tsx](../src/renderer/components/MetadataFields.tsx) 管理概要/全部字段。拍摄参数条不增加读取，不遮挡画面；错误与加载不继承旋转和缩放。
+- [SingleFilePreview](../src/renderer/components/SingleFilePreview.tsx) 复用标题、导航、查看区与检查器。文件切换只重置单图变换。[usePreviewFrame](../src/renderer/lib/use-preview-frame.ts) 按当前目录和文件观察协调画面、标题和元数据，等待期间限制旧画面的操作。[thumbnail-store](../src/renderer/lib/thumbnail-store.ts) 共享请求并按使用者释放。可复用同一次观察已有的其他尺寸预览，原图与播放器仍须单独主动请求。
 - [ConfirmationModal.tsx](../src/renderer/components/ConfirmationModal.tsx) 处理确认层的焦点限制、Esc 与关闭返回；[ViewerDialog.tsx](../src/renderer/components/ViewerDialog.tsx) 处理查看弹层，媒体控件保留自己的方向键和 Tab。不要用工作区全局查询恢复其他查看器的焦点。
-- [复制计划](../src/renderer/components/import/ImportPlanStep.tsx) 与 [移动计划](../src/renderer/components/ClassificationPlanReview.tsx) 分别投影各自的只读计划。明细可筛选、展开和分页，统计、阻止判断及确认始终依据全计划。分页后以列表自身定位页首，避免吸顶分页条留在屏内却仍显示新页中段。执行与恢复不从可见行重建计划。
+- [复制计划](../src/renderer/components/import/ImportPlanStep.tsx) 与 [移动计划](../src/renderer/components/ClassificationPlanReview.tsx) 分别投影各自的只读计划。[PlanEntries](../src/renderer/components/PlanEntries.tsx) 负责搜索、目录分组与路径展开，[ContinuousList](../src/renderer/components/ContinuousList.tsx) 通过行高估计、实测偏移与二分定位，只挂载可见范围附近的列表项或表格行。统计、冲突、最终授权、执行与恢复均使用完整计划。详见 [ADR-0021](adr/0021-continuous-review-and-preview.md)。
 - 对账结果的 `cleanupCompanions` 来自主进程扫描时已有的附属匹配，仅用于展示清理体积、随行和保留路径。执行请求仍只引用计划 ID、主体路径、方式和任务标识。主进程保留身份、归属与执行前复核。导入恢复摘要的 `reason` 仅解释需要核对的原因。
 - [RecoveryFrame](../src/renderer/components/RecoveryFrame.tsx) 共用锁定提示、滚动正文、风险说明和底部操作区。任务接回、归类恢复、导入恢复与设置异常分别决定可用操作和重试路径。恢复顺序、停止边界及重新检查仍由原工作区与主进程控制。
 
@@ -138,7 +139,7 @@ App 仅在当前会话内持有设置与归类的编辑草稿，`workspace-draft
 
 ## 任务报告
 
-`task-reports.ts` 保存导入、归类及浏览/对账/重复清理的最终结果快照，不与两种执行器共享传输或恢复状态机。主进程注入同一个报告存储对象，串行原子保存与保留最近 10 份记录；正常操作结果不因报告写入失败而回滚。历史读取通过普通文件描述符、UUID、格式及大小限制校验，损坏记录单独警告。完整报告和过滤结果仍随文件数增长，分页只限制界面挂载。
+`task-reports.ts` 保存导入、归类及浏览/对账/重复清理的最终结果快照，不与两种执行器共享传输或恢复状态机。主进程注入同一个报告存储对象，串行原子保存与保留最近 10 份记录；正常操作结果不因报告写入失败而回滚。历史读取通过普通文件描述符、UUID、格式及大小限制校验，损坏记录单独警告。完整报告和过滤结果仍随文件数增长，导入与归类的连续列表及清理报告的分页只限制界面挂载。
 
 报告导出由原生文件选择器授权，使用排他新建、文件和目录同步；经过全局 `report` 操作锁、恢复门禁及预加载待完成写计数。导入来源及其别名禁止写入，失败仅清理身份仍一致的本次新建导出文件。报告始终不是执行授权或当前磁盘状态索引。
 

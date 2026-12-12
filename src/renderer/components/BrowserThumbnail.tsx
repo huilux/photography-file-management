@@ -7,14 +7,13 @@ import { Thumbnail } from './Thumbnail';
 type Props = {
   file: BrowserFile;
   root: RefObject<HTMLDivElement | null>;
-  size: number;
   checked?: boolean;
   comparison: number;
   captureStatus: string;
 };
 
 /** Keep the photograph clear. Only the two independent selection modes use its corners. */
-export function BrowserThumbnail({ file, root, size, checked, comparison, captureStatus }: Props) {
+export function BrowserThumbnail({ file, root, checked, comparison, captureStatus }: Props) {
   const uncertain = file.sidecarStatus === 'incomplete';
   const candidates = file.possibleSidecars?.length ?? 0;
   const count = file.sidecars.length;
@@ -23,8 +22,9 @@ export function BrowserThumbnail({ file, root, size, checked, comparison, captur
     : `${count} 个唯一归属附属文件${candidates ? `，${candidates} 个归属待确认` : ''}`;
   return <>
     <div className="media-card__visual">
+      {/* Every 132–260 px grid setting maps to the same 512 px cache bucket. */}
       <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs}
-        size={Math.min(512, Math.ceil(size * 2))} alt={file.name} lazy root={root} />
+        size={512} alt={file.name} lazy root={root} />
       {checked !== undefined && <span className={`browser-batch-check ${checked ? 'is-checked' : ''}`} aria-hidden="true">
         {checked && <Check size={16} />}
       </span>}

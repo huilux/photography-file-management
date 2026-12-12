@@ -370,7 +370,7 @@ test('预览显示第九项以后的 ISO，并提供选择应用入口', async (
 
 test('对账检查器关闭返回本对比的展开入口', async () => {
   await act(async()=>document.querySelector('.diff-file button, button.diff-file')!.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
-  const close=document.querySelector<HTMLButtonElement>('.preview-inspector [aria-label="收起元数据"]')!;
+  const close=document.querySelector<HTMLButtonElement>('[aria-label="收起元数据"]')!;
   await act(async()=>{close.focus();close.click();});
   expect(document.activeElement?.getAttribute('aria-label')).toBe('显示元数据');
   expect(document.querySelector('.preview-inspector')).toBeNull();
@@ -735,4 +735,26 @@ test('对账清理展示随行附属、总大小和保留候选，执行仍只�
   expect(modal.querySelector('.is-retained')?.textContent).toContain('/a/ONLY.xmp');
   await click(button('移入回收站'));
   expect(deleteFiles).toHaveBeenCalledWith(expect.objectContaining({ planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'trash' }));
+});
+
+test('集中核对筛选外的已选行并返回原搜索，确认范围与原始勾选一致', async () => {
+  await loadMultipleFiles();
+  await click(checkbox('选择 A 侧 ONLY.JPG'));
+  await click(checkbox('选择 A 侧 THIRD.JPG'));
+  await searchFor('SECOND');
+  await click(button('只看已选行'));
+  expect(document.querySelectorAll('.diff-row')).toHaveLength(2);
+  expect(checkbox('选择 A 侧 THIRD.JPG').checked).toBe(true);
+  expect(checkbox('选择 A 侧 ONLY.JPG').checked).toBe(true);
+  await click(button('返回筛选'));
+  expect(document.querySelector<HTMLInputElement>('[aria-label="搜索对账文件名"]')?.value).toBe('SECOND');
+  expect(document.querySelectorAll('.diff-row')).toHaveLength(1);
+  await click(button('删除 A 侧已选 2'));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前筛选外的 2 个素材文件');
+  await click(button('取消'));
+  expect(deleteFiles).not.toHaveBeenCalled();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: 'f' })));
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('搜索对账文件名');
+  await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector<HTMLInputElement>('[aria-label="搜索对账文件名"]')?.value).toBe('');
 });

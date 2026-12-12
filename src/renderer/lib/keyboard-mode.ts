@@ -63,8 +63,8 @@ export function useTrashKey(enabled = true) {
     window.addEventListener('blur', reset);
     return () => { document.removeEventListener('focusin', reset); window.removeEventListener('blur', reset); };
   }, [enabled, mode]);
-  return useCallback((event: KeyEvent): boolean => {
-    if (!enabled || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.nativeEvent?.isComposing || ownsPreviewKeys(event.target)) {
+  return useCallback((event: KeyEvent, blocked = false): boolean => {
+    if (!enabled || blocked || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing || event.nativeEvent?.isComposing || ownsPreviewKeys(event.target)) {
       prefix.current = null; return false;
     }
     const previous = prefix.current;

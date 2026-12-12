@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent,
   type RefObject,
 } from 'react';
 import type { ImportSourceFile } from '../../../shared/contracts';
@@ -16,6 +17,8 @@ import {
 } from '../../lib/import-gallery';
 import type { ImportProjectionIndex } from '../../lib/import-selection';
 import { formatBytes } from '../../lib/format';
+import { useNavigationKey } from '../../lib/keyboard-mode';
+import type { FileLocation } from '../FileLocator';
 import { Thumbnail } from '../Thumbnail';
 import { VideoDuration } from './VideoDuration';
 
@@ -39,6 +42,8 @@ export function VirtualFolderGallery({
   projection,
   selected,
   previewOpen,
+  location,
+  locatedId,
   focusedFolderId,
   folderNavigationActivation,
   onFileSelectionChange,
@@ -47,6 +52,8 @@ export function VirtualFolderGallery({
   projection: ImportProjectionIndex;
   selected: ReadonlySet<string>;
   previewOpen: boolean;
+  location?: FileLocation | null;
+  locatedId?: string;
   focusedFolderId: string | null;
   folderNavigationActivation: number;
   onFileSelectionChange: (fileId: string, checked: boolean, shift: boolean) => void;
@@ -56,6 +63,8 @@ export function VirtualFolderGallery({
   const [viewport, setViewport] = useState({ width: 760, height: 640 });
   const { width, height: viewportHeight } = viewport;
   const [scrollTop, setScrollTop] = useState(0);
+  const navigationKey = useNavigationKey();
+  const [focusRequest, setFocusRequest] = useState<GalleryFocus | null>(null);
   const pendingFocus = useRef<GalleryFocus | null>(null);
   const previewOpener = useRef<GalleryFocus | null>(null);
   const columns = Math.max(1, Math.floor(Math.max(CARD_WIDTH, width - 24) / CARD_WIDTH));
@@ -63,6 +72,12 @@ export function VirtualFolderGallery({
     () => buildGalleryRows(projection, columns),
     [columns, projection],
   );
+  const lines = useMemo(() => rows.filter(row => row.kind === 'file-row'), [rows]);
+  const positions = useMemo(() => {
+    const map = new Map<string, number>();
+    lines.forEach((row, index) => row.files.forEach(file => map.set(file.id, index)));
+    return map;
+  }, [lines]);
   const totalHeight = rows.at(-1)
     ? (rows.at(-1)?.top ?? 0) + (rows.at(-1)?.height ?? 0)
     : 0;
@@ -118,6 +133,58 @@ export function VirtualFolderGallery({
     setScrollTop(container.scrollTop);
   }, [rows, viewport, scrollTop, folderNavigationActivation]);
 
+  function reveal(id: string, focus: boolean, checkbox = false) {
+    const element = containerRef.current;
+    const row = lines[positions.get(id) ?? -1];
+    if (!element || !row) return;
+    const height = element.clientHeight || viewportHeight;
+    if (row.top < element.scrollTop || row.top + row.height > element.scrollTop + height) {
+      element.scrollTop = Math.max(0, row.top - Math.max(0, (height - row.height) / 2));
+      setScrollTop(element.scrollTop);
+    }
+    if (focus) setFocusRequest({ id, checkbox });
+  }
+
+  useLayoutEffect(() => {
+    if (location && locatedId !== undefined) reveal(locatedId, location.focus);
+  }, [location, locatedId]);
+
+  useLayoutEffect(() => {
+    const element = containerRef.current;
+    if (!focusRequest || !element || previewOpen) return;
+    const card = [...element.querySelectorAll<HTMLElement>('[data-file-id]')].find(item => item.dataset.fileId === focusRequest.id);
+    if (!card) return;
+    (focusRequest.checkbox ? card.querySelector('input') : card)?.focus({ preventScroll: true });
+    setFocusRequest(null);
+  }, [focusRequest, visibleRows, previewOpen]);
+
+  function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (previewOpen || event.defaultPrevented || event.nativeEvent.isComposing || event.metaKey || event.altKey
+      || event.shiftKey || !(event.target instanceof HTMLElement)) return;
+    const id = event.target.closest<HTMLElement>('[data-file-id]')?.dataset.fileId;
+    const index = id === undefined ? undefined : positions.get(id);
+    if (index === undefined) return;
+    const checkbox = event.target instanceof HTMLInputElement;
+    const key = checkbox ? event.ctrlKey ? null : event.key : navigationKey(event);
+    const line = lines[index];
+    const column = line.files.findIndex(file => file.id === id);
+    const page = Math.max(1, Math.floor(viewportHeight / line.height));
+    let target: ImportSourceFile | undefined;
+    if (key === 'Home') target = lines[0].files[0];
+    else if (key === 'End') target = lines.at(-1)?.files.at(-1);
+    else if (key === 'ArrowLeft') target = line.files[column - 1] ?? lines[index - 1]?.files.at(-1);
+    else if (key === 'ArrowRight') target = line.files[column + 1] ?? lines[index + 1]?.files[0];
+    else if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'PageDown' || key === 'PageUp') {
+      const count = key.startsWith('Page') ? page : 1;
+      const to = index + (key.endsWith('Down') ? count : -count);
+      const row = lines[Math.max(0, Math.min(lines.length - 1, to))];
+      target = row.files[Math.min(column, row.files.length - 1)];
+    } else return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (target) reveal(target.id, true, checkbox);
+  }
+
   // The original DOM node may have been recycled while the modal owned focus.
   // Wait until its cleanup has restored the background before focusing a replacement.
   useEffect(() => {
@@ -150,6 +217,7 @@ export function VirtualFolderGallery({
   return (
     <div
       className="import-gallery"
+      onKeyDown={navigate}
       ref={containerRef}
       onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
       role="region"
@@ -180,6 +248,7 @@ export function VirtualFolderGallery({
                 <ImportFileCard
                   key={file.id}
                   file={file}
+                  located={locatedId === file.id}
                   selected={selected.has(file.id)}
                   galleryRef={containerRef}
                   onSelectionChange={(checked, shift) => onFileSelectionChange(file.id, checked, shift)}
@@ -199,12 +268,14 @@ export function VirtualFolderGallery({
 
 function ImportFileCard({
   file,
+  located,
   selected,
   galleryRef,
   onSelectionChange,
   onOpen,
 }: {
   file: ImportSourceFile;
+  located: boolean;
   selected: boolean;
   galleryRef: RefObject<HTMLDivElement | null>;
   onSelectionChange: (checked: boolean, shift: boolean) => void;
@@ -215,6 +286,7 @@ function ImportFileCard({
     <article
       className={`import-file-card ${selected ? 'is-selected' : ''}`}
       data-file-id={file.id}
+      data-located={located || undefined}
       tabIndex={0}
       aria-label={`${file.name}，${file.extension || '无后缀'}，${formatBytes(file.size)}`}
       title={file.path}

@@ -17,7 +17,7 @@ function ComparisonPane({ file, view, change, number, active, report }: { file: 
   const { metadata, loading, retry } = useFileMetadata(file.path, undefined, fileReadKey(file));
   const key = fileReadKey(file);
   useEffect(() => report(key, { metadata, loading, retry }), [key, metadata, loading, retry, report]);
-  return <PreviewPanel file={file} metadata={metadata} metadataLoading={loading} onRetryMetadata={retry} view={view} onViewChange={change} compact externalInspector toolbar={<><span className="photo-comparison__index">{number}{active ? ' · 当前' : ''}</span><div className="photo-comparison__identity" title={file.path}>
+  return <PreviewPanel file={file} metadata={metadata} metadataLoading={loading} view={view} onViewChange={change} compact toolbar={<><span className="photo-comparison__index">{number}{active ? ' · 当前' : ''}</span><div className="photo-comparison__identity" title={file.path}>
     <strong className="end-ellipsis"><bdi dir="ltr">{file.name}</bdi></strong>
     <small className="end-ellipsis"><bdi dir="ltr">{file.path.slice(0, file.path.lastIndexOf('/')) || '/'}</bdi></small>
   </div></>} />;
@@ -97,9 +97,7 @@ export function PhotoComparison({ files, onClose }: { files: FileDescriptor[]; o
         <ComparisonPane file={file} number={index + 1} active={index === active} view={views[index]} change={updater => change(index, updater)} report={report} />
       </section>)}
     </div>
-    {showInspector ? <MetadataInspector file={activeFile} metadata={activeMetadata?.metadata ?? null} loading={activeMetadata?.loading ?? true} onRetry={activeMetadata?.retry} onClose={() => {
-      setShowInspector(false); ref.current?.closest('.photo-comparison')?.querySelector<HTMLButtonElement>('.photo-comparison__metadata-toggle')?.focus();
-    }} /> : null}
+    {showInspector ? <MetadataInspector file={activeFile} metadata={activeMetadata?.metadata ?? null} loading={activeMetadata?.loading ?? true} onRetry={activeMetadata?.retry} /> : null}
     </div>
   </ViewerDialog>;
 }

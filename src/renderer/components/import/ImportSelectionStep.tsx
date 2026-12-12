@@ -27,7 +27,8 @@ import {
 import { buildGalleryRows } from '../../lib/import-gallery';
 import { formatBytes } from '../../lib/format';
 import { Button, Notice } from '../Ui';
-import { PaginatedList } from '../PaginatedList';
+import { FileLocator, type FileLocation } from '../FileLocator';
+import { ContinuousList } from '../ContinuousList';
 import { CopyRoute } from './CopyRoute';
 import { ImportPreview } from './ImportPreview';
 import { VirtualFolderGallery } from './VirtualFolderGallery';
@@ -131,6 +132,7 @@ export function ImportSelectionStep({
   onTreeWidthChange: Dispatch<SetStateAction<number>>;
   onSelectedChange: (selected: Set<string>) => void;
 }) {
+  const [location, setLocation] = useState<FileLocation | null>(null);
   const [folderNavigation, setFolderNavigation] = useState({ id: '', activation: 0 });
   const [showTree, setShowTree] = useState(true);
   const hasBlockingIssue = issues.some((issue) => issue.severity === 'blocking');
@@ -191,6 +193,10 @@ export function ImportSelectionStep({
     ),
     [projection],
   );
+  const paths = useMemo(() => orderedFileIds.map(id => {
+    const file = filesById.get(id)!;
+    return file.folderRelativePath ? `${file.folderRelativePath}/${file.name}` : file.name;
+  }), [orderedFileIds, filesById]);
   const changeMany = (ids: readonly string[], checked: boolean) => {
     rangeAnchor.current = null;
     onSelectedChange(setSelected(selected, ids, checked));
@@ -224,7 +230,7 @@ export function ImportSelectionStep({
 
       <div className="import-extension-strip" role="group" aria-label="按实际格式选择">
         <span className="eyebrow">按格式挑选</span>
-        <div>
+        <div className="import-extension-options">
           {extensions.map((item) => {
             const ids = index.byExtension.get(item.extension) ?? [];
             const state = selectionState(selected, ids);
@@ -241,18 +247,19 @@ export function ImportSelectionStep({
             );
           })}
         </div>
+        {paths.length > 0 && <FileLocator label="定位来源文件或相对路径" names={paths} onLocate={setLocation} />}
       </div>
 
       {issues.length > 0 ? (
         <Notice tone={hasBlockingIssue ? 'danger' : 'warning'}>
           <details className="import-scan-issues">
             <summary>扫描注意事项 · {issues.length} 项{hasBlockingIssue ? '，需解决阻止项后重新扫描' : ''}</summary>
-            <PaginatedList items={issues} label="导入扫描问题">{visible => visible.map(issue => (
+            <ContinuousList items={issues} label="导入扫描问题" estimate={52} className="result-issues">{issue => (
               <p key={issue.id}>
                 <strong>{issue.severity === 'blocking' ? '阻止复制' : '提示'} · </strong>
                 {issue.message}{issue.path ? <code>{issue.path}</code> : null}
               </p>
-            ))}</PaginatedList>
+            )}</ContinuousList>
           </details>
         </Notice>
       ) : null}
@@ -320,6 +327,8 @@ export function ImportSelectionStep({
           projection={projection}
           selected={selected}
           previewOpen={previewFileId !== null}
+          location={location}
+          locatedId={location ? orderedFileIds[location.index] : undefined}
           focusedFolderId={folderNavigation.id}
           folderNavigationActivation={folderNavigation.activation}
           onFileSelectionChange={changeFile}

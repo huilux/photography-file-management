@@ -14,7 +14,7 @@ ADR 记录决策原因与代价，当前行为以[功能规格](../functional-sp
 | [0008](0008-classification-target-paths.md) | 相对目标路径与可撤销空目录清理 | 已接受 |
 | [0009](0009-classification-purpose-groups.md) | 按用途分流与延时拍摄组 | 已接受，包含显式连续编号扩展 |
 | [0010](0010-optional-full-import-verification.md) | 导入可选的发布前完整内容校验 | 已接受 |
-| [0011](0011-local-task-reports.md) | 有界的本地导入与归类任务报告 | 已接受 |
+| [0011](0011-local-task-reports.md) | 有界的本地导入与归类任务报告 | 已接受，分页展示由 0021 取代 |
 | [0012](0012-incremental-classification-recovery.md) | 归类计划快照与增量恢复日志 | 已接受 |
 | [0013](0013-cancellable-preparation-tasks.md) | 可取消的计划检查与目录预扫描 | 已接受 |
 | [0014](0014-stoppable-batch-cleanup.md) | 批量清理按素材组停止，保留完成前缀 | 已接受 |
@@ -24,3 +24,4 @@ ADR 记录决策原因与代价，当前行为以[功能规格](../functional-sp
 | [0018](0018-cleanup-task-reports.md) | 有界清理任务结果报告 | 已接受 |
 | [0019](0019-owned-directory-reads.md) | 目录读取与素材来源扫描的窗口归属 | 已接受 |
 | [0020](0020-confirmed-browser-trash.md) | 浏览页的一次性回收站授权 | 已接受 |
+| [0021](0021-continuous-review-and-preview.md) | 连续核对长列表与切换预览 | 已接受 |

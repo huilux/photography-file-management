@@ -17,7 +17,7 @@ async function click(label: string) {
 }
 const paths = Array.from({ length: 10000 }, (_, index) => `/media/photo-${index}.JPG`);
 
-test.each(['import', 'classification'] as const)('%s recovery paginates 10,000 paths and displays live stage progress while keeping actions locked', async kind => {
+test.each(['import', 'classification'] as const)('%s recovery scrolls 10,000 paths and displays live stage progress while keeping actions locked', async kind => {
   vi.useFakeTimers();
   let finish!: (value: unknown) => void;
   const execute = vi.fn(() => new Promise(resolve => { finish = resolve; }));
@@ -30,10 +30,10 @@ test.each(['import', 'classification'] as const)('%s recovery paginates 10,000 p
   await act(async () => root.render(kind === 'import'
     ? <ImportRecoveryWorkspace summary={{ required: true, needsAttention: true, paths }} onRecovered={onRecovered} />
     : <RecoveryWorkspace summary={{ required: true, needsAttention: true, paths }} onRecovered={onRecovered} />));
-  expect(document.querySelectorAll('.recovery-paths li')).toHaveLength(100);
-  const pagination = kind === 'import' ? '需要人工检查的路径' : '恢复记录路径';
-  await click(`${pagination}下一页`);
-  expect(document.querySelector('.recovery-paths')?.textContent).toContain(paths[100]);
+  expect(document.querySelectorAll('.recovery-paths li').length).toBeLessThan(60);
+  expect(document.querySelector('.list-pagination')).toBeNull();
+  await act(async () => document.querySelector('.recovery-paths')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+  expect(document.querySelector('.recovery-paths')?.textContent).toContain(paths[9999]);
   expect(document.querySelector('.recovery-paths')?.textContent).not.toContain(paths[0]);
   await click(kind === 'import' ? '重新检查' : '重新检查并恢复');
   expect(document.body.textContent).toContain('检查恢复文件 · 20 / 10000');
@@ -48,7 +48,7 @@ test.each(['import', 'classification'] as const)('%s recovery paginates 10,000 p
     ? { status: 'needs-attention', message: '待核对', summary: { required: true, needsAttention: true, paths: [...paths] } }
     : { status: 'failed', message: '待核对', moved: 0, issues }));
   expect(onRecovered).not.toHaveBeenCalled();
-  expect(document.querySelectorAll('.recovery-paths li')).toHaveLength(100);
+  expect(document.querySelectorAll('.recovery-paths li').length).toBeLessThan(60);
   expect(document.querySelector('.recovery-paths')?.textContent).toContain(paths[0]);
   expect(document.querySelector('.preparation-status')).toBeNull();
 });

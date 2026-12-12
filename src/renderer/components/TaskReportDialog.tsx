@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FileWarning } from 'lucide-react';
+import { Download, FileWarning, Search } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { TaskFileStatus, TaskReport } from '../../shared/contracts';
 import { errorMessage, formatDate } from '../lib/format';
 import { Button, Notice } from './Ui';
 import { ViewerDialog } from './ViewerDialog';
+import { ContinuousList } from './ContinuousList';
 import { PaginatedList } from './PaginatedList';
 
 export const taskFileLabels: Record<TaskFileStatus, string> = {
@@ -24,6 +25,7 @@ export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => v
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState<string | null>('');
   const [filter, setFilter] = useState<'all' | TaskFileStatus>('all');
+  const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const bodyRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
@@ -34,12 +36,15 @@ export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => v
   }
   useEffect(() => {
     let active = true;
-    setReport(null); setError(''); setExported(''); setFilter('all'); setPage(0);
+    setReport(null); setError(''); setExported(''); setFilter('all'); setQuery(''); setPage(0);
     void window.photography.getTaskReport(id).then(value => { if (active) setReport(value); })
       .catch(cause => { if (active) setError(errorMessage(cause)); });
     return () => { active = false; };
   }, [id, attempt]);
-  const files = useMemo(() => report?.files.filter(file => filter === 'all' || file.status === filter) ?? [], [report, filter]);
+  const needle = query.trim().toLocaleLowerCase('zh-CN');
+  const files = useMemo(() => report?.files.filter(file =>
+    (filter === 'all' || file.status === filter) && (!needle || file.source.toLocaleLowerCase('zh-CN').includes(needle)
+      || file.target?.toLocaleLowerCase('zh-CN').includes(needle))) ?? [], [report, filter, needle]);
   const counts = useMemo(() => {
     const totals = new Map<TaskFileStatus, number>();
     for (const file of report?.files ?? []) totals.set(file.status, (totals.get(file.status) ?? 0) + 1);
@@ -48,6 +53,18 @@ export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => v
   const pages = Math.max(1, Math.ceil(files.length / 100));
   const currentPage = Math.min(page, pages - 1);
   const cleanup = report?.kind === 'reconcile-cleanup' || report?.kind === 'duplicate-cleanup' || report?.kind === 'browser-cleanup';
+  const heading = <tr><th scope="col">原路径</th><th scope="col">{cleanup ? '文件类型' : '计划目标'}</th>
+    <th scope="col">结果</th>{!cleanup && <th scope="col">内容校验</th>}</tr>;
+  const fileCells = (file: TaskReport['files'][number]) => <>
+    <td><code>{file.source}</code></td>
+    <td>{cleanup ? file.role === 'sidecar' ? '附属文件' : '主体文件' : <code>{file.target}</code>}</td>
+    <td className={`report-status is-${file.status}`}>{taskFileLabels[file.status]}</td>
+    {!cleanup && <td>{file.verification === 'sha256' ? 'SHA-256 通过' : file.verification === 'size'
+      ? '写入与大小通过' : file.verification === 'existing-identical' ? '计划中内容相同' : '—'}</td>}
+  </>;
+  const issueRow = (issue: TaskReport['issues'][number], index: number) => (
+    <Notice tone="warning" key={index}>{issue.message}{issue.path && <code>{issue.path}</code>}</Notice>
+  );
   async function exportReport() {
     setExporting(true); setError(''); setExported('');
     try { setExported(await window.photography.exportTaskReport(id)); }
@@ -87,25 +104,32 @@ export function TaskReportDialog({ id, onClose }: { id: string; onClose: () => v
         <div className="report-detail">
         {report.issues.length ? <details className="report-issues" open>
           <summary><FileWarning size={16} />{report.issues.length} 条问题记录</summary>
-          <PaginatedList items={report.issues} label="任务报告问题">{visible => visible.map((issue, index) => <Notice tone="warning" key={index}>{issue.message}{issue.path ? <code>{issue.path}</code> : null}</Notice>)}</PaginatedList>
+          {cleanup ? <PaginatedList items={report.issues} label="任务报告问题">{page => page.map(issueRow)}</PaginatedList>
+            : <ContinuousList items={report.issues} label="任务报告问题" estimate={64} className="report-issue-list">{issueRow}</ContinuousList>}
         </details> : null}
-        <nav className="task-report-pagination" aria-label="任务报告分页">
+        <div className="task-report-pagination" role="group" aria-label={cleanup ? '任务报告分页' : '任务报告筛选'}>
+          {!cleanup && <label className="search-field">
+            <Search size={15} aria-hidden="true" />
+            <input type="search" aria-label="搜索报告中的文件" placeholder="查找文件名或路径" value={query}
+              onChange={event => { setQuery(event.target.value); changePage(0); }} />
+          </label>}
           <label>结果筛选 <select value={filter} onChange={event => { setFilter(event.target.value as typeof filter); changePage(0); }}>
             <option value="all">全部结果</option>{Object.entries(taskFileLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select></label>
-          <span aria-live="polite">{files.length} 个文件 · 第 {currentPage + 1} / {pages} 页</span>
-          <Button tone="quiet" disabled={currentPage === 0} onClick={() => changePage(currentPage - 1)}>上一页报告</Button>
-          <Button tone="quiet" disabled={currentPage + 1 >= pages} onClick={() => changePage(currentPage + 1)}>下一页报告</Button>
-        </nav>
-        <div className="report-table-scroll" ref={rowsRef} tabIndex={0} role="region" aria-label="逐文件结果">
-        <table className="task-report-table"><thead><tr><th scope="col">原路径</th><th scope="col">{cleanup ? '文件类型' : '计划目标'}</th><th scope="col">结果</th>{!cleanup ? <th scope="col">内容校验</th> : null}</tr></thead><tbody>
-          {files.slice(currentPage * 100, (currentPage + 1) * 100).map((file, index) => <tr key={`${currentPage}:${index}`}>
-            <td><code>{file.source}</code></td><td>{cleanup ? file.role === 'sidecar' ? '附属文件' : '主体文件' : <code>{file.target}</code>}</td><td className={`report-status is-${file.status}`}>{taskFileLabels[file.status]}</td>
-            {!cleanup ? <td>{file.verification === 'sha256' ? 'SHA-256 通过' : file.verification === 'size' ? '写入与大小通过' : file.verification === 'existing-identical' ? '计划中内容相同' : '—'}</td> : null}
-          </tr>)}
-        </tbody></table>
-        {!files.length ? <p className="inline-empty">当前筛选下没有文件记录。</p> : null}
+          <span aria-live="polite">{files.length} 个文件{cleanup ? ` · 第 ${currentPage + 1} / ${pages} 页` : ` · 共 ${report.files.length} 个`}</span>
+          {cleanup && <>
+            <Button tone="quiet" disabled={currentPage === 0} onClick={() => changePage(currentPage - 1)}>上一页报告</Button>
+            <Button tone="quiet" disabled={currentPage + 1 >= pages} onClick={() => changePage(currentPage + 1)}>下一页报告</Button>
+          </>}
         </div>
+        {cleanup ? <div className="report-table-scroll" ref={rowsRef} tabIndex={0} role="region" aria-label="逐文件结果">
+          <table className="task-report-table"><thead>{heading}</thead><tbody>
+            {files.slice(currentPage * 100, (currentPage + 1) * 100).map((file, index) =>
+              <tr key={`${currentPage}:${index}`}>{fileCells(file)}</tr>)}
+          </tbody></table>
+        </div> : <ContinuousList items={files} label="逐文件结果" className="report-table-scroll" estimate={80}
+          table={{ className: 'task-report-table', header: heading }}>{fileCells}</ContinuousList>}
+        {!files.length && <p className="inline-empty">当前筛选下没有文件记录。</p>}
         </div>
       </div> : null}
     </div>

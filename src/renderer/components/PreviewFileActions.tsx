@@ -1,25 +1,26 @@
 import { AppWindow, Check, Copy, FolderSearch, MoreHorizontal, SquareArrowOutUpRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { errorMessage } from '../lib/format';
+import { useFileActions } from '../lib/use-file-actions';
 
 export function PreviewFileActions({
   path,
+  disabled = false,
   onError,
   onChooseApplication,
 }: {
   path: string;
+  disabled?: boolean;
   onError: (message: string) => void;
   onChooseApplication: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [copiedPath, setCopiedPath] = useState('');
+  const { copiedPath, copyPath, showInFolder, openPath } = useFileActions(path, disabled, onError);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    setCopiedPath('');
     setOpen(false);
-  }, [path]);
+  }, [path, disabled]);
 
   useEffect(() => {
     if (!open) return;
@@ -64,6 +65,7 @@ export function PreviewFileActions({
         });
       }}>
       <button
+        disabled={disabled}
         ref={triggerRef}
         type="button"
         className="icon-button"
@@ -75,7 +77,7 @@ export function PreviewFileActions({
       >
         <MoreHorizontal size={17} />
       </button>
-      {open ? (
+      {open && !disabled ? (
         <div className="preview-actions-menu" role="menu" aria-label="文件操作">
           <button
             type="button"
@@ -84,8 +86,7 @@ export function PreviewFileActions({
             onClick={() => {
               setOpen(false);
               triggerRef.current?.focus();
-              onError('');
-              void window.photography.showInFolder(path).catch((error) => onError(`无法定位文件：${errorMessage(error)}`));
+              void showInFolder(path);
             }}
           >
             <FolderSearch size={15} aria-hidden="true" />
@@ -95,13 +96,7 @@ export function PreviewFileActions({
             type="button"
             role="menuitem"
             aria-label={copiedPath === path ? '已复制路径' : '复制路径'}
-            onClick={() => {
-              onError('');
-              setCopiedPath('');
-              void window.photography.copyPath(path)
-                .then(() => setCopiedPath(path))
-                .catch((error) => onError(`复制路径失败：${errorMessage(error)}`));
-            }}
+            onClick={() => void copyPath(path)}
           >
             {copiedPath === path ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
             <span>{copiedPath === path ? '已复制路径' : '复制路径'}</span>
@@ -114,10 +109,7 @@ export function PreviewFileActions({
             onClick={() => {
               setOpen(false);
               triggerRef.current?.focus();
-              onError('');
-              void window.photography.openPath(path).then((error) => {
-                if (error) onError(error);
-              }).catch((error) => onError(errorMessage(error)));
+              void openPath(path);
             }}
           >
             <SquareArrowOutUpRight size={15} aria-hidden="true" />

@@ -4,15 +4,15 @@ import {
   ChevronDown,
   CircleAlert,
   Copy,
-  FolderTree,
   ShieldCheck,
 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ImportPlan, ImportPlanEntry } from '../../../shared/contracts';
 import { formatBytes } from '../../lib/format';
 import { CopyRoute } from './CopyRoute';
 import { Button, Notice } from '../Ui';
-import { PaginatedList } from '../PaginatedList';
+import { ContinuousList } from '../ContinuousList';
+import { MappingDetails, PlanEntries } from '../PlanEntries';
 import { ConfirmationHint, ConfirmationModal } from '../ConfirmationModal';
 
 type PlanFilter = 'all' | Exclude<ImportPlanEntry['action'], 'blocked'> | 'blocking';
@@ -92,7 +92,11 @@ export function ImportPlanStep({
 }) {
   const [filter, setFilter] = useState<PlanFilter>('all');
   const [confirming, setConfirming] = useState(false);
-  const sheet = useRef<HTMLDivElement>(null);
+  const folderFor = useCallback((entry: ImportPlanEntry) => {
+    const parent = parentPath(entry.target);
+    const name = parent === plan.destinationRoot ? '批次目录第一层' : parent.slice(plan.destinationRoot.length).replace(/^\//, '');
+    return { key: parent, path: parent, name, tone: 'import-plan-folder' };
+  }, [plan.destinationRoot]);
   const finalButtonRef = useRef<HTMLButtonElement>(null);
   const summary = plan.summary;
   const blockedEntries = useMemo(() => plan.entries.filter(entry =>
@@ -122,10 +126,7 @@ export function ImportPlanStep({
             {filters.map(item => (
               <button key={item.id} aria-label={item.label} aria-description={`${counts[item.id]} 个文件`}
                 className={counts[item.id] && (item.id === 'conflict' || item.id === 'blocking') ? 'is-risk' : undefined}
-                aria-pressed={filter === item.id} onClick={() => {
-                  setFilter(item.id);
-                  if (sheet.current) sheet.current.scrollTop = 0;
-                }}>
+                aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
                 {item.label}<strong>{counts[item.id]}</strong>
               </button>
             ))}
@@ -144,38 +145,20 @@ export function ImportPlanStep({
           </div>
         </aside>
         <section className="import-plan__review" aria-label="逐项核对复制位置">
-          {plan.issues.length > 0 && <div className="import-plan__issues" role="region" aria-label="计划问题" tabIndex={0}>
-            <PaginatedList items={plan.issues} label="复制计划问题">{issues => issues.map(issue => (
-              <Notice key={issue.id} tone={issue.severity === 'blocking' ? 'danger' : 'warning'}
-                title={issue.severity === 'blocking' ? '这项问题会阻止复制' : '计划注意事项'}>
-                {issue.message}{issue.path && <code>{issue.path}</code>}
-              </Notice>
-            ))}</PaginatedList>
-          </div>}
-          <div className="import-plan__heading">
-            <span>来源文件</span><span>大小</span><span>计划动作</span>
-            <span>目标位置 · 相对于批次目录</span>
-          </div>
-          <div className="import-plan__sheet" role="region" aria-label="复制计划条目" tabIndex={0} ref={sheet}>
-            <PaginatedList items={visibleEntries} label="复制计划明细">{visible => {
-              const grouped = new Map<string, ImportPlanEntry[]>();
-              for (const entry of visible) {
-                const parent = parentPath(entry.target);
-                const group = grouped.get(parent);
-                if (group) group.push(entry); else grouped.set(parent, [entry]);
-              }
-              return grouped.size ? [...grouped].map(([parent, entries]) => (
-                <details key={parent} className="import-plan-folder" open>
-                  <summary title={parent}>
-                    <ChevronDown size={16} /><FolderTree size={16} />
-                    <code className="end-ellipsis"><bdi dir="ltr">{parent === plan.destinationRoot ? '批次目录第一层' : parent.slice(plan.destinationRoot.length).replace(/^\//, '')}</bdi></code>
-                    <span>{visibleEntries.length > 100 ? '本页 ' : ''}{entries.length} 项</span>
-                  </summary>
-                  {entries.map(entry => <CopyLine key={entry.id} entry={entry} />)}
-                </details>
-              )) : <div className="inline-empty">这个筛选下没有计划条目。</div>;
-            }}</PaginatedList>
-          </div>
+          {plan.issues.length > 0 && <ContinuousList items={plan.issues} label="复制计划问题"
+            estimate={84} className="import-plan__issues" itemKey={issue => issue.id}>
+            {issue => <Notice tone={issue.severity === 'blocking' ? 'danger' : 'warning'}
+              title={issue.severity === 'blocking' ? '这项问题会阻止复制' : '计划注意事项'}>
+              {issue.message}{issue.path && <code>{issue.path}</code>}
+            </Notice>}
+          </ContinuousList>}
+          <PlanEntries key={filter} entries={visibleEntries} estimate={38} folderFor={folderFor}
+            label="复制计划明细" className="import-plan__sheet" empty="这个筛选下没有计划条目。"
+            heading={<div className="import-plan__heading">
+              <span>来源文件</span><span>大小</span><span>计划动作</span><span>目标位置 · 相对于批次目录</span>
+            </div>}>
+            {(entry, expanded) => <CopyLine entry={entry} expanded={expanded} />}
+          </PlanEntries>
         </section>
       </div>
       <footer className="import-plan__actions stage-actions">
@@ -205,28 +188,24 @@ export function ImportPlanStep({
   );
 }
 
-function CopyLine({ entry }: { entry: ImportPlanEntry }) {
-  const [open, setOpen] = useState(false);
+function CopyLine({ entry, expanded }: { entry: ImportPlanEntry; expanded: Set<string> }) {
   const copy = actionCopy[entry.action];
   const name = entry.relativePath.split('/').at(-1);
   const blocked = entry.action === 'blocked' || entry.action === 'conflict';
   return (
-    <details className={`import-plan-entry import-plan-entry--${entry.action}`}
-      onToggle={event => setOpen(event.currentTarget.open)}>
+    <MappingDetails id={entry.id} expanded={expanded} className={`import-plan-entry import-plan-entry--${entry.action}`} summary={
       <summary title={`${entry.source} → ${entry.target}\n${copy.explanation}`}>
         <strong className="end-ellipsis"><bdi dir="ltr">{name}</bdi></strong>
         <span>{formatBytes(entry.identity.size)}</span>
         <span className="copy-action">{blocked && <AlertTriangle size={15} />}{copy.label}</span>
         <code className="end-ellipsis"><bdi dir="ltr">{entry.relativePath}</bdi></code>
         <ChevronDown size={15} aria-hidden="true" />
-      </summary>
-      {open && <div className="transfer-detail">
+      </summary>}>
         <p>{copy.explanation}</p>
         <dl>
           <div><dt>只读来源</dt><dd><code>{entry.source}</code></dd></div>
           <div><dt>目标路径</dt><dd><code>{entry.target}</code></dd></div>
         </dl>
-      </div>}
-    </details>
+    </MappingDetails>
   );
 }

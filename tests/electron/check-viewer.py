@@ -27,6 +27,19 @@ def check(name,value):
     print(name,'passed',flush=True)
 def click_text(text,scope='document'):
     js(f"(()=>{{const e=[...{scope}.querySelectorAll('button')].find(e=>e.textContent.trim()==={json.dumps(text)});if(!e)throw new Error('Missing control');e.click();return true}})()")
+def wait_for_photo():
+    ready = '''(()=>{
+      const view=document.querySelector('.file-preview-dialog');
+      const img=view?.querySelector('.compare-preview__canvas img');
+      const name=view?.querySelector('.file-preview__identity strong')?.textContent;
+      return Boolean(name && img?.complete && img.naturalWidth && img.alt===name &&
+        !view.querySelector('[data-frame-pending],.metadata-pending,.preview-inspector__metadata[aria-busy=true]'));
+    })()'''
+    deadline=time.monotonic()+10
+    while time.monotonic()<deadline:
+        if js(ready):return
+        time.sleep(.04)
+    raise AssertionError('未能呈现同一文件的标题、照片和字段')
 def readable(scope):
     return js(f"""(()=>{{const rows=[...document.querySelectorAll('{scope} .metadata-list>div')];return {{count:rows.length,exif:rows.some(e=>e.querySelector('dt').textContent.startsWith('Exif.')),bad:rows.filter(e=>{{const d=e.querySelector('dt'),v=e.querySelector('dd'),r=document.createRange();r.selectNodeContents(d);return d.getBoundingClientRect().bottom>v.getBoundingClientRect().top+1||r.getBoundingClientRect().right>d.getBoundingClientRect().right+1||v.scrollWidth>v.clientWidth+1}}).map(e=>e.textContent)}}}})()""")
 
@@ -74,7 +87,14 @@ for theme in ['dark','light']:
     check('放大快捷键可用',js("document.querySelector('.compare-preview__media--actual').style.transform.includes('scale(1.12)')"))
     cli('press','-')
     check('缩小快捷键可用',js("document.querySelector('.compare-preview__media--actual').style.transform.includes('scale(1)')"))
+    js('''window.qaInspector=document.querySelector('.preview-inspector');
+      window.qaTabs=window.qaInspector.querySelector('.tab-switch');
+      window.qaIdentity=document.querySelector('.file-preview__identity strong').textContent;true''')
     cli('click','.file-preview-dialog [aria-label="下一项"]')
+    wait_for_photo()
+    check('换片后标题已更新，画面和检查器同步',js('''window.qaIdentity!==document.querySelector('.file-preview__identity strong').textContent &&
+      window.qaInspector.isConnected && window.qaTabs.isConnected &&
+      document.querySelectorAll('.file-preview-dialog [aria-label="收起元数据"]').length===1'''))
     check('换图重置视图',js("""!!document.querySelector('.compare-preview__media--fit')&&document.querySelector('.single-file-preview__zoom-controls [aria-pressed=false]').textContent==='100%'"""))
     check('换图保留头部导航焦点',js("document.activeElement.getAttribute('aria-label')==='下一项'"))
     check('换图保留全部元数据模式',js("document.querySelector('.preview-inspector [aria-label=\"全部元数据\"]').getAttribute('aria-pressed')==='true'"))

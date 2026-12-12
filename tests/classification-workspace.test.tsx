@@ -374,7 +374,7 @@ test('settings module switch keeps unsaved classification draft', async () => {
   expect(window.photography.updatePreferences).not.toHaveBeenCalled();
 });
 
-test('万项归类计划按页展示，保持原位和来源列表有界，确认仍覆盖所有移动', async () => {
+test('万项归类计划连续滚动，保持原位和来源列表有界，确认仍覆盖所有移动', async () => {
   vi.mocked(window.photography.createClassificationPlan).mockImplementation(async request => ({
     ...request, id: 'large-plan', createdAt: '', foldersToCreate: [], issues: [],
     sourceFolders: Array.from({ length: 201 }, (_, i) => `/photos/source-${i}`),
@@ -383,12 +383,18 @@ test('万项归类计划按页展示，保持原位和来源列表有界，确�
     summary: { mediaMoves: 10000, sidecarMoves: 0, staying: 201, foldersToCreate: 0, warnings: 0, blocking: 0 },
   }));
   await reachConfirmationPlan();
-  expect(document.querySelectorAll('.plan-transfer')).toHaveLength(100);
-  expect(document.querySelectorAll('.plan-sources .plan-file')).toHaveLength(100);
-  expect(document.querySelectorAll('.plan-staying .plan-file')).toHaveLength(100);
-  await click(document.querySelector('[aria-label="归类移动明细下一页"]')!);
-  expect(document.querySelector('.plan-transfer')?.textContent).toContain('100.JPG');
-  expect(document.querySelectorAll('.plan-transfer')).toHaveLength(100);
+  expect(document.querySelectorAll('.plan-transfer').length).toBeLessThan(50);
+  expect(document.querySelectorAll('.plan-sources .plan-file').length).toBeLessThan(50);
+  expect(document.querySelector('.plan-sources .plan-file')?.textContent).toContain('/photos/source-0');
+  expect(document.querySelector('.list-pagination')).toBeNull();
+  const end = async () => act(async () => document.querySelector('.plan-scroll')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+  await end();
+  expect(document.activeElement?.closest('.plan-transfer')?.textContent).toContain('9999.JPG');
+  expect(document.querySelectorAll('.plan-transfer').length).toBeLessThan(50);
+  await click(button('保持原位 · 201'));
+  await end();
+  expect(document.querySelector('.plan-staying')?.textContent).toContain('/photos/200.TXT');
+  expect(document.querySelectorAll('.plan-staying .plan-file').length).toBeLessThan(50);
   await click(button('确认并开始归类'));
   expect(button('移动 10000 个文件').disabled).toBe(false);
   expect(window.photography.createClassificationPlan).toHaveBeenCalledOnce();

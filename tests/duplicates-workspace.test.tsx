@@ -538,3 +538,22 @@ test('Vim n retains duplicate choices, then y submits the selected files through
   await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true })));
   expect(trashDuplicates).toHaveBeenCalledOnce(); expect(trashDuplicates.mock.calls[0][0].paths).toEqual([selected]);
 });
+
+test('跨页定位能聚焦指定副本，保留其他页勾选和全组清理约束', async () => {
+  const { trashDuplicates } = await renderPagedResult([205]);
+  await act(async () => document.querySelector<HTMLInputElement>('.duplicate-paths input')!.click());
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="定位重复文件或目录"]')!;
+  await act(async () => {
+    field.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'group-0/0204.jpg');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(document.querySelector('.duplicate-pagination')?.textContent).toContain('第 3 / 3 页');
+  expect(document.activeElement).toBe(field);
+  await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  expect(document.activeElement?.getAttribute('title')).toContain('/media/photos/group-0/0204.jpg');
+  expect(document.querySelector('.duplicate-selection__footer')?.textContent).toContain('含其他页的 1 个重复文件');
+  await act(async () => button('移入回收站').click());
+  expect(document.querySelector('.is-trashed code')?.textContent).toBe('/media/photos/group-0/0000.jpg');
+  expect(trashDuplicates).not.toHaveBeenCalled();
+});

@@ -156,24 +156,62 @@ for name in ['import-source','classification','reconcile-a','duplicates']:
  for i in range(205):(paths[name]/f'BATCH_{i:04d}.JPG').write_bytes(sample)
 
 cli('press','Alt+3');choose('import-source','[aria-label="选择素材来源 · 只读"]');choose('import-empty-target','[aria-label="选择拍摄批次目录 · 电脑"]');click('开始扫描');waitfor("!!document.querySelector('[aria-label=\"选择文件夹 来源根目录\"]')")
+cli('press','Control+f');waitfor('document.activeElement.matches(".file-locator input")')
+cli('fill','.file-locator input','BATCH_0204');cli('press','Enter')
+waitfor("document.activeElement.dataset.fileId==='BATCH_0204.JPG'")
+cli('press','Home');waitfor("!!document.activeElement.dataset.fileId && document.activeElement.dataset.fileId!=='BATCH_0204.JPG'")
+cli('press','End');waitfor("!!document.activeElement.dataset.fileId")
+check('来源定位和键盘移动不更改选择',js("document.querySelector('.import-selection-summary').innerText.includes('已选 0 个文件')"))
 cli('click','[aria-label="选择文件夹 来源根目录"]');click('检查复制计划');waitfor("!!document.querySelector('.import-plan')")
-check('大复制计划只挂载100项',js("document.querySelectorAll('.import-plan-entry').length===100"));inspect('import-large-plan')
-js("document.querySelector('.import-plan__sheet').scrollTop=2000;true")
-cli('click','[aria-label="复制计划明细下一页"]');check('大复制计划翻页保留完整统计',js("document.querySelectorAll('.import-plan-entry').length===100&&document.querySelector('.import-plan__summary').textContent.includes('209')"))
-check('从深处翻页回到复制计划首项并保留分页焦点',js("document.querySelector('.import-plan__sheet').scrollTop===0&&document.activeElement.matches('.list-pagination')"))
+def continuous_plan(name, surface, line, search):
+ selector=json.dumps(surface)
+ item=json.dumps(line)
+ check(name+'按可见范围挂载且不显示分页',js(f"""(()=>{{
+  const rows=document.querySelectorAll({item}).length;
+  return rows>0 && rows<100 && !document.querySelector('.list-pagination')
+ }})()"""))
+ cli('focus',surface);cli('press','End')
+ at_end=f"""(()=>{{
+  const el=document.querySelector({selector}),row=document.activeElement?.closest('[data-list-index]');
+  if(!row || !el.contains(row))return false;
+  const r=row.getBoundingClientRect(), bounds=el.getBoundingClientRect();
+  return +row.dataset.listIndex===+el.dataset.listCount-1 && r.top>=bounds.top-1 && r.bottom<=bounds.bottom+1
+ }})()"""
+ waitfor(at_end)
+ check(name+'可直接到达末行且未被固定操作栏遮挡',js(at_end))
+ cli('press','Home')
+ waitfor(f"document.querySelector({selector}).scrollTop===0")
+ check(name+'从末行返回首行并恢复焦点',js(f"document.querySelector({selector}).contains(document.activeElement)"))
+ cli('fill',search,'BATCH_0204.JPG')
+ waitfor(f"document.querySelectorAll({item}).length===1")
+ check(name+'可定位原先未挂载的文件',js(f"document.querySelector({item}).innerText.includes('BATCH_0204.JPG')"))
+ cli('click',line+' summary')
+ check(name+'可展开核对完整映射',js("document.querySelector('.transfer-detail').innerText.includes('BATCH_0204.JPG')"))
+
+continuous_plan('复制计划','.import-plan__sheet','.import-plan-entry','[aria-label="搜索复制计划明细"]')
+check('大复制计划搜索保留完整统计',js("document.querySelector('.import-plan__summary').textContent.includes('209')"))
+inspect('import-large-plan')
 click('最终确认');waitfor("!!document.querySelector('[role=dialog]')");check('复制确认仍覆盖205个新文件',js("document.querySelector('[role=dialog]').textContent.includes('复制 205 个文件')"));cli('press','Escape')
 
 cli('press','Alt+4');native('choose',fixture='classification')
 js("(()=>{const b=document.querySelector('[aria-label=\"更换素材目录\"]')||[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='选择素材目录');b.click();return true})()")
-waitfor("!!document.querySelector('.classification-purpose-layout')");click('配置归类规则');click('生成可编辑的建议');click('检查移动计划');waitfor("document.body.textContent.includes('确认并开始归类')")
-check('大归类计划只挂载100项',js("document.querySelectorAll('.plan-transfer').length===100"));inspect('classification-large-plan')
-js("document.querySelector('.plan-scroll').scrollTop=2000;true")
-cli('click','[aria-label="归类移动明细下一页"]');check('大归类计划可跨页核对',js("document.querySelectorAll('.plan-transfer').length===100"))
-check('从深处翻页后首项未被归类表头与分页遮挡',js("""(()=>{
- const first=document.querySelector('.plan-transfer').getBoundingClientRect();
- const nav=document.querySelector('.plan-tree .list-pagination');
- return document.activeElement===nav&&first.top>=nav.getBoundingClientRect().bottom-1&&first.bottom<=innerHeight
-})()"""))
+waitfor("!!document.querySelector('.purpose-file-grid')")
+cli('press','Control+f');waitfor('document.activeElement.matches(".file-locator input")')
+cli('fill','.file-locator input','BATCH_0102.JPG');cli('press','Enter')
+waitfor("document.activeElement.ariaLabel==='预览 BATCH_0102.JPG'")
+cli('press','Tab');cli('press','End')
+def last_checkbox():
+ return js('''(()=>{
+   const element=document.activeElement,row=element.closest('[data-list-index]'),list=element.closest('.purpose-file-grid');
+   return element.matches('input[type=checkbox]') && !!list && +row.dataset.listIndex===+list.dataset.listCount-1 &&
+     element.getBoundingClientRect().bottom<=list.getBoundingClientRect().bottom+1;
+ })()''')
+check('归类复选框跳转至末行后保持焦点可见',last_checkbox())
+check('归类定位不勾选文件',js("!document.querySelector('.purpose-file-card input:checked')"))
+click('配置归类规则');click('生成可编辑的建议');click('检查移动计划');waitfor("document.body.textContent.includes('确认并开始归类')")
+continuous_plan('移动计划','.plan-tree','.plan-transfer','[aria-label="搜索归类移动明细"]')
+check('筛选后的归类计划仍保留完整文件数',js("document.querySelector('.move-scope header').innerText.includes('207')"))
+inspect('classification-large-plan')
 
 cli('press','Alt+1');waitfor("!document.querySelector('.extension-chips[aria-busy=true]')")
 waitfor("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='开始对账'&&!b.disabled)")

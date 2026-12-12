@@ -168,23 +168,23 @@ test('retry limits concurrent reads and switching sort cancels queued work and l
   expect(names()).toEqual(manyFiles.toReversed().map((file) => `选择文件 ${file.name}`));
 });
 
-test('retry keeps the current page and selection when the recovered time changes page membership', async () => {
+test('拍摄时间重试后保留连续列表位置，选择跟随文件而非排序位置', async () => {
   const manyFiles = Array.from({ length: 61 }, (_, index) => ({ ...files[0], path: `/media/mixed/${index + 1}.JPG`, name: `${index + 1}.JPG` }));
   vi.mocked(window.photography.listDirectory).mockResolvedValue({ directory: '/media/mixed', files: manyFiles, warnings: [], sidecarCount: 0, directories: [] });
   vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => filePath === files[0].path ? warning(filePath) : metadata(filePath, '2026:09:17 12:00:01'));
   await render(); await changeSort('capture');
-  const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!;
-  const gallery = document.querySelector<HTMLDetailsElement>('.purpose-files')!;
-  gallery.scrollTop = 540;
-  await act(async () => button('下一页').click());
-  expect(gallery.scrollTop).toBe(0);
-  expect(names()).toEqual(['选择文件 1.JPG']);
+  const gallery = document.querySelector<HTMLElement>('.purpose-file-grid')!;
+  const jump = async (key: string) => act(async () => gallery.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+  await jump('End');
+  const deep = gallery.scrollTop;
+  expect(deep).toBeGreaterThan(0);
+  expect(names().at(-1)).toBe('选择文件 1.JPG');
   await act(async () => document.querySelector<HTMLInputElement>('[aria-label="选择文件 1.JPG"]')!.click());
   vi.mocked(window.photography.getMetadata).mockResolvedValueOnce(metadata(files[0].path, '2026:09:17 12:00:03'));
   await act(async () => retryButton()!.click());
-  expect(document.body.textContent).toContain('2 / 2');
-  expect(names()).toEqual(['选择文件 2.JPG']);
-  await act(async () => button('上一页').click());
+  expect(gallery.scrollTop).toBe(deep);
+  expect(names().at(-1)).toBe('选择文件 2.JPG');
+  await jump('Home');
   expect(document.querySelector<HTMLInputElement>('[aria-label="选择文件 1.JPG"]')?.checked).toBe(true);
 });
 

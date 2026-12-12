@@ -162,3 +162,22 @@ test('playback toolbar keys belong to media controls and do not navigate files',
     const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }); control.dispatchEvent(tab); expect(tab.defaultPrevented).toBe(false);
   }
 });
+
+test('海报保留到第一帧，解码失败只释放一次授权，视频和照片共用同一个信息栏', async () => {
+  await mount();
+  await click('显示元数据');
+  const panel = document.querySelector('.preview-inspector')!;
+  const poster = document.querySelector<HTMLElement>('.video-preview__poster')!;
+  await click('播放视频');
+  expect(poster.isConnected).toBe(true);
+  expect(poster.hidden).toBe(false);
+  const video = document.querySelector('video')!;
+  await act(async () => video.dispatchEvent(new Event('loadeddata')));
+  expect(poster.hidden).toBe(true);
+  await act(async () => video.dispatchEvent(new Event('error')));
+  expect(poster.hidden).toBe(false);
+  await click('下一项');
+  expect(window.photography.releaseVideo).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('.preview-inspector')).toBe(panel);
+  expect(document.querySelectorAll('[aria-label="收起元数据"]')).toHaveLength(1);
+});

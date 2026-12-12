@@ -20,16 +20,22 @@ async function render(element: React.ReactNode, api: Partial<PhotographyApi>) {
 }
 async function click(label: string) { await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes(label))!.click()); }
 
-test('report viewer pages full paths, filters failures, resets scrolling and exports with visible feedback', async () => {
+test.each(['import', 'classification'] as const)('%s 报告连续定位、筛选及完整导出', async kind => {
   const exportTaskReport = vi.fn().mockRejectedValueOnce(new Error('不能覆盖已有文件')).mockResolvedValueOnce('/tmp/report.json');
-  await render(<TaskReportDialog id={report.id} onClose={vi.fn()} />, { getTaskReport: vi.fn().mockResolvedValue(report), exportTaskReport });
-  expect(document.querySelectorAll('tbody tr')).toHaveLength(100);
+  await render(<TaskReportDialog id={report.id} onClose={vi.fn()} />, { getTaskReport: vi.fn().mockResolvedValue({ ...report, kind }), exportTaskReport });
+  expect(document.querySelectorAll('tbody tr').length).toBeLessThan(50);
+  expect(document.body.textContent).not.toContain('下一页报告');
+  const list = document.querySelector<HTMLElement>('.report-table-scroll')!;
+  await act(async () => list.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+  expect(list.textContent).toContain('/source/204.JPG');
+  expect(document.activeElement?.closest('tr')?.getAttribute('aria-rowindex')).toBe('206');
   document.querySelector('.task-report-body')!.scrollTop = 1000;
-  await click('下一页报告'); expect(document.querySelector('.task-report-body')!.scrollTop).toBe(0);
-  await click('下一页报告'); expect(document.querySelectorAll('tbody tr')).toHaveLength(5);
   const filter = document.querySelector<HTMLSelectElement>('.task-report-pagination select')!;
   await act(async () => { filter.value = 'failed'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
-  expect(document.querySelector('.task-report-pagination')?.textContent).toContain('第 1 / 1 页');
+  expect(document.querySelector('.task-report-body')!.scrollTop).toBe(0);
+  expect(list.scrollTop).toBe(0);
+  expect(document.querySelectorAll('tbody tr')).toHaveLength(5);
+  expect(document.querySelector('.task-report-pagination')?.textContent).toContain('5 个文件');
   expect(document.querySelector('tbody')?.textContent).toContain('/source/200.JPG');
   await click('导出报告'); expect(document.body.textContent).toContain('不能覆盖已有文件');
   await click('导出报告'); expect(document.body.textContent).toContain('报告已导出：/tmp/report.json');

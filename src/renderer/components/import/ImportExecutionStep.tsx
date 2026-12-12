@@ -19,7 +19,7 @@ import type {
 import { errorMessage, formatBytes } from '../../lib/format';
 import { Button, Notice, Spinner } from '../Ui';
 import { CopyRoute } from './CopyRoute';
-import { PaginatedList } from '../PaginatedList';
+import { ContinuousList } from '../ContinuousList';
 import { TaskReportAction } from '../TaskReportDialog';
 
 function formatDuration(seconds: number): string {
@@ -168,9 +168,9 @@ export function ImportExecutionStep({
       <Notice tone={attention ? 'danger' : result.status === 'completed' ? 'success' : 'warning'} title={attention ? '需要人工检查恢复状态' : '来源未被移动'}>
         源文件仍在原处。已发布的副本会保留。{result.status !== 'completed' ? '重试前请重新检查复制计划。' : ''}
         {stopped > 0 && <code className="import-result__issue">中途停止 · {interrupted?.relativePath}</code>}
-        {result.issues.length > 0 && <PaginatedList items={result.issues} label="导入结果问题">{page => page.map(issue =>
+        {result.issues.length > 0 && <ContinuousList items={result.issues} label="导入结果问题" estimate={52} className="result-issues">{issue => (
           <div key={issue.id} className="import-result__issue">{issue.message}{issue.path && <code>{issue.path}</code>}</div>
-        )}</PaginatedList>}
+        )}</ContinuousList>}
         {recoverySummary?.paths?.map((recoveryPath, index) => (
           <code key={`${index}:${recoveryPath}`} className="import-result__recovery-path">{recoveryPath}</code>
         ))}

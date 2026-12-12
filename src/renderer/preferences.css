@@ -22,6 +22,7 @@
 .settings-unsaved, .settings-saving { margin-left: auto; font-size: var(--caption); font-weight: 500; }
 .settings-unsaved { color: var(--amber); }
 .settings-unsaved.is-error { color: var(--red); }
+.settings-sidebar > p strong { display: block; color: var(--amber); margin-bottom: 6px; }
 .settings-sidebar > p { margin: auto 12px 0; border-top: 1px solid var(--line); padding-top: 12px; color: var(--muted); font-size: var(--caption); line-height: 1.7; }
 .settings-main { min-width: 0; min-height: 0; background: var(--bg); }
 .settings-module {
@@ -197,6 +198,9 @@
 .report-issues[open] summary::after { content: "收起"; }
 .report-issues summary:focus-visible { outline-offset: -2px; }
 .report-issues code { display: block; }
+.report-issue-list { max-height: min(16vh, 160px); }
+.task-report-pagination .search-field { width: min(300px, 36%); padding-inline: 8px; }
+.report-table-scroll.continuous-list { scroll-padding-block-start: 42px; }
 .report-issues .list-pagination { position: sticky; top: 0; z-index: 1; }
 .task-report-pagination { flex: none; padding: 8px 12px; flex-wrap: wrap; background: var(--surface); }
 .task-report-pagination span { margin-right: auto; font-size: var(--caption); color: var(--muted); }
@@ -233,7 +237,8 @@
 @media (max-height: 560px) {
   .settings-sidebar { gap: 8px; padding-block: 6px; }
   .settings-sidebar nav { gap: 8px; }
-  .settings-sidebar > p { display: none; }
+  .settings-sidebar > p strong { display: block; color: var(--amber); margin-bottom: 6px; }
+.settings-sidebar > p { display: none; }
   .settings-sidebar button { min-height: 32px; }
   .settings-module__heading, .settings-save-bar { padding-block: 6px; }
 }

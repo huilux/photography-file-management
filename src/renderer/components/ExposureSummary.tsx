@@ -37,18 +37,18 @@ export function exposureFields(metadata: MediaMetadata): MetadataField[] {
 }
 
 /** One source of exposure and focal-length hierarchy for browsing, shared viewers and comparison. */
-export function ExposureSummary({ metadata, compact = false }: { metadata: MediaMetadata | null; compact?: boolean }) {
+export function ExposureSummary({ metadata, compact = false, pending = false }: { metadata: MediaMetadata | null; compact?: boolean; pending?: boolean }) {
   const fields = metadata ? exposureFields(metadata) : [];
-  if (!metadata || !fields.length) return null;
+  if (!pending && !fields.length) return null;
   return (
-    <dl className={`exposure-summary ${compact ? 'exposure-summary--compact' : 'browser-exposure-summary'}`} aria-label="拍摄参数">
+    <dl className={`exposure-summary ${compact ? 'exposure-summary--compact' : 'browser-exposure-summary'}`} aria-label="拍摄参数" aria-busy={pending || undefined}>
       {coreLabels.map((label) => {
-        const resolved = resolveCoreField(metadata, label);
+        const resolved = metadata ? resolveCoreField(metadata, label) : {};
         const displayLabel = label === '焦距' && resolved.field?.label === '等效焦距' ? '等效焦距' : label;
         return (
           <div key={label}>
             <dt>{displayLabel}</dt>
-            <dd title={resolved.title ?? '元数据未提供此参数'}>
+            <dd title={pending ? '正在读取拍摄参数' : resolved.title ?? '元数据未提供此参数'}>
               {resolved.field?.value ?? '—'}
             </dd>
           </div>
