@@ -7,6 +7,7 @@ import './workbench.css';
 import './shell.css';
 import './matching.css';
 import './ingest.css';
+import './preferences.css';
 
 const root = document.getElementById('root');
 if (!root) {

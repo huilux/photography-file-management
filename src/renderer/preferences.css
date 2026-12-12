@@ -1,0 +1,252 @@
+/* Settings have their own scrollports so changing a module never hides the navigation. */
+.workspace--settings {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.settings-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / clamp(190px, 18vw, 248px) minmax(0, 1fr);
+}
+
+.settings-sidebar {
+  overflow: auto;
+  padding: 20px 12px;
+  background: var(--shell);
+  border-right: 1px solid var(--line);
+}
+
+.settings-sidebar h2, .settings-module__heading h2 { margin: 0; font-size: 19px; }
+.settings-sidebar h2 { padding-inline: 12px; }
+.settings-sidebar h3 { margin: 22px 12px 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.settings-sidebar nav button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  color: var(--text-soft);
+}
+.settings-sidebar nav button:hover { background: var(--row-hover); color: var(--text); }
+.settings-sidebar nav button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.settings-unsaved { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--amber); }
+.settings-sidebar > p {
+  margin: 24px 12px 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.settings-main { min-width: 0; min-height: 0; }
+.settings-module {
+  height: 100%;
+  overflow: auto;
+  padding: 0 max(24px, (100% - 980px) / 2) 20px;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 12px 80px;
+}
+
+.settings-module__heading { padding: 20px 0 16px; }
+.settings-module p { margin: 0; font-size: 13px; line-height: 1.65; color: var(--text-soft); }
+.settings-module__heading p { margin-top: 6px; }
+.settings-module--classification { scroll-padding-top: 76px; padding-bottom: 0; }
+.settings-module--classification .settings-module__heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background: var(--bg);
+}
+.settings-module__heading nav { display: flex; gap: 16px; }
+.settings-module__heading nav a {
+  padding-block: 4px;
+  color: var(--text-soft);
+  text-decoration: none;
+}
+.settings-module__heading nav a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.settings-module__heading nav a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 5px; }
+.settings-card {
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.settings-card > header { margin-bottom: 12px; }
+.settings-card h3 { margin: 0; font-size: 15px; }
+.settings-card h3 + p { margin-top: 4px; }
+.settings-card :is(input:not([type='checkbox']):not([type='radio']), select, .search-field) {
+  height: 32px;
+  font-size: 13px;
+}
+.settings-card small, .settings-card .field > span { color: var(--muted); font-size: 12px; }
+.settings-card input { accent-color: var(--primary); }
+
+/* Keep all edits and validation visible next to the save action. */
+.settings-save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.classification-defaults-settings > .settings-save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 12px 0;
+  background: var(--bg);
+}
+.settings-save-state { flex: 1 1 140px; min-width: 0; color: var(--text-soft); overflow-wrap: anywhere; }
+.settings-save-state [role='alert'] { color: var(--red); }
+.settings-save-state .is-saved { color: var(--green); }
+.settings-save-state small { display: block; margin-top: 3px; }
+.settings-save-bar kbd, .keyboard-shortcuts-table kbd {
+  display: inline-block;
+  padding: 2px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--text-soft);
+  background: var(--surface-raised);
+  font: 12px/1.35 var(--mono);
+  white-space: nowrap;
+}
+
+.classification-defaults-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.classification-default-rules, .purpose-settings { display: grid; gap: 8px; }
+.classification-default-rules__heading, .classification-default-rules__row {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1.2fr) minmax(0, 1fr) 32px;
+  gap: 12px;
+  align-items: center;
+}
+.classification-default-rules__heading, .classification-default-rules__number { color: var(--muted); font-size: 12px; }
+.classification-default-rules__row input:not(:focus) { text-overflow: ellipsis; }
+.classification-default-rules__row input, .classification-default-rules__number { font-family: var(--mono); }
+.classification-default-rules__number { text-align: center; }
+.classification-default-rules .button, .purpose-settings .button { justify-self: start; color: var(--accent); }
+.classification-default-rules .icon-button, .purpose-settings .icon-button { border-color: transparent; background: transparent; color: var(--muted); }
+.classification-defaults-settings .icon-button:hover:not(:disabled) { color: var(--red); background: var(--red-soft); border-color: transparent; }
+.settings-module .classification-defaults-help { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.settings-module .purpose-settings p { font-size: 12px; }
+.purpose-settings h4 { font-size: 13px; margin: 6px 0 0; }
+.purpose-targets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.proxy-rule-row { display: grid; grid-template-columns: 132px minmax(0, 1fr) auto 32px; align-items: center; gap: 10px; }
+.proxy-rule-row label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.proxy-rule-row input[type='checkbox'] { width: 16px; height: 16px; }
+.settings-card--save .classification-cleanup-option { margin: 0; padding: 0; border: 0; background: transparent; }
+
+/* Sidecar tags. */
+.tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag-list > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 2px 2px 10px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 5px;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.tag-list button { display: grid; place-items: center; width: 24px; height: 24px; color: inherit; background: none; }
+.tag-list button:hover { color: var(--red); }
+.tag-editor__input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-block: 12px 6px; }
+
+/* Keyboard reference is also used in the F1 dialog. */
+.keyboard-mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; border: 0; }
+.keyboard-mode-options label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.keyboard-mode-options label:hover { background: var(--row-hover); }
+.keyboard-mode-options label:has(input:checked) { border-color: var(--accent-border); background: var(--accent-soft); }
+.keyboard-mode-options input[type='radio'] { margin: 0; padding: 0; width: 16px; height: 16px; min-height: 0; }
+.keyboard-mode-options label span { display: grid; gap: 4px; }
+.keyboard-shortcuts-table { width: 100%; margin: 20px 0; border-collapse: collapse; font-size: 13px; }
+.keyboard-shortcuts-table caption { text-align: left; font-weight: 600; font-size: 15px; margin-bottom: 8px; }
+.keyboard-shortcuts-table :is(th, td) { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+.keyboard-shortcuts-table th { white-space: nowrap; font-weight: 500; }
+.keyboard-shortcuts-table thead { position: sticky; top: 0; background: var(--surface-soft); color: var(--text-soft); }
+.keyboard-shortcuts-table thead th:first-child { width: 15%; }
+.keyboard-shortcuts-table thead th:nth-child(2) { width: 17%; }
+.keyboard-shortcuts-table thead th:nth-child(3) { width: 20%; }
+.keyboard-shortcuts-table td:last-child { color: var(--text-soft); font-size: 12px; }
+.keyboard-shortcuts-table td:nth-child(3) kbd { color: var(--accent); }
+
+/* Maintenance and local task history. */
+.maintenance-panel { display: grid; gap: 14px; }
+.maintenance-panel meter { width: 100%; height: 14px; }
+.maintenance-panel meter::-webkit-meter-bar { background: var(--sunken); border: 1px solid var(--line); }
+.maintenance-panel meter::-webkit-meter-optimum-value { background: var(--accent); }
+.maintenance-panel [role='status'] { color: var(--text-soft); }
+.maintenance-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; }
+.maintenance-facts dt { color: var(--muted); }
+.maintenance-facts dd { margin: 4px 0 0; font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.diagnostic-tools, .task-report-history { margin: 0; padding: 0; list-style: none; }
+.diagnostic-tools > li, .task-report-history > li { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.diagnostic-tool__heading { display: flex; align-items: center; gap: 16px; margin-bottom: 6px; }
+.diagnostic-tools code { display: block; margin-bottom: 6px; color: var(--muted); }
+.diagnostic-tools code, .diagnostic-tool__version { overflow-wrap: anywhere; }
+.diagnostic-tool__status.is-available, .report-status.is-completed { color: var(--green); }
+.diagnostic-tool__status:is(.is-missing, .is-error), .report-status { color: var(--amber); }
+.report-status.is-failed { color: var(--red); }
+.report-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.report-filters .search-field { flex: 1 1 200px; }
+.report-filters .search-field input:focus-visible { outline: none; }
+.task-report-history > li { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.task-report-history > li > div { min-width: 0; display: grid; gap: 8px; }
+.report-summary { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--text-soft); }
+.report-summary strong { color: var(--text); }
+.report-paths { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; font-size: 12px; color: var(--muted); }
+.report-paths code { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-soft); user-select: text; }
+
+@media (max-width: 940px) {
+  .settings-layout { grid-template-columns: 164px minmax(0, 1fr); }
+  .settings-sidebar { padding: 14px 8px; }
+  .settings-sidebar nav button { gap: 6px; padding-inline: 8px; }
+  .settings-sidebar > p, .settings-sidebar h3 { margin-top: 12px; }
+  .settings-module { padding-inline: 16px; }
+  .settings-card { padding: 14px 16px; }
+  .settings-module__heading nav { gap: 10px; font-size: 12px; }
+  .settings-save-bar > kbd { display: none; }
+  .keyboard-shortcuts-table :is(th, td) { padding-inline: 5px; }
+}
+
+@media (max-width: 690px) {
+  .settings-layout { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .settings-sidebar { border-right: 0; border-bottom: 1px solid var(--line); padding: 4px; }
+  .settings-sidebar :is(h2, h3, p, svg) { display: none; }
+  .settings-sidebar nav { display: flex; justify-content: space-between; }
+  .settings-sidebar nav > div { display: flex; }
+  .settings-sidebar nav button { width: auto; white-space: nowrap; font-size: 12px; min-height: 32px; }
+  .settings-module--classification .settings-module__heading { flex-wrap: wrap; }
+  .settings-save-state { flex-basis: 100%; }
+  .settings-save-bar { justify-content: flex-end; }
+}

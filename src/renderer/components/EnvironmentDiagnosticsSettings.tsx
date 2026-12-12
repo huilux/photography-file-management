@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { EnvironmentDiagnostics } from '../../shared/contracts';
 import { errorMessage, formatDate } from '../lib/format';
@@ -28,7 +29,7 @@ export function EnvironmentDiagnosticsSettings() {
     <header className="settings-module__heading"><h2>环境诊断</h2><p>检查应用使用的媒体工具，定位预览和元数据读取问题。</p></header>
     <section className="settings-card maintenance-panel" aria-label="媒体工具诊断" aria-busy={busy}>
       <div className="maintenance-actions">
-        <Button tone="quiet" disabled={busy} onClick={() => setAttempt(value => value + 1)}>重新检查环境</Button>
+        <Button tone="quiet" disabled={busy} onClick={() => setAttempt(value => value + 1)}><RefreshCw size={14} />重新检查环境</Button>
         <span role="status">{busy ? '正在检查媒体工具…' : diagnostics ? `上次检查：${formatDate(diagnostics.checkedAt)}` : '尚未完成检查'}</span>
       </div>
       {error ? <Notice tone="danger">{error}</Notice> : null}
@@ -41,7 +42,7 @@ export function EnvironmentDiagnosticsSettings() {
         </li>)}
       </ul> : null}
       <p>可通过系统包管理器安装或修复 exiv2 与 FFmpeg，然后重新检查。工具缺失时，目录对账、按后缀归类和按字节查重仍可使用。</p>
-      <p>此处仅检查工具能否运行并返回版本；具体 RAW 格式与视频解码能力仍需使用实际素材确认。</p>
+      <p>此处仅检查工具能否运行并返回版本。具体 RAW 格式与视频解码能力仍需使用实际素材确认。</p>
     </section>
   </div>;
 }

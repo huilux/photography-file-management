@@ -152,3 +152,101 @@ test.each(['success', 'failure'])('归类规则保存期间锁定全部编辑，
     expect(host.textContent).toContain(outcome === 'success' ? '归类设置已保存' : 'settings disk unavailable');
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
+
+test('Ctrl+S 只保存当前模块，忽略合成输入、长按、弹窗和已锁定的保存动作', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preferences = structuredClone(DEFAULT_PREFERENCES);
+  const updatePreferences = vi.fn(() => new Promise<AppPreferences>(() => undefined));
+  window.photography = { updatePreferences } as unknown as PhotographyApi;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const pressSave = async (options: KeyboardEventInit = {}) => act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true, ...options }));
+  });
+  try {
+    await act(async () => root.render(<SettingsWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+    await pressSave();
+    await act(async () => host.querySelector<HTMLInputElement>('.classification-cleanup-option input')!.click());
+    const keyboard = [...host.querySelectorAll<HTMLButtonElement>('.settings-sidebar button')].find(button => button.textContent === '键位方式')!;
+    await act(async () => keyboard.click());
+    const vim = host.querySelector<HTMLInputElement>('[name="keyboard-mode"][value="vim"]')!;
+    await act(async () => vim.click());
+    expect(host.querySelectorAll('.settings-unsaved')).toHaveLength(2);
+    await pressSave({ repeat: true });
+    await pressSave({ isComposing: true });
+    await pressSave({ shiftKey: true });
+    const modal = host.appendChild(document.createElement('div'));
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    await pressSave();
+    modal.remove();
+    expect(updatePreferences).not.toHaveBeenCalled();
+    await pressSave();
+    await pressSave();
+    expect(updatePreferences.mock.calls).toEqual([[{ keyboardMode: 'vim' }]]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test('新建规则后聚焦新输入，保存失败在操作栏提示并随编辑清除', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preferences = structuredClone(DEFAULT_PREFERENCES);
+  const updatePreferences = vi.fn();
+  window.photography = { updatePreferences } as unknown as PhotographyApi;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<SettingsWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+    const add = host.querySelector<HTMLButtonElement>('.classification-default-rules .button')!;
+    await act(async () => add.click());
+    const fields = host.querySelectorAll('.classification-default-rules__extensions-input');
+    expect(document.activeElement).toBe(fields[fields.length - 1]);
+    await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true })));
+    expect(updatePreferences).not.toHaveBeenCalled();
+    expect(host.querySelector('.settings-save-bar [role="alert"]')?.textContent).toContain('目标路径不能为空');
+    const remove = fields[fields.length - 1].parentElement!.querySelector<HTMLButtonElement>('button')!;
+    await act(async () => remove.click());
+    expect(host.querySelector('.settings-save-bar [role="alert"]')).toBeNull();
+    expect(host.querySelector('.settings-unsaved')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('.purpose-settings > .button')!.click());
+    expect(document.activeElement).toBe([...host.querySelectorAll('.proxy-rule-row input:not([type="checkbox"])')].at(-1));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test('附属后缀区分待添加输入和已修改列表，合成输入不触发添加', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const preferences = structuredClone(DEFAULT_PREFERENCES);
+  const updatePreferences = vi.fn().mockResolvedValue({ ...preferences, sidecarExtensions: ['ACR', 'PP3'] });
+  window.photography = { updatePreferences } as unknown as PhotographyApi;
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<SettingsWorkspace preferences={preferences} setPreferences={vi.fn()} />));
+    await act(async () => host.querySelectorAll<HTMLButtonElement>('.settings-sidebar button')[1].click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="删除 XMP"]')!.click());
+    const input = host.querySelector<HTMLInputElement>('[aria-label="新增附属文件后缀"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '.cos');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })));
+    const status = host.querySelector('#settings-sidecars .settings-save-state')!;
+    expect(status.textContent).toContain('尚未添加');
+    expect(host.querySelector('[aria-label="删除 COS"]')).toBeNull();
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true })));
+    expect(updatePreferences).toHaveBeenCalledWith({ sidecarExtensions: ['ACR', 'PP3'] });
+    expect(input.value).toBe('.cos');
+    expect(status.textContent).toContain('尚未添加');
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(host.querySelector('[aria-label="删除 COS"]')).not.toBeNull();
+    expect(status.textContent).toBe('有未保存的修改');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

@@ -74,3 +74,34 @@ test.each(['reconcile-cleanup', 'duplicate-cleanup'] as const)('%s report distin
   expect(document.querySelectorAll('tbody tr')).toHaveLength(5);
   expect(document.querySelector('tbody')?.textContent).toContain('/source/200.JPG');
 });
+
+test('任务报告历史按目录、任务状态和类型组合筛选，只在打开时读取对应详情', async () => {
+  const stopped = { ...report, id: '20202020-2020-4020-8020-202020202020', kind: 'reconcile-cleanup', status: 'stopped',
+    sourceRoot: '/照片/RAW', destinationRoot: '/照片/JPG', fileCount: 2 };
+  const listTaskReports = vi.fn().mockResolvedValue({ reports: [stopped, { ...report, fileCount: report.files.length }], warnings: [] });
+  const getTaskReport = vi.fn().mockResolvedValue(stopped);
+  await render(<SettingsWorkspace preferences={structuredClone(DEFAULT_PREFERENCES)} setPreferences={vi.fn()} />, { listTaskReports, getTaskReport });
+  await click('任务报告');
+  const input = document.querySelector<HTMLInputElement>('[aria-label="搜索报告目录或状态"]')!;
+  const filter = document.querySelector<HTMLSelectElement>('[aria-label="报告任务类型"]')!;
+  const search = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const results = () => [...document.querySelectorAll('.task-report-history > li')].map(item => item.textContent);
+  await search('照片/raw');
+  expect(results()).toEqual([expect.stringContaining('/照片/JPG')]);
+  await act(async () => { filter.value = 'import'; filter.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(results()).toEqual([]);
+  expect(document.body.textContent).toContain('没有匹配的报告');
+  await click('清除筛选');
+  expect(results()).toHaveLength(2);
+  await search('TARGET');
+  expect(results()).toEqual([expect.stringContaining('素材导入')]);
+  await search('已停止');
+  expect(results()).toEqual([expect.stringContaining('对账清理')]);
+  expect(listTaskReports).toHaveBeenCalledTimes(1);
+  expect(getTaskReport).not.toHaveBeenCalled();
+  await click('查看报告');
+  expect(getTaskReport).toHaveBeenCalledWith(stopped.id);
+});

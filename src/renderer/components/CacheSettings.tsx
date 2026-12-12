@@ -1,3 +1,4 @@
+import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { ThumbnailCacheSummary } from '../../shared/contracts';
 import { errorMessage, formatBytes } from '../lib/format';
@@ -34,12 +35,20 @@ export function CacheSettings() {
         <div><dt>缓存文件</dt><dd>{summary ? `${summary.files.toLocaleString()} 个` : '—'}</dd></div>
         <div><dt>容量上限</dt><dd>{summary ? formatBytes(summary.limitBytes) : '—'}</dd></div>
       </dl>
-      <p>达到上限时自动淘汰较久未使用的预览。清理只处理应用的磁盘预览缓存，素材、设置和恢复记录均保留；当前画面已加载的预览仍可显示。</p>
+      {summary ? (
+        <meter
+          aria-label="预览缓存占用"
+          min={0}
+          max={summary.limitBytes}
+          value={summary.bytes}
+        />
+      ) : null}
+      <p>达到上限时自动淘汰较久未使用的预览。清理只处理应用的磁盘预览缓存，素材、设置和恢复记录均保留。当前画面已加载的预览仍可显示。</p>
       {busy ? <p role="status">正在处理预览缓存…</p> : null}
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {message ? <Notice tone="success">{message}</Notice> : null}
       <div className="maintenance-actions">
-        <Button tone="quiet" disabled={busy} onClick={() => void update(false)}>刷新缓存用量</Button>
+        <Button tone="quiet" disabled={busy} onClick={() => void update(false)}><RefreshCw size={14} />刷新缓存用量</Button>
         <Button disabled={busy || !summary?.files} onClick={() => void update(true)}>清理磁盘预览缓存</Button>
       </div>
     </section>
