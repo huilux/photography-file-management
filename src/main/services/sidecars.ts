@@ -18,6 +18,30 @@ function unique(files: readonly FileDescriptor[]): FileDescriptor[] {
   return [...new Map(files.map((file) => [file.path, file])).values()];
 }
 
+/** Index media from one directory; callers retain their own manual resolution policy. */
+export function createSidecarMatcher(media: readonly FileDescriptor[]) {
+  const byName = new Map<string, FileDescriptor[]>();
+  const byStem = new Map<string, FileDescriptor[]>();
+  for (const file of media) {
+    push(byName, comparisonKey(file.name), file);
+    push(byStem, comparisonKey(file.stem), file);
+  }
+  return (sidecar: FileDescriptor): FileDescriptor[] => {
+    const base = sidecar.name.slice(0, -(sidecar.extension.length + 1));
+    // darktable versions use e.g. PANA4100_01.RW2.xmp for PANA4100.RW2.
+    const version = /^(.*)_[0-9]+\.([^.]+)$/u.exec(base);
+    const versionedName = version ? `${version[1]}.${version[2]}` : null;
+    const exact = unique([
+      ...(byName.get(comparisonKey(base)) ?? []),
+      ...(versionedName ? byName.get(comparisonKey(versionedName)) ?? [] : []),
+    ]);
+    if (exact.length) return exact;
+    const stem = unique(byStem.get(comparisonKey(base)) ?? []);
+    const raw = stem.filter(file => file.kind === 'raw');
+    return raw.length === 1 ? raw : stem;
+  };
+}
+
 /** Resolve sidecars only against media in the same directory. Ambiguous owners stay explicit. */
 export function matchSidecars(
   files: readonly FileDescriptor[],
@@ -30,32 +54,11 @@ export function matchSidecars(
   const attached = new Map<string, FileDescriptor[]>();
   const ambiguous = new Map<string, FileDescriptor[]>();
   for (const directoryFiles of byDirectory.values()) {
-    const mediaByName = new Map<string, FileDescriptor[]>();
-    const mediaByStem = new Map<string, FileDescriptor[]>();
-    const sidecars: FileDescriptor[] = [];
-    for (const file of directoryFiles) {
-      if (sidecarExtensions.has(file.extension)) {
-        sidecars.push(file);
-      } else {
-        push(mediaByName, comparisonKey(file.name), file);
-        push(mediaByStem, comparisonKey(file.stem), file);
-      }
-    }
-
-    for (const sidecar of sidecars) {
-      const base = sidecar.name.slice(0, -(sidecar.extension.length + 1));
-      // darktable versions use e.g. PANA4100_01.RW2.xmp for PANA4100.RW2.
-      const version = /^(.*)_[0-9]+\.([^.]+)$/u.exec(base);
-      const versionedName = version ? `${version[1]}.${version[2]}` : null;
-      let candidates = unique([
-        ...(mediaByName.get(comparisonKey(base)) ?? []),
-        ...(versionedName ? mediaByName.get(comparisonKey(versionedName)) ?? [] : []),
-      ]);
-      if (candidates.length === 0) {
-        const stemCandidates = unique(mediaByStem.get(comparisonKey(base)) ?? []);
-        const rawCandidates = stemCandidates.filter((candidate) => candidate.kind === 'raw');
-        candidates = rawCandidates.length === 1 ? rawCandidates : stemCandidates;
-      }
+    const media = directoryFiles.filter(file => !sidecarExtensions.has(file.extension));
+    const candidatesFor = createSidecarMatcher(media);
+    for (const sidecar of directoryFiles) {
+      if (!sidecarExtensions.has(sidecar.extension)) continue;
+      const candidates = candidatesFor(sidecar);
       if (candidates.length === 1) {
         push(attached, candidates[0].path, sidecar);
       } else if (candidates.length > 1) {

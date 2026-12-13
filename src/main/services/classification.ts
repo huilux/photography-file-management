@@ -1,10 +1,15 @@
+import { createSidecarMatcher } from './sidecars';
+import type { PreparationContext } from './preparation';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Stats } from 'node:fs';
+import { constants } from 'node:fs';
 import { z } from 'zod';
 import { validateClassificationFolder as validateFolderName } from '../../shared/classification-rules';
-import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, resolveClassificationPurpose, validatePurposeConfig, validateTimeLapseGroups } from '../../shared/classification-purpose';
+import { classificationExcludedExtensions, DEFAULT_PURPOSE_CONFIG, PURPOSE_LABELS, createClassificationPurposeResolver, validatePurposeConfig, validateTimeLapseGroups } from '../../shared/classification-purpose';
+import type { TaskReportStore } from './task-reports';
 import type {
   ClassificationExecutionResult,
   ClassificationIssue,
@@ -15,11 +20,12 @@ import type {
   ClassificationRule,
   FileDescriptor,
   RecoverySummary,
+  RecoveryProgress,
   ScanWarning,
+  TimeLapseGroup,
   UndoSummary,
 } from '../../shared/contracts';
 import {
-  comparisonKey,
   RAW_EXTENSIONS,
   normalizeExtensionList,
 } from '../../shared/media-formats';
@@ -34,20 +40,7 @@ import {
 } from './filesystem';
 import { FileOperationLock } from './file-operation-lock';
 import { readJson, writeJsonAtomic } from './preferences';
-
-interface RecoveryRecord {
-  version: 1;
-  operation: 'classify' | 'undo';
-  root: string;
-  planId: string;
-  createdAt: string;
-  updatedAt: string;
-  moves: ClassificationMove[];
-  completedMoveIds: string[];
-  createdFolders: string[];
-  removedSourceFolders: RemovedSourceFolder[];
-  phase: 'moving' | 'rolling-back';
-}
+import { ClassificationRecoveryStore, moveSchema, removedSourceFolderSchema, type RecoveryRecord, type RemovedSourceFolder } from './classification-recovery';
 
 interface UndoRecord {
   version: 1;
@@ -58,43 +51,7 @@ interface UndoRecord {
   removedSourceFolders: RemovedSourceFolder[];
 }
 
-interface RemovedSourceFolder { path: string; mode: number }
-const removedSourceFolderSchema = z.object({ path: z.string(), mode: z.number().int() });
-
-const identitySchema = z.object({
-  size: z.number(),
-  mtimeMs: z.number(),
-  ino: z.number(),
-  dev: z.number(),
-});
-
-const moveSchema: z.ZodType<ClassificationMove> = z.object({
-  id: z.string(),
-  source: z.string(),
-  target: z.string(),
-  targetFolder: z.string(),
-  kind: z.enum(['media', 'sidecar']),
-  groupId: z.string(),
-  follows: z.string().optional(),
-  purpose: z.enum(['ordinary', 'proxy', 'timelapse', 'skip']).optional(),
-  purposeLabel: z.string().optional(),
-  purposeReason: z.string().optional(),
-  identity: identitySchema,
-});
-
-const recoverySchema: z.ZodType<RecoveryRecord> = z.object({
-  version: z.literal(1),
-  operation: z.enum(['classify', 'undo']),
-  root: z.string(),
-  planId: z.string(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  moves: z.array(moveSchema),
-  completedMoveIds: z.array(z.string()),
-  createdFolders: z.array(z.string()),
-  removedSourceFolders: z.array(removedSourceFolderSchema).default([]),
-  phase: z.enum(['moving', 'rolling-back']),
-});
+const RECOVERY_RECORD_ERROR = '归类恢复记录无法读取、内容不完整或格式不受支持，请核对记录路径后重试；也可仅放弃记录并手动检查素材';
 
 const undoSchema: z.ZodType<UndoRecord> = z.object({
   version: z.literal(1),
@@ -138,6 +95,32 @@ async function assertSourceChain(root: string, folder: string): Promise<void> {
   }
 }
 
+async function readRecoveryFile(root: string, file: string): Promise<Stats | null> {
+  if (path.resolve(file) === path.resolve(root) || !isWithin(root, file)) throw new Error('恢复路径不在素材目录内');
+  const rootStats = await assertRealDirectory(root);
+  for (const directory of directoryChain(root, path.dirname(file))) {
+    try {
+      const stats = await fs.lstat(directory);
+      if (stats.isSymbolicLink() || !stats.isDirectory() || stats.dev !== rootStats.dev) throw new Error(`恢复路径包含已变化的目录：${directory}`);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+  try {
+    return await fs.lstat(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+interface RollbackResult {
+  succeeded: boolean;
+  moved: number;
+  issues: ClassificationIssue[];
+}
+
 async function inspectTargetDirectory(root: string, folder: string, allowedMissing?: ReadonlySet<string>) {
   const rootStats = await assertRealDirectory(root);
   const missing: string[] = [];
@@ -177,30 +160,31 @@ function makeSummary(plan: Omit<ClassificationPlan, 'summary'>): ClassificationP
   };
 }
 
-function isDarktableVersionOf(sidecarBase: string, candidate: FileDescriptor): boolean {
-  const escapedStem = candidate.stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const escapedExtension = candidate.extension.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^${escapedStem}_[0-9]+\\.${escapedExtension}$`, 'iu').test(sidecarBase);
-}
-
-function uniqueFiles(files: readonly FileDescriptor[]): FileDescriptor[] {
-  return [...new Map(files.map((file) => [file.path, file])).values()];
-}
-
 export class ClassificationService {
   readonly recoveryPath: string;
   readonly undoPath: string;
+  private readonly recovery: ClassificationRecoveryStore;
+  private planController: AbortController | null = null;
   private readonly preparedPlans = new Map<string, ClassificationPlan>();
   private running = false;
+  private undoPreparing = false;
   private stopRequested = false;
   private progressListener: ((progress: ClassificationProgress) => void) | null = null;
 
   constructor(
     storageDirectory: string,
     private readonly operationLock: FileOperationLock = new FileOperationLock(),
+    private readonly reports?: TaskReportStore,
   ) {
-    this.recoveryPath = path.join(storageDirectory, 'classification-recovery.json');
+    this.recovery = new ClassificationRecoveryStore(storageDirectory);
+    this.recoveryPath = this.recovery.checkpointPath;
     this.undoPath = path.join(storageDirectory, 'classification-undo.json');
+  }
+
+  get isRunning(): boolean { return this.running || this.undoPreparing; }
+
+  async assertNoPendingRecovery(): Promise<void> {
+    if (await pathExists(this.recoveryPath)) throw new Error('归类恢复状态尚未处理，请先完成恢复再开始文件操作');
   }
 
   setProgressListener(
@@ -210,6 +194,8 @@ export class ClassificationService {
   }
 
   clearPreparedPlans(): void {
+    this.planController?.abort();
+    this.planController = null;
     this.preparedPlans.clear();
   }
 
@@ -221,7 +207,25 @@ export class ClassificationService {
     this.progressListener?.(progress);
   }
 
-  async createPlan(request: ClassificationPlanRequest): Promise<ClassificationPlan> {
+  private stoppedBeforeMoving(operation: 'classify' | 'undo'): ClassificationExecutionResult {
+    return { status: 'rolled-back', moved: 0, issues: [], message: `${operation === 'undo' ? '撤销' : '归类'}已停止，未移动任何文件` };
+  }
+
+  async createPlan(request: ClassificationPlanRequest, task?: PreparationContext): Promise<ClassificationPlan> {
+    this.clearPreparedPlans();
+    const controller = new AbortController();
+    this.planController = controller;
+    const context: PreparationContext = {
+      signal: task ? AbortSignal.any([task.signal, controller.signal]) : controller.signal,
+      report: task?.report ?? (() => undefined),
+    };
+    try { return await this.buildPlan(request, context); }
+    finally { controller.abort(); if (this.planController === controller) this.planController = null; }
+  }
+
+  private async buildPlan(request: ClassificationPlanRequest, task: PreparationContext): Promise<ClassificationPlan> {
+    task.signal.throwIfAborted();
+    task.report({ stage: 'checking', completed: 0, total: null, currentPath: request.root });
     const rootStats = await assertRealDirectory(request.root);
     const issues: ClassificationIssue[] = [];
     const exclusions = request.exclusions ?? [];
@@ -236,13 +240,24 @@ export class ClassificationService {
     const config = request.purposeConfig ?? DEFAULT_PURPOSE_CONFIG;
     const groups = request.timeLapseGroups ?? [];
     const assignments = request.assignments ?? [];
+    const purposeResolver = createClassificationPurposeResolver(request.root, assignments, config);
+    const groupById = new Map(groups.map(group => [group.id, group]));
     const configError = validatePurposeConfig(config) || validateTimeLapseGroups(groups);
     if (configError) issues.push(issue('blocking', 'invalid-rule', configError));
+    for (const group of groups) {
+      const seen = new Set<string>();
+      for (const folder of group.sourceOrder ?? []) {
+        if (!isWithin(request.root, folder) || seen.has(folder)) {
+          issues.push(issue('blocking', 'invalid-rule', '延时组来源顺序包含重复或素材目录外的路径', folder));
+        }
+        seen.add(folder);
+      }
+    }
     const assignmentKeys = new Set<string>();
     for (const assignment of assignments) {
       const key = `${assignment.scope}:${assignment.path}`;
       if (!isWithin(request.root, assignment.path) || assignmentKeys.has(key)
-        || (assignment.purpose === 'timelapse' && !groups.some((group) => group.id === assignment.timeLapseGroupId))) {
+        || (assignment.purpose === 'timelapse' && !groupById.has(assignment.timeLapseGroupId!))) {
         issues.push(issue('blocking', 'invalid-rule', '用途指定冲突、超出素材目录或缺少延时组', assignment.path));
       }
       assignmentKeys.add(key);
@@ -301,6 +316,7 @@ export class ClassificationService {
       request.sourceFolders ?? [],
       normalizedRules,
       issues,
+      task.signal,
     );
 
     const ruleByExtension = new Map<string, ClassificationRule>();
@@ -316,6 +332,7 @@ export class ClassificationService {
     const checkedFolders = new Map<string, { path: string; exists: boolean; usable: boolean }>();
 
     for (const rule of normalizedRules) {
+      task.signal.throwIfAborted();
       if (validateFolderName(rule.folderName)) {
         continue;
       }
@@ -333,11 +350,12 @@ export class ClassificationService {
     const specialFolders = new Map<string, boolean>();
     const checkedGroups = new Set<string>();
     const destination = async (media: FileDescriptor) => {
+      task.signal.throwIfAborted();
       const directory = path.dirname(media.path);
       if (excludedIn(directory).has(media.extension)) return null;
-      const resolved = resolveClassificationPurpose(request.root, directory, media.path, assignments, config);
+      const resolved = purposeResolver.resolve(directory, media.path);
       const purposeLabel = resolved.purpose === 'timelapse'
-        ? `延时 · ${groups.find((group) => group.id === resolved.timeLapseGroupId)?.name ?? '未指定组'}`
+        ? `延时 · ${groupById.get(resolved.timeLapseGroupId!)?.name ?? '未指定组'}`
         : PURPOSE_LABELS[resolved.purpose];
       if (resolved.purpose === 'skip') return null;
       if (resolved.purpose === 'ordinary') {
@@ -350,7 +368,7 @@ export class ClassificationService {
       if (resolved.purpose === 'proxy') {
         targetFolder = path.join(request.root, config.proxyTarget, path.relative(resolved.base, directory));
       } else {
-        const group = groups.find((item) => item.id === resolved.timeLapseGroupId);
+        const group = groupById.get(resolved.timeLapseGroupId!);
         if (!group) return null;
         const groupFolder = path.join(request.root, config.timeLapseTarget, group.name);
         if (!checkedGroups.has(group.id)) {
@@ -368,14 +386,18 @@ export class ClassificationService {
         foldersToCreate.push(...inspected.missing);
         specialFolders.set(targetFolder, inspected.issues.length === 0);
       }
-      return specialFolders.get(targetFolder) ? { path: targetFolder, purpose: resolved.purpose, purposeLabel, purposeReason: resolved.reason } : null;
+      return specialFolders.get(targetFolder) ? { path: targetFolder, purpose: resolved.purpose, purposeLabel, purposeReason: resolved.reason, timeLapseGroupId: resolved.timeLapseGroupId } : null;
     };
 
-    for (const directory of [...(request.includeRootFiles === false ? [] : [request.root]), ...sourceFolders]) {
+    const directories = [...(request.includeRootFiles === false ? [] : [request.root]), ...sourceFolders];
+    for (const [index, directory] of directories.entries()) {
+      task.signal.throwIfAborted();
+      task.report({ stage: 'checking', completed: index, total: directories.length, currentPath: directory });
       await this.collectSourcePlan(
         directory,
         {
           root: request.root,
+          task,
           sidecarSet,
           excludedExtensions: excludedIn(directory),
           sidecarResolutions: request.sidecarResolutions,
@@ -386,6 +408,10 @@ export class ClassificationService {
         issues,
       );
     }
+
+    task.signal.throwIfAborted();
+    task.report({ stage: 'finalizing', completed: 0, total: moves.length });
+    await this.numberTimeLapseMoves(request.root, groups, moves, issues, task.signal);
 
     const movesByTarget = new Map<string, ClassificationMove[]>();
     for (const move of moves) {
@@ -408,7 +434,7 @@ export class ClassificationService {
       sourceFolders,
       includeRootFiles: request.includeRootFiles ?? true,
       exclusions,
-      cleanupSourceFolders: sourceFolders.filter((folder) => resolveClassificationPurpose(request.root, folder, undefined, assignments, config).purpose !== 'skip'),
+      cleanupSourceFolders: sourceFolders.filter((folder) => purposeResolver.resolve(folder).purpose !== 'skip'),
       keepEmptySourceFolders: request.keepEmptySourceFolders ?? true,
       foldersToCreate: [...new Set(foldersToCreate)].sort((a, b) => a.split(path.sep).length - b.split(path.sep).length),
       moves,
@@ -419,6 +445,7 @@ export class ClassificationService {
       ...partialPlan,
       summary: makeSummary(partialPlan),
     };
+    task.signal.throwIfAborted();
     this.preparedPlans.clear();
     this.preparedPlans.set(plan.id, plan);
     return plan;
@@ -430,6 +457,7 @@ export class ClassificationService {
     rawFolders: readonly string[],
     rules: readonly ClassificationRule[],
     issues: ClassificationIssue[],
+    signal?: AbortSignal,
   ): Promise<string[]> {
     const resolvedRoot = path.resolve(root);
     const candidates = new Set<string>();
@@ -452,6 +480,7 @@ export class ClassificationService {
 
     const valid: string[] = [];
     for (const folder of candidates) {
+      signal?.throwIfAborted();
       try {
         await assertSourceChain(resolvedRoot, folder);
         const stats = await assertRealDirectory(folder);
@@ -488,14 +517,89 @@ export class ClassificationService {
     return valid;
   }
 
+  private async numberTimeLapseMoves(
+    root: string,
+    groups: readonly TimeLapseGroup[],
+    moves: ClassificationMove[],
+    issues: ClassificationIssue[],
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const numberedGroups = groups.filter((item) => item.sequenceNaming);
+    if (numberedGroups.length === 0) return;
+    const numberedIds = new Set(numberedGroups.map((item) => item.id));
+    const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+    const paired = new Map<string, ClassificationMove[]>();
+    for (const move of moves) paired.set(move.groupId, [...(paired.get(move.groupId) ?? []), move]);
+    for (const group of numberedGroups) {
+      const media = moves.filter((move) => move.kind === 'media' && move.timeLapseGroupId === group.id
+        && (['JPG', 'JPEG', 'JPE'].includes(path.extname(move.source).slice(1).toLocaleUpperCase('en-US'))
+          || RAW_EXTENSIONS.has(path.extname(move.source).slice(1).toLocaleUpperCase('en-US'))));
+      const byExtension = new Map<string, ClassificationMove[]>();
+      for (const move of media) {
+        const extension = path.extname(move.source).toLocaleUpperCase('en-US');
+        const existing = byExtension.get(extension);
+        if (existing) existing.push(move); else byExtension.set(extension, [move]);
+      }
+      for (const extensionMoves of byExtension.values()) {
+        const ordered = extensionMoves.sort((left, right) => {
+          const rank = (value: ClassificationMove) => {
+            const directory = path.dirname(value.source);
+            let index = Number.MAX_SAFE_INTEGER;
+            let depth = -1;
+            for (const [candidate, folder] of (group.sourceOrder ?? []).entries()) {
+              if (folder.length > depth && isWithin(folder, directory)) { index = candidate; depth = folder.length; }
+            }
+            return index;
+          };
+          return rank(left) - rank(right)
+            || collator.compare(path.relative(root, path.dirname(left.source)), path.relative(root, path.dirname(right.source)))
+            || collator.compare(path.basename(left.source), path.basename(right.source))
+            || left.source.localeCompare(right.source);
+        });
+        const width = Math.max(6, String(ordered.length).length);
+        for (const [index, move] of ordered.entries()) {
+          const oldName = path.basename(move.source);
+          const oldStem = path.parse(oldName).name;
+          const newStem = `frame_${String(index + 1).padStart(width, '0')}`;
+          const newName = `${newStem}${path.extname(move.source).toLocaleUpperCase('en-US')}`;
+          move.target = path.join(move.targetFolder, newName);
+          for (const sidecar of paired.get(move.groupId) ?? []) {
+            if (sidecar.kind !== 'sidecar') continue;
+            const oldSidecarName = path.basename(sidecar.source);
+            const lower = oldSidecarName.toLocaleLowerCase('en-US');
+            let newSidecarName: string | null = null;
+            if (lower.startsWith(`${oldName.toLocaleLowerCase('en-US')}.`) || lower.startsWith(`${oldName.toLocaleLowerCase('en-US')}_`)) {
+              newSidecarName = newName + oldSidecarName.slice(oldName.length);
+            } else if (lower.startsWith(`${oldStem.toLocaleLowerCase('en-US')}.`) || lower.startsWith(`${oldStem.toLocaleLowerCase('en-US')}_`)) {
+              newSidecarName = newStem + oldSidecarName.slice(oldStem.length);
+            }
+            if (newSidecarName === null) {
+              issues.push(issue('blocking', 'invalid-rule', `无法安全地给附属文件连续编号：${sidecar.source}`, sidecar.source));
+              continue;
+            }
+            sidecar.target = path.join(sidecar.targetFolder, newSidecarName);
+          }
+        }
+      }
+    }
+    for (const move of moves) {
+      signal?.throwIfAborted();
+      if (move.timeLapseGroupId && numberedIds.has(move.timeLapseGroupId)
+        && await pathExists(move.target)) {
+        issues.push(issue('blocking', 'target-conflict', `连续编号目标已存在：${move.target}`, move.target));
+      }
+    }
+  }
+
   private async collectSourcePlan(
     directory: string,
     params: {
       root: string;
+      task?: PreparationContext;
       sidecarSet: Set<string>;
       excludedExtensions: Set<string>;
       sidecarResolutions?: Record<string, string | null>;
-      destination: (file: FileDescriptor) => Promise<{ path: string; purpose: ClassificationMove['purpose']; purposeLabel: string; purposeReason: string } | null>;
+      destination: (file: FileDescriptor) => Promise<{ path: string; purpose: ClassificationMove['purpose']; purposeLabel: string; purposeReason: string; timeLapseGroupId?: string } | null>;
     },
     moves: ClassificationMove[],
     staying: string[],
@@ -504,10 +608,11 @@ export class ClassificationService {
     let allDirectFiles: FileDescriptor[];
     let readWarnings: ScanWarning[];
     try {
-      const result = await readDirectFiles(directory, [...params.sidecarSet]);
+      const result = await readDirectFiles(directory, [...params.sidecarSet], params.task?.signal);
       allDirectFiles = result.files;
       readWarnings = result.warnings;
     } catch (error) {
+      params.task?.signal.throwIfAborted();
       issues.push(
         issue(
           'blocking',
@@ -526,59 +631,36 @@ export class ClassificationService {
     const sidecars = allSidecars.filter((file) => !params.excludedExtensions.has(file.extension));
     staying.push(...allSidecars.filter((file) => params.excludedExtensions.has(file.extension)).map((file) => file.path));
     const mediaFiles = visibleFiles.filter((file) => !params.sidecarSet.has(file.extension));
-    const mediaByName = new Map<string, FileDescriptor[]>();
-    const mediaByStem = new Map<string, FileDescriptor[]>();
-
-    for (const file of mediaFiles) {
-      const nameKey = comparisonKey(file.name);
-      const stemKey = comparisonKey(file.stem);
-      mediaByName.set(nameKey, [...(mediaByName.get(nameKey) ?? []), file]);
-      mediaByStem.set(stemKey, [...(mediaByStem.get(stemKey) ?? []), file]);
-    }
+    const mediaByPath = new Map(mediaFiles.map(file => [file.path, file]));
+    const candidatesFor = createSidecarMatcher(mediaFiles);
 
     const attached = new Map<string, FileDescriptor[]>();
-    const handledSidecars = new Set<string>();
 
-    for (const sidecar of sidecars) {
+    for (const [index, sidecar] of sidecars.entries()) {
+      params.task?.signal.throwIfAborted();
+      if (params.task && index % 128 === 0) await yieldToEventLoop(undefined, { signal: params.task.signal });
+      params.task?.report({ stage: 'checking', completed: index, total: sidecars.length, currentPath: sidecar.path });
       const manual = params.sidecarResolutions?.[sidecar.path];
       if (manual === null) {
-        handledSidecars.add(sidecar.path);
         continue;
       }
       if (manual) {
-        const selected = mediaFiles.find((candidate) => candidate.path === manual);
+        const selected = mediaByPath.get(manual);
         if (selected) {
-          attached.set(selected.path, [...(attached.get(selected.path) ?? []), sidecar]);
-          handledSidecars.add(sidecar.path);
+          const siblings = attached.get(selected.path);
+          if (siblings) siblings.push(sidecar);
+          else attached.set(selected.path, [sidecar]);
           continue;
         }
       }
 
-      const suffixLength = sidecar.extension.length + 1;
-      const sidecarBase = sidecar.name.slice(0, -suffixLength);
-      const exactCandidates = uniqueFiles([
-        ...(mediaByName.get(comparisonKey(sidecarBase)) ?? []),
-        ...mediaFiles.filter((candidate) => isDarktableVersionOf(sidecarBase, candidate)),
-      ]);
-      let candidates = exactCandidates;
-
-      if (candidates.length === 0) {
-        const stemCandidates = uniqueFiles(
-          mediaByStem.get(comparisonKey(sidecarBase)) ?? [],
-        );
-        const rawCandidates = stemCandidates.filter((candidate) => candidate.kind === 'raw');
-        candidates =
-          rawCandidates.length === 1
-            ? rawCandidates
-            : stemCandidates.length === 1
-              ? stemCandidates
-              : stemCandidates;
-      }
+      const candidates = candidatesFor(sidecar);
 
       if (candidates.length === 1) {
         const owner = candidates[0];
-        attached.set(owner.path, [...(attached.get(owner.path) ?? []), sidecar]);
-        handledSidecars.add(sidecar.path);
+        const siblings = attached.get(owner.path);
+        if (siblings) siblings.push(sidecar);
+        else attached.set(owner.path, [sidecar]);
       } else if (candidates.length === 0) {
         issues.push(
           issue(
@@ -603,7 +685,10 @@ export class ClassificationService {
       }
     }
 
-    for (const media of mediaFiles) {
+    for (const [index, media] of mediaFiles.entries()) {
+      params.task?.signal.throwIfAborted();
+      if (params.task && index % 128 === 0) await yieldToEventLoop(undefined, { signal: params.task.signal });
+      params.task?.report({ stage: 'checking', completed: index, total: mediaFiles.length, currentPath: media.path });
       const mediaSidecars = attached.get(media.path) ?? [];
       const folder = await params.destination(media);
       if (!folder || folder.path === path.dirname(media.path)) {
@@ -634,6 +719,7 @@ export class ClassificationService {
           target,
           targetFolder: folder.path,
           purpose: folder.purpose,
+          timeLapseGroupId: folder.timeLapseGroupId,
           purposeLabel: folder.purposeLabel,
           purposeReason: folder.purposeReason,
           kind: groupFile.kind,
@@ -644,10 +730,12 @@ export class ClassificationService {
       }
     }
 
-    for (const sidecar of sidecars) {
-      if (!handledSidecars.has(sidecar.path)) {
-        staying.push(sidecar.path);
-      } else if (![...attached.values()].flat().some((item) => item.path === sidecar.path)) {
+    const attachedPaths = new Set([...attached.values()].flat().map(file => file.path));
+    for (const [index, sidecar] of sidecars.entries()) {
+      params.task?.signal.throwIfAborted();
+      if (params.task && index % 128 === 0) await yieldToEventLoop(undefined, { signal: params.task.signal });
+      params.task?.report({ stage: 'checking', completed: index, total: sidecars.length, currentPath: sidecar.path });
+      if (!attachedPaths.has(sidecar.path)) {
         staying.push(sidecar.path);
       }
     }
@@ -665,6 +753,7 @@ export class ClassificationService {
     const plannedFolders = new Set(foldersToCreate);
 
     for (const folder of new Set([...foldersToCreate, ...moves.map((move) => move.targetFolder)])) {
+      if (this.stopRequested) return issues;
       if (!isWithin(root, folder)) {
         issues.push(issue('blocking', 'target-not-directory', '目标目录不在素材目录内', folder));
         continue;
@@ -675,6 +764,7 @@ export class ClassificationService {
 
     const sourceScope = new Set([root, ...sourceFolders]);
     for (const parent of new Set(moves.map((move) => path.dirname(move.source)))) {
+      if (this.stopRequested) return issues;
       try {
         await assertSourceChain(root, parent);
         const parentStats = await fs.lstat(parent);
@@ -687,6 +777,7 @@ export class ClassificationService {
     }
 
     for (const move of moves) {
+      if (this.stopRequested) return issues;
       const sourceParent = path.dirname(move.source);
       const sourceInScope =
         operation === 'classify'
@@ -734,6 +825,7 @@ export class ClassificationService {
   }
 
   async executePlan(planId: string): Promise<ClassificationExecutionResult> {
+    if (this.undoPreparing) return { status: 'blocked', moved: 0, issues: [], message: '撤销操作正在准备，请等待操作结束' };
     const plan = this.preparedPlans.get(planId);
     if (!plan) {
       return {
@@ -757,7 +849,8 @@ export class ClassificationService {
         message: '计划存在阻止项，未移动任何文件',
       };
     }
-    return this.executeMoves(
+    const startedAt = new Date().toISOString();
+    const result = await this.executeMoves(
       'classify',
       plan.root,
       plan.id,
@@ -768,6 +861,7 @@ export class ClassificationService {
       [],
       plan.cleanupSourceFolders,
     );
+    return this.reports ? { ...result, ...await this.reports.recordClassification(plan, result, startedAt) } : result;
   }
 
   private async executeMoves(
@@ -806,9 +900,21 @@ export class ClassificationService {
     this.stopRequested = false;
 
     try {
+      try { await this.operationLock.assertWritesAllowed(); } catch (error) {
+        return { status: 'blocked', moved: 0,
+          issues: [issue('blocking', 'changed-since-plan', error instanceof Error ? error.message : String(error))],
+          message: '请先处理未完成的恢复状态' };
+      }
+      if (await pathExists(this.recoveryPath)) {
+        return { status: 'blocked', moved: 0,
+          issues: [issue('blocking', 'changed-since-plan', '存在未处理的归类恢复记录，请先检查恢复状态', this.recoveryPath)],
+          message: '请先处理上次归类的恢复记录' };
+      }
+      if (this.stopRequested) return this.stoppedBeforeMoving(operation);
       this.emit({
         operation,
         phase: 'validating',
+        scope: { root },
         completed: 0,
         total: moves.length,
       });
@@ -819,6 +925,7 @@ export class ClassificationService {
         sourceFolders,
         operation,
       );
+      if (this.stopRequested) return this.stoppedBeforeMoving(operation);
       if (validationIssues.length > 0) {
         return {
           status: 'blocked',
@@ -838,20 +945,24 @@ export class ClassificationService {
         updatedAt: now,
         moves,
         completedMoveIds: [],
+        currentMoveId: null,
         createdFolders: [],
         removedSourceFolders: [],
         phase: 'moving',
       };
-      await writeJsonAtomic(this.recoveryPath, record);
+      await this.recovery.start(record);
 
       const cleanupWarnings: ClassificationIssue[] = [];
+      const moveIssues: ClassificationIssue[] = [];
       try {
         for (const folder of foldersToCreate) {
+          if (this.stopRequested) throw new Error('用户要求停止并回滚');
           await assertSourceChain(root, path.dirname(folder));
+          if (this.stopRequested) throw new Error('用户要求停止并回滚');
           await fs.mkdir(folder, { mode: restoredFolders.find((item) => item.path === folder)?.mode });
           record.createdFolders.push(folder);
           record.updatedAt = new Date().toISOString();
-          await writeJsonAtomic(this.recoveryPath, record);
+          await this.recovery.write(record);
         }
         for (const [index, move] of moves.entries()) {
           if (this.stopRequested) {
@@ -865,11 +976,25 @@ export class ClassificationService {
             source: move.source,
             target: move.target,
           });
+          record.currentMoveId = move.id;
+          record.updatedAt = new Date().toISOString();
+          await this.recovery.write(record);
+          const changed = await this.validateMoves(root, [move], [], [path.dirname(move.source)], operation);
+          if (this.stopRequested) {
+            record.currentMoveId = null;
+            throw new Error('用户要求停止并回滚');
+          }
+          if (changed.length > 0) {
+            record.currentMoveId = null;
+            moveIssues.push(...changed);
+            throw new Error('当前文件或目标路径已经变化');
+          }
           await fs.rename(move.source, move.target);
           record.completedMoveIds.push(move.id);
-          record.updatedAt = new Date().toISOString();
-          await writeJsonAtomic(this.recoveryPath, record);
+          record.currentMoveId = null;
         }
+        record.updatedAt = new Date().toISOString();
+        await this.recovery.write(record);
         if (this.stopRequested) throw new Error('用户要求停止并回滚');
         if (!keepEmptySourceFolders) {
           const targets = moves.map((move) => move.targetFolder).concat(foldersToCreate);
@@ -888,44 +1013,45 @@ export class ClassificationService {
             }
             // Persist intent before rmdir so recovery can restore a directory after a crash.
             record.removedSourceFolders.push({ path: folder, mode: stats.mode & 0o777 });
-            await writeJsonAtomic(this.recoveryPath, record);
+            await this.recovery.write(record);
             try {
               await fs.rmdir(folder);
             } catch (error) {
-              record.removedSourceFolders = record.removedSourceFolders.filter((item) => item.path !== folder);
+              record.removedSourceFolders.pop();
               if (!['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) {
                 cleanupWarnings.push(issue('warning', 'source-cleanup-failed', operation === 'undo' ? '归类新建的空目录无法清理，已保留' : '空来源目录无法清理，已保留', folder));
               }
             }
-            await writeJsonAtomic(this.recoveryPath, record);
+            await this.recovery.write(record);
           }
         }
+        await this.syncMovedDirectories(record);
+        if (this.stopRequested) throw new Error('用户要求停止并回滚');
       } catch (error) {
-        const rollbackSucceeded = await this.rollbackRecord(record);
+        const rollback = await this.rollbackRecord(record);
         return {
-          status: rollbackSucceeded ? 'rolled-back' : 'failed',
-          moved: record.completedMoveIds.length,
-          issues: [],
-          message: rollbackSucceeded
+          status: rollback.succeeded ? 'rolled-back' : 'failed',
+          moved: rollback.moved,
+          issues: [...moveIssues, ...rollback.issues],
+          message: rollback.succeeded
             ? `归类已停止并完整回滚：${error instanceof Error ? error.message : String(error)}`
             : '移动失败，且部分文件无法自动回滚；下次启动会进入恢复页面',
         };
       }
 
-      if (operation === 'classify') {
-        const undo: UndoRecord = {
-          version: 1,
-          root,
-          completedAt: new Date().toISOString(),
-          moves,
-          createdFolders: record.createdFolders,
-          removedSourceFolders: record.removedSourceFolders,
-        };
-        await writeJsonAtomic(this.undoPath, undo);
-      } else {
-        await fs.rm(this.undoPath, { force: true });
+      try {
+        this.emit({ operation, phase: 'finalizing', completed: moves.length, total: moves.length });
+        record.phase = 'committed';
+        record.committedAt = new Date().toISOString();
+        record.updatedAt = record.committedAt;
+        await this.recovery.write(record);
+        await this.finishCommittedRecord(record);
+      } catch (error) {
+        this.preparedPlans.clear();
+        return { status: 'failed', moved: moves.length,
+          issues: [issue('blocking', 'changed-since-plan', `安全记录收尾未完成：${error instanceof Error ? error.message : String(error)}`, this.recoveryPath)],
+          message: '素材移动已结束，请先检查恢复记录以完成安全收尾' };
       }
-      await fs.rm(this.recoveryPath, { force: true });
       this.preparedPlans.clear();
       this.emit({
         operation,
@@ -948,56 +1074,124 @@ export class ClassificationService {
     }
   }
 
-  private async rollbackRecord(record: RecoveryRecord): Promise<boolean> {
-    record.phase = 'rolling-back';
-    record.updatedAt = new Date().toISOString();
-    await writeJsonAtomic(this.recoveryPath, record);
+  private async syncMovedDirectories(record: RecoveryRecord): Promise<void> {
+    const directories = new Set([record.root,
+      ...record.moves.flatMap((move) => [path.dirname(move.source), path.dirname(move.target)]),
+      ...record.createdFolders.flatMap((folder) => [folder, path.dirname(folder)]),
+      ...record.removedSourceFolders.map((folder) => path.dirname(folder.path)),
+    ]);
+    for (const directory of directories) {
+      if (!await pathExists(directory)) continue;
+      await assertSourceChain(record.root, directory);
+      await this.syncDirectory(directory);
+    }
+  }
+
+  private async syncDirectory(directory: string): Promise<void> {
+    const handle = await fs.open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { await handle.sync(); } finally { await handle.close(); }
+  }
+
+  private async finishCommittedRecord(record: RecoveryRecord): Promise<void> {
+    if (record.phase !== 'committed' || !record.committedAt) throw new Error('归类完成标记不完整');
+    if (record.operation === 'classify') {
+      const undo: UndoRecord = { version: 1, root: record.root, completedAt: record.committedAt,
+        moves: record.moves, createdFolders: record.createdFolders, removedSourceFolders: record.removedSourceFolders };
+      await writeJsonAtomic(this.undoPath, undo);
+    } else {
+      await fs.rm(this.undoPath, { force: true });
+      await this.syncDirectory(path.dirname(this.undoPath));
+    }
+    await this.recovery.clear(record);
+  }
+
+  private async recoveryMoveState(root: string, move: ClassificationMove): Promise<'returned' | 'moved' | ClassificationIssue> {
     try {
+      const source = await readRecoveryFile(root, move.source);
+      const matches = (stats: Stats | null) => stats?.isFile() && !stats.isSymbolicLink()
+        && identitiesEqual(identityFromStats(stats), move.identity);
+      if (matches(source)) return 'returned';
+      const target = await readRecoveryFile(root, move.target);
+      if (!source && matches(target)) return 'moved';
+      return issue('blocking', 'changed-since-plan', source
+        ? '原位置已被其他文件占用或文件身份已变化，请核对来源和目标'
+        : target ? '目标文件身份与原片不符，请核对来源和目标'
+          : '来源与目标均未找到原片，请核对文件位置', source ? move.source : move.target, [move.source, move.target]);
+    } catch (error) {
+      return issue('blocking', 'unreadable-source', `无法安全检查恢复路径：${error instanceof Error ? error.message : String(error)}`, move.source, [move.source, move.target]);
+    }
+  }
+
+  private async rollbackRecord(record: RecoveryRecord, onProgress?: (progress: RecoveryProgress) => void): Promise<RollbackResult> {
+    const result: RollbackResult = { succeeded: false, moved: 0, issues: [] };
+    try {
+      record.phase = 'rolling-back';
+      record.updatedAt = new Date().toISOString();
+      await this.recovery.start(record);
       for (const folder of [...record.removedSourceFolders].sort((a, b) => a.path.split(path.sep).length - b.path.split(path.sep).length)) {
+        onProgress?.({ operation: 'recovery', phase: 'restoring', completed: 0, total: null, currentPath: folder.path });
         await assertSourceChain(record.root, path.dirname(folder.path));
         if (!(await pathExists(folder.path))) await fs.mkdir(folder.path, { mode: folder.mode });
         await assertSourceChain(record.root, folder.path);
       }
-    } catch {
-      return false;
-    }
-    const completed = new Set(record.completedMoveIds);
-    const moves = record.moves.filter((move) => completed.has(move.id)).reverse();
+      // New journals persist one pending move before rename. Legacy journals have
+      // no intent marker, so every planned inode remains a recovery candidate.
+      const pending: ClassificationMove[] = [];
+      const completedIds = new Set(record.completedMoveIds);
+      const candidates = record.currentMoveId === undefined ? record.moves : record.moves.filter((move) =>
+        completedIds.has(move.id) || move.id === record.currentMoveId);
+      for (const [index, move] of candidates.entries()) {
+        onProgress?.({ operation: 'recovery', phase: 'checking', completed: index, total: candidates.length, currentPath: move.source });
+        const state = await this.recoveryMoveState(record.root, move);
+        if (state === 'moved') pending.push(move);
+        else if (state !== 'returned') result.issues.push(state);
+      }
+      onProgress?.({ operation: 'recovery', phase: 'checking', completed: candidates.length, total: candidates.length });
+      if (result.issues.length > 0) return result;
+      record.completedMoveIds = pending.map((move) => move.id);
+      record.currentMoveId = null;
+      record.updatedAt = new Date().toISOString();
+      await this.recovery.write(record, true);
+      const moves = pending.reverse();
 
-    for (const [index, move] of moves.entries()) {
-      this.emit({
-        operation: 'rollback',
-        phase: 'rolling-back',
-        completed: index,
-        total: moves.length,
-        source: move.target,
-        target: move.source,
-      });
-      try {
-        await assertSourceChain(record.root, path.dirname(move.source));
-        await assertSourceChain(record.root, path.dirname(move.target));
-        if (!(await pathExists(move.target)) || (await pathExists(move.source))) {
-          return false;
+      for (const [index, move] of moves.entries()) {
+        this.emit({
+          operation: 'rollback', phase: 'rolling-back', completed: index,
+          total: moves.length, source: move.target, target: move.source,
+        });
+        onProgress?.({ operation: 'recovery', phase: 'restoring', completed: index, total: moves.length, currentPath: move.target });
+        const state = await this.recoveryMoveState(record.root, move);
+        if (typeof state !== 'string') {
+          result.issues.push(state);
+          return result;
         }
-        await fs.rename(move.target, move.source);
-        record.completedMoveIds = record.completedMoveIds.filter((id) => id !== move.id);
+        if (state === 'moved') {
+          await fs.rename(move.target, move.source);
+          result.moved += 1;
+        }
+        record.completedMoveIds.pop();
         record.updatedAt = new Date().toISOString();
-        await writeJsonAtomic(this.recoveryPath, record);
-      } catch {
-        return false;
+        await this.recovery.write(record);
       }
-    }
+      onProgress?.({ operation: 'recovery', phase: 'restoring', completed: moves.length, total: moves.length });
 
-    for (const folder of [...record.createdFolders].reverse()) {
-      try {
-        await assertSourceChain(record.root, path.dirname(folder));
-        await fs.rmdir(folder);
-      } catch {
-        // Only directories created by this operation are considered; non-empty ones stay.
+      for (const folder of [...record.createdFolders].reverse()) {
+        onProgress?.({ operation: 'recovery', phase: 'cleaning', completed: 0, total: null, currentPath: folder });
+        try {
+          await assertSourceChain(record.root, path.dirname(folder));
+          await fs.rmdir(folder);
+        } catch {
+          // Only directories created by this operation are considered; non-empty ones stay.
+        }
       }
+      onProgress?.({ operation: 'recovery', phase: 'finalizing', completed: 0, total: null });
+      await this.syncMovedDirectories(record);
+      await this.recovery.clear(record);
+      result.succeeded = true;
+    } catch (error) {
+      result.issues.push(issue('blocking', 'changed-since-plan', `恢复未完成：${error instanceof Error ? error.message : String(error)}`, this.recoveryPath));
     }
-    await fs.rm(this.recoveryPath, { force: true });
-    return true;
+    return result;
   }
 
   async getUndoSummary(): Promise<UndoSummary> {
@@ -1013,47 +1207,74 @@ export class ClassificationService {
     };
   }
 
-  async undoLast(): Promise<ClassificationExecutionResult> {
+  async getUndoImpact(paths: readonly string[]): Promise<string | null> {
     const undo = await readJson(this.undoPath, undoSchema);
-    if (!undo) {
+    const selected = new Set(paths);
+    return undo?.moves.some(move => selected.has(move.target)) ? `${undo.root}\0${undo.completedAt}` : null;
+  }
+
+  async undoLast(): Promise<ClassificationExecutionResult> {
+    if (this.undoPreparing || this.operationLock.currentOwner) {
       return {
-        status: 'blocked',
-        moved: 0,
-        issues: [],
-        message: '没有可撤销的归类',
+        status: 'blocked', moved: 0, issues: [], message: '已有文件操作正在执行',
       };
     }
-    const reversedMoves: ClassificationMove[] = [];
-    for (const original of [...undo.moves].reverse()) {
-      let identity = original.identity;
-      try {
-        identity = identityFromStats(await fs.lstat(original.target));
-      } catch {
-        // Validation will provide the precise blocking result.
+    this.undoPreparing = true;
+    this.stopRequested = false;
+    try {
+      const undo = await readJson(this.undoPath, undoSchema);
+      if (this.stopRequested) return this.stoppedBeforeMoving('undo');
+      if (!undo) {
+        return {
+          status: 'blocked',
+          moved: 0,
+          issues: [],
+          message: '没有可撤销的归类',
+        };
       }
-      reversedMoves.push({
-        ...original,
-        id: randomUUID(),
-        source: original.target,
-        target: original.source,
-        targetFolder: path.dirname(original.source),
-        identity,
-      });
+      const reversedMoves: ClassificationMove[] = [];
+      for (const original of [...undo.moves].reverse()) {
+        reversedMoves.push({
+          ...original,
+          id: randomUUID(),
+          source: original.target,
+          target: original.source,
+          targetFolder: path.dirname(original.source),
+          identity: original.identity,
+        });
+      }
+      const foldersToRestore: string[] = [];
+      for (const folder of undo.removedSourceFolders) {
+        if (this.stopRequested) return this.stoppedBeforeMoving('undo');
+        if (!(await pathExists(folder.path))) foldersToRestore.push(folder.path);
+      }
+      foldersToRestore.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
+      if (this.stopRequested) return this.stoppedBeforeMoving('undo');
+      return await this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, foldersToRestore, [], false, undo.removedSourceFolders, undo.createdFolders);
+    } finally {
+      this.undoPreparing = false;
+      this.stopRequested = false;
     }
-    const foldersToRestore: string[] = [];
-    for (const folder of undo.removedSourceFolders) {
-      if (!(await pathExists(folder.path))) foldersToRestore.push(folder.path);
-    }
-    foldersToRestore.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length);
-    return this.executeMoves('undo', undo.root, randomUUID(), reversedMoves, foldersToRestore, [], false, undo.removedSourceFolders, undo.createdFolders);
   }
 
   async discardUndo(): Promise<void> {
-    await fs.rm(this.undoPath, { force: true });
+    if (this.undoPreparing) throw new Error('撤销操作正在准备，无法放弃撤销记录');
+    const releaseOperationLock = this.operationLock.acquire('classification');
+    if (!releaseOperationLock) throw new Error('文件操作正在执行，无法放弃撤销记录');
+    try {
+      await this.operationLock.assertWritesAllowed();
+      if (await pathExists(this.recoveryPath)) throw new Error('请先处理归类恢复记录，再放弃撤销记录');
+      await fs.rm(this.undoPath, { force: true });
+    } finally {
+      releaseOperationLock();
+    }
   }
 
   async getRecoverySummary(): Promise<RecoverySummary> {
-    const recovery = await readJson(this.recoveryPath, recoverySchema);
+    let recovery: RecoveryRecord | null;
+    try { recovery = await this.recovery.load(); } catch {
+      return { required: true, needsAttention: true, reason: RECOVERY_RECORD_ERROR, paths: [this.recoveryPath] };
+    }
     if (!recovery) {
       return { required: false };
     }
@@ -1064,10 +1285,11 @@ export class ClassificationService {
       completedMoves: recovery.completedMoveIds.length,
       totalMoves: recovery.moves.length,
       updatedAt: recovery.updatedAt,
+      phase: recovery.phase,
     };
   }
 
-  async rollbackRecovery(): Promise<ClassificationExecutionResult> {
+  async rollbackRecovery(onProgress?: (progress: RecoveryProgress) => void): Promise<ClassificationExecutionResult> {
     if (this.running) {
       return {
         status: 'blocked',
@@ -1087,7 +1309,13 @@ export class ClassificationService {
     }
     this.running = true;
     try {
-      const recovery = await readJson(this.recoveryPath, recoverySchema);
+      onProgress?.({ operation: 'recovery', phase: 'checking', completed: 0, total: null });
+      await this.operationLock.assertWritesAllowed('classification');
+      let recovery: RecoveryRecord | null;
+      try { recovery = await this.recovery.load(); } catch {
+        return { status: 'failed', moved: 0, message: RECOVERY_RECORD_ERROR,
+          issues: [issue('blocking', 'unreadable-source', RECOVERY_RECORD_ERROR, this.recoveryPath)] };
+      }
       if (!recovery) {
         return {
           status: 'completed',
@@ -1096,13 +1324,24 @@ export class ClassificationService {
           message: '没有需要恢复的操作',
         };
       }
-      const moved = recovery.completedMoveIds.length;
-      const succeeded = await this.rollbackRecord(recovery);
+      onProgress?.({ operation: 'recovery', phase: 'checking', completed: 0, total: null, scope: { root: recovery.root } });
+      if (recovery.phase === 'committed') {
+        try {
+          onProgress?.({ operation: 'recovery', phase: 'finalizing', completed: 0, total: null });
+          await this.finishCommittedRecord(recovery);
+          return { status: 'completed', moved: 0, issues: [], message: '已完成的文件移动已完成安全收尾，素材位置保持不变' };
+        } catch (error) {
+          return { status: 'failed', moved: 0,
+            issues: [issue('blocking', 'changed-since-plan', `安全收尾失败：${error instanceof Error ? error.message : String(error)}`, this.recoveryPath)],
+            message: '安全收尾仍未完成，请检查恢复记录后重试' };
+        }
+      }
+      const rollback = await this.rollbackRecord(recovery, onProgress);
       return {
-        status: succeeded ? 'rolled-back' : 'failed',
-        moved,
-        issues: [],
-        message: succeeded
+        status: rollback.succeeded ? 'rolled-back' : 'failed',
+        moved: rollback.moved,
+        issues: rollback.issues,
+        message: rollback.succeeded
           ? '未完成的文件移动已全部回滚'
           : '部分文件状态无法自动判断，请检查来源和目标路径',
       };
@@ -1113,9 +1352,14 @@ export class ClassificationService {
   }
 
   async discardRecovery(): Promise<void> {
-    if (this.running) {
+    if (this.running || this.undoPreparing) {
       throw new Error('文件移动操作正在执行，不能清除恢复记录');
     }
-    await fs.rm(this.recoveryPath, { force: true });
+    const releaseOperationLock = this.operationLock.acquire('classification');
+    if (!releaseOperationLock) throw new Error('已有文件操作正在执行，不能清除恢复记录');
+    try {
+      await this.operationLock.assertWritesAllowed('classification');
+      await this.recovery.discard();
+    } finally { releaseOperationLock(); }
   }
 }

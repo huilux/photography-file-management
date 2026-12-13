@@ -1,38 +1,9 @@
 import { File, FileImage, Film, ImageOff } from 'lucide-react';
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { MediaKind, ThumbnailResult } from '../../shared/contracts';
-
-const cache = new Map<string, ThumbnailResult>();
-const pending = new Map<string, Promise<ThumbnailResult>>();
-let cacheBytes = 0;
-const resultBytes = (result: ThumbnailResult) => (result.dataUrl?.length ?? 0) * 2;
-
-function readCache(key: string): ThumbnailResult | undefined {
-  const value = cache.get(key);
-  if (value) {
-    cache.delete(key);
-    cache.set(key, value);
-  }
-  return value;
-}
-
-function requestThumbnail(key: string, path: string, size: number): Promise<ThumbnailResult> {
-  const existing = pending.get(key);
-  if (existing) return existing;
-  const request = window.photography.getThumbnail(path, size).then((value) => {
-    cache.set(key, value);
-    cacheBytes += resultBytes(value);
-    // Bound both base64 storage and the number of tiny/unavailable results.
-    while (cache.size > 128 || cacheBytes > 24 * 1024 * 1024) {
-      const oldest = cache.keys().next().value!;
-      cacheBytes -= resultBytes(cache.get(oldest)!);
-      cache.delete(oldest);
-    }
-    return value;
-  }).finally(() => pending.delete(key));
-  pending.set(key, request);
-  return request;
-}
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import type { FileIdentity, MediaKind, ThumbnailResult } from '../../shared/contracts';
+import { errorMessage } from '../lib/format';
+import { Button } from './Ui';
+import { cachedThumbnail, forgetCache, interimFrame, readCache, requestThumbnail, thumbnailRevision } from '../lib/thumbnail-store';
 
 interface ThumbnailProps {
   path: string;
@@ -42,31 +13,24 @@ interface ThumbnailProps {
   className?: string;
   lazy?: boolean;
   root?: RefObject<Element | null> | null;
+  identity?: FileIdentity;
+  ctimeMs?: number;
+  retryable?: boolean;
+  progressive?: boolean;
 }
 
-function useInView(
-  enabled: boolean,
-  root: RefObject<Element | null> | null,
-): { ref: RefObject<HTMLDivElement | null>; inView: boolean } {
-  const ref = useRef<HTMLDivElement | null>(null);
+function useInView(enabled: boolean, root: RefObject<Element | null> | null) {
+  const [element, setElement] = useState<HTMLElement | null>(null);
   const [inView, setInView] = useState(!enabled);
-
+  const ref = useCallback((node: HTMLElement | null) => { setElement(node); }, []);
   useEffect(() => {
-    if (!enabled || inView || !ref.current) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setInView(true);
-          observer.disconnect();
-        }
-      },
-      { root: root?.current ?? null, threshold: 0.1 },
-    );
-    observer.observe(ref.current);
+    if (!enabled || !element) return;
+    const observer = new IntersectionObserver(entries => setInView(entries.some(entry => entry.isIntersecting)),
+      { root: root?.current ?? null, threshold: 0.1 });
+    observer.observe(element);
     return () => observer.disconnect();
-  }, [enabled, inView, root]);
-
-  return { ref, inView };
+  }, [enabled, element, root]);
+  return { ref, inView: !enabled || inView };
 }
 
 export function Thumbnail({
@@ -77,52 +41,88 @@ export function Thumbnail({
   className = '',
   lazy = false,
   root = null,
+  identity,
+  ctimeMs,
+  retryable = false,
+  progressive = false,
 }: ThumbnailProps) {
-  const key = `${path}:${size}`;
-  const [result, setResult] = useState<ThumbnailResult | null>(() => readCache(key) ?? null);
-  const [loading, setLoading] = useState(!cache.has(key));
+  const revision = thumbnailRevision(path, identity, ctimeMs);
+  const key = revision + size;
+  const resultKey = useRef(key);
+  const [storedResult, setResult] = useState<ThumbnailResult | null>(() => readCache(key) ?? null);
+  const changed = resultKey.current !== key;
+  const result = changed ? cachedThumbnail(key) ?? null : storedResult;
+  const lease = useRef<(() => void) | null>(null);
+  const [loading, setLoading] = useState(!cachedThumbnail(key));
   const { ref: placeholderRef, inView } = useInView(lazy, root);
   const shouldLoad = !lazy || inView;
+  const requestGeneration = useRef(0);
 
-  useEffect(() => {
-    if (!shouldLoad) return;
-    let active = true;
-    const cached = readCache(key);
+  const load = useCallback((regenerate = false) => {
+    const generation = ++requestGeneration.current;
+    lease.current?.(); lease.current = null;
+    resultKey.current = key;
+    const cached = regenerate ? undefined : readCache(key);
     if (cached) {
       setResult(cached);
       setLoading(false);
-      return () => {
-        active = false;
-      };
+      return;
     }
 
-    setResult(null);
+    if (regenerate) forgetCache(key);
+    else setResult(null);
     setLoading(true);
-    void requestThumbnail(key, path, size)
+    const request = requestThumbnail(key, path, size, regenerate);
+    lease.current = request.release;
+    void request.promise
       .then((thumbnail) => {
-        if (active) setResult(thumbnail);
+        if (generation === requestGeneration.current) setResult(thumbnail);
       })
-      .catch(() => {
-        if (active) {
-          setResult({ dataUrl: null, width: null, height: null, source: 'unavailable' });
+      .catch((error) => {
+        if (generation === requestGeneration.current) {
+          setResult({ dataUrl: null, width: null, height: null, source: 'unavailable', message: errorMessage(error) });
         }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        request.release();
+        if (generation === requestGeneration.current) { lease.current = null; setLoading(false); }
       });
+  }, [key, path, size]);
 
-    return () => {
-      active = false;
-    };
-  }, [key, path, size, shouldLoad]);
+  useEffect(() => {
+    // Capture the result from this render before the decoder releases its lease.
+    if (shouldLoad && result) {
+      if (resultKey.current !== key) {
+        resultKey.current = key;
+        setResult(result);
+        setLoading(false);
+      }
+    } else if (shouldLoad) load();
+    return () => { requestGeneration.current += 1; lease.current?.(); lease.current = null; };
+  }, [load, shouldLoad]);
 
-  if (result?.dataUrl) {
+  const interim = !result && progressive && identity && ctimeMs !== undefined && (changed || loading)
+    ? interimFrame(revision) : undefined;
+  const src = result?.dataUrl ?? interim?.result.dataUrl;
+  if (src) {
     return (
       <img
+        ref={lazy ? placeholderRef : undefined}
         className={`thumbnail-image ${className}`}
-        src={result.dataUrl}
+        src={src}
+        aria-busy={Boolean(interim) || undefined}
         alt={alt}
         draggable={false}
+        onError={() => {
+          if (interim) {
+            forgetCache(interim.key);
+            return;
+          }
+          requestGeneration.current += 1;
+          forgetCache(key);
+          setLoading(false);
+          setResult({ dataUrl: null, width: null, height: null, source: 'unavailable', message: '缓存预览无法显示，请重新生成。' });
+        }}
       />
     );
   }
@@ -132,10 +132,21 @@ export function Thumbnail({
     <div
       ref={lazy ? placeholderRef : undefined}
       className={`thumbnail-placeholder ${className}`}
+      role={retryable ? 'group' : 'img'}
       aria-label={loading ? '正在生成缩略图' : '无预览'}
+      title={result?.message}
     >
       {loading ? <span className="thumbnail-loader" /> : result ? <Icon /> : <ImageOff />}
       <span>{loading ? '生成预览' : kind.toLocaleUpperCase('en-US')}</span>
+      {retryable && result && (kind === 'image' || kind === 'raw' || kind === 'video') ? <>
+        {result.message ? <small className="thumbnail-placeholder__reason">{result.message}</small> : null}
+        <Button tone="quiet" aria-label="重新生成预览" disabled={loading}
+          onPointerDown={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+          onClick={(event) => { event.stopPropagation(); load(true); }}>
+          {loading ? '正在重新生成…' : '重新生成预览'}
+        </Button>
+      </> : null}
     </div>
   );
 }

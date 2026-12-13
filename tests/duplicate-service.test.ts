@@ -141,3 +141,47 @@ test('preserves failed files in the result for a retry', async () => {
   expect(outcome.failures).toEqual([{ path: files[1], reason: 'trash unavailable' }]);
   expect(outcome.result.groups).toEqual(result.groups);
 });
+
+test('stopping cleanup during full content comparison closes readers and preserves the prepared result', async () => {
+  const f = await fixture(3);
+  const bytes = Buffer.alloc(8 * 1024 * 1024, 42);
+  await Promise.all(f.files.map(file => fs.writeFile(file, bytes)));
+  await f.service.scan({ scanId: f.scanId, root: f.root, extensions: ['JPG'], includeHidden: false });
+  const controller = new AbortController(); let read = 0;
+  const result = await f.service.trash({ scanId: f.scanId, paths: [f.files[1], f.files[2]] }, f.move, {
+    signal: controller.signal, report: progress => { if (progress.bytesRead) { read = progress.bytesRead; controller.abort(); } },
+  });
+  expect(read).toBeGreaterThan(0); expect(read).toBeLessThan(bytes.length * 2);
+  expect(result.stopped).toBe(true); expect(result.failures).toEqual([]); expect(result.trashedPaths).toEqual([]);
+  expect(f.move).not.toHaveBeenCalled(); expect(result.result.groups[0].files).toHaveLength(3);
+  expect((await fs.readFile(f.files[1])).equals(bytes)).toBe(true);
+  expect((await f.service.trash({ scanId: f.scanId, paths: [f.files[1]] }, f.move)).trashedPaths).toEqual([f.files[1]]);
+});
+
+test('stopping after a duplicate subject is moved completes its sidecars and leaves later selections available', async () => {
+  const f = await fixture(4, [1]); const controller = new AbortController();
+  const result = await f.service.trash({ scanId: f.scanId, paths: [f.files[1], f.files[2]] }, async p => {
+    await f.move(p); if (p === f.files[1]) controller.abort();
+  }, { signal: controller.signal, report() {} });
+  expect(result).toMatchObject({ stopped: true, trashedPaths: [f.files[1]], trashedSidecarPaths: [`${f.files[1]}.xmp`], failures: [] });
+  expect(result.result.groups[0].files.map(file => file.path)).toContain(f.files[2]);
+  expect(await fs.readdir(f.trash)).toEqual(['photo-2.jpg', 'photo-2.jpg.xmp']);
+  expect((await f.service.trash({ scanId: f.scanId, paths: [f.files[2]] }, f.move)).trashedPaths).toEqual([f.files[2]]);
+});
+
+test('a real trash error is retained when stop arrives during the failed system operation', async () => {
+  const f = await fixture(3); const controller = new AbortController();
+  const result = await f.service.trash({ scanId: f.scanId, paths: [f.files[1], f.files[2]] }, async () => {
+    controller.abort(); throw new Error('回收站不可写');
+  }, { signal: controller.signal, report() {} });
+  expect(result.stopped).toBe(true); expect(result.failures).toEqual([{ path: f.files[1], reason: '回收站不可写' }]);
+  expect(result.trashedPaths).toEqual([]); expect(await fs.readdir(f.root)).toHaveLength(3);
+});
+
+
+test('window invalidation during cleanup cannot republish the old scan authorization', async () => {
+  const f = await fixture(3);
+  const result = await f.service.trash({ scanId: f.scanId, paths: [f.files[1]] }, async p => { await f.move(p); f.service.cancel(f.scanId); });
+  expect(result.trashedPaths).toEqual([f.files[1]]);
+  await expect(f.service.trash({ scanId: f.scanId, paths: [f.files[2]] }, f.move)).rejects.toThrow('失效');
+});

@@ -1,0 +1,18 @@
+# Build from the same local payload as the DEB. No maintainer scripts are run.
+pkgname=photography-file-management
+pkgver=$(dpkg-deb --field "$DEB_PATH" Version)
+pkgrel=1
+pkgdesc='摄影素材管理，支持浏览、导入、归类、目录对账与查重'
+arch=('x86_64')
+url='https://github.com/huilux/photography-file-management'
+license=('MIT')
+depends=('alsa-lib' 'at-spi2-core' 'glib2' 'gtk3' 'libcups' 'libdrm' 'libnotify'
+         'libxkbcommon' 'mesa' 'nss' 'xdg-utils')
+makedepends=('dpkg')
+optdepends=('exiv2: RAW 内嵌预览与拍摄参数' 'ffmpeg: 视频海报与元数据')
+options=('!strip' '!debug')
+
+package() {
+  dpkg-deb --extract "$DEB_PATH" "$pkgdir"
+  install -Dm644 "$pkgdir/usr/share/doc/$pkgname/copyright" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

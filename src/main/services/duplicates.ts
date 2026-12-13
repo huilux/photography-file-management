@@ -1,6 +1,4 @@
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import fs from 'node:fs/promises';
+import { FINGERPRINT_BYTES, fingerprintFile, hashFile, filesAreByteEqual } from './file-content';
 import path from 'node:path';
 import type {
   DuplicateGroup,
@@ -33,88 +31,13 @@ async function mapWithConcurrency<T, R>(
     }
   }
 
-  await Promise.all(
+  const workers = await Promise.allSettled(
     Array.from({ length: Math.min(concurrency, values.length) }, () => worker()),
   );
+  const failed = workers.find(worker => worker.status === 'rejected');
+  if (failed?.status === 'rejected') throw failed.reason;
   signal?.throwIfAborted();
   return results;
-}
-
-const FINGERPRINT_BYTES = 64 * 1024;
-
-async function fingerprintFile(filePath: string, signal?: AbortSignal): Promise<string> {
-  signal?.throwIfAborted();
-  const handle = await fs.open(filePath, 'r');
-  try {
-    signal?.throwIfAborted();
-    const buffer = Buffer.allocUnsafe(FINGERPRINT_BYTES);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    signal?.throwIfAborted();
-    return createHash('sha256').update(buffer.subarray(0, bytesRead)).digest('hex');
-  } finally {
-    await handle.close();
-  }
-}
-
-function hashFile(filePath: string, signal?: AbortSignal): Promise<string> {
-  return new Promise((resolve, reject) => {
-    try {
-      signal?.throwIfAborted();
-    } catch (error) {
-      reject(error);
-      return;
-    }
-    const hash = createHash('sha256');
-    const stream = createReadStream(filePath, { signal });
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('error', reject);
-    stream.on('end', () => {
-      try {
-        signal?.throwIfAborted();
-        resolve(hash.digest('hex'));
-      } catch (error) {
-        reject(error);
-      }
-    });
-  });
-}
-
-export async function filesAreByteEqual(left: string, right: string, signal?: AbortSignal): Promise<boolean> {
-  signal?.throwIfAborted();
-  const leftHandle = await fs.open(left, 'r');
-  let rightHandle: Awaited<ReturnType<typeof fs.open>> | null = null;
-  const blockSize = 1024 * 1024;
-  const leftBuffer = Buffer.allocUnsafe(blockSize);
-  const rightBuffer = Buffer.allocUnsafe(blockSize);
-  let position = 0;
-
-  try {
-    rightHandle = await fs.open(right, 'r');
-    while (true) {
-      signal?.throwIfAborted();
-      const [leftRead, rightRead] = await Promise.all([
-        leftHandle.read(leftBuffer, 0, blockSize, position),
-        rightHandle.read(rightBuffer, 0, blockSize, position),
-      ]);
-      signal?.throwIfAborted();
-      if (leftRead.bytesRead !== rightRead.bytesRead) {
-        return false;
-      }
-      if (leftRead.bytesRead === 0) {
-        return true;
-      }
-      if (
-        !leftBuffer
-          .subarray(0, leftRead.bytesRead)
-          .equals(rightBuffer.subarray(0, rightRead.bytesRead))
-      ) {
-        return false;
-      }
-      position += leftRead.bytesRead;
-    }
-  } finally {
-    await Promise.all([leftHandle.close(), rightHandle?.close()]);
-  }
 }
 
 function groupBy<T>(values: readonly T[], keyOf: (value: T) => string): Map<string, T[]> {
@@ -137,8 +60,9 @@ export async function scanDuplicates(
   onProgress?: (progress: Omit<DuplicateScanProgress, 'scanId'>) => void,
 ): Promise<DuplicateScanResult> {
   signal?.throwIfAborted();
-  const emit = (stage: DuplicateScanProgress['stage'], completed: number, total: number | null): void => {
-    if (!signal?.aborted) onProgress?.({ stage, completed, total });
+  const emit = (stage: DuplicateScanProgress['stage'], completed: number, total: number | null,
+    reading?: Pick<DuplicateScanProgress, 'bytesRead' | 'totalBytes' | 'currentPath'>): void => {
+    if (!signal?.aborted) onProgress?.({ stage, completed, total, ...reading });
   };
   emit('listing', 0, null);
   const scan = await scanRealFiles(request.root, {
@@ -169,7 +93,7 @@ export async function scanDuplicates(
   // larger candidate sets get one complete SHA-256 pass per file.
   const fingerprints = await mapWithConcurrency(fingerprintCandidates, 4, async (file) => {
     try {
-      return { file, fingerprint: await fingerprintFile(file.path, signal) };
+      return { file, fingerprint: await fingerprintFile(file, signal) };
     } catch (error) {
       warn(file, error);
       return null;
@@ -189,15 +113,19 @@ export async function scanDuplicates(
     .filter((group) => group.length > 2 && group[0].file.size > FINGERPRINT_BYTES)
     .flat();
   let hashedCount = 0;
-  if (needsHash.length > 0) emit('hashing', 0, needsHash.length);
+  let hashedBytes = 0;
+  const hashBytes = needsHash.reduce((sum, entry) => sum + entry.file.size, 0);
+  const reportHash = (currentPath?: string) => emit('hashing', hashedCount, needsHash.length,
+    { bytesRead: hashedBytes, totalBytes: hashBytes, currentPath });
+  if (needsHash.length > 0) reportHash();
   const hashed = await mapWithConcurrency(needsHash, 4, async ({ file }) => {
     try {
-      return { file, hash: await hashFile(file.path, signal) };
+      return { file, hash: await hashFile(file, signal, bytes => { hashedBytes += bytes; reportHash(file.path); }) };
     } catch (error) {
       warn(file, error);
       return null;
     } finally {
-      emit('hashing', ++hashedCount, needsHash.length);
+      hashedCount += 1; reportHash(file.path);
     }
   }, signal);
   const hashesByPath = new Map(
@@ -207,20 +135,27 @@ export async function scanDuplicates(
 
   const pairCount = fingerprintGroups.filter((group) => group.length === 2).length;
   let compared = 0;
-  if (pairCount > 0) emit('comparing', 0, pairCount);
+  let comparedBytes = 0;
+  const pairBytes = fingerprintGroups.reduce((sum, group) => sum + (group.length === 2 ? group[0].file.size * 2 : 0), 0);
+  const reportPair = (currentPath?: string) => emit('comparing', compared, pairCount,
+    { bytesRead: comparedBytes, totalBytes: pairBytes, currentPath });
+  if (pairCount > 0) reportPair();
   const matchedGroups = await mapWithConcurrency(fingerprintGroups, 4, async (fingerprintGroup) => {
     const matches: { files: FileDescriptor[]; key: string }[] = [];
     if (fingerprintGroup.length === 2) {
       const files = fingerprintGroup.map((entry) => entry.file);
+      let previousBytes = 0;
       try {
-        if (await filesAreByteEqual(files[0].path, files[1].path, signal)) {
+        if (await filesAreByteEqual(files[0], files[1], signal, bytes => {
+          comparedBytes += bytes - previousBytes; previousBytes = bytes; reportPair(files[0].path);
+        })) {
           matches.push({ files, key: fingerprintGroup[0].fingerprint });
         }
       } catch (error) {
         signal?.throwIfAborted();
         for (const file of files) warn(file, error);
       } finally {
-        emit('comparing', ++compared, pairCount);
+        compared += 1; reportPair(files[0].path);
       }
     } else {
       const valid = fingerprintGroup.flatMap(({ file }) => {

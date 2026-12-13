@@ -1,103 +1,108 @@
+import { MediaPanelTools, MediaViewSwitch, ThumbnailSize, type MediaView } from '../components/MediaTools';
+import { useFileActions } from '../lib/use-file-actions';
+import { usePreviewFrame } from '../lib/use-preview-frame';
+import { InspectorSidecars } from '../components/InspectorSidecars';
+import { MetadataDetails } from '../components/MetadataInspector';
+import { compareCaptureTimes, metadataCaptureTime, type CaptureTime } from '../../shared/capture-time';
+import { requestDirectoryListing, withinDirectory } from '../lib/directory-request';
+import { requestMetadata } from '../lib/metadata-request';
+import { shareRead, type SharedRead } from '../../shared/shared-read';
 import {
   ArrowDown,
   ArrowUp,
-  ChevronDown,
+  SquareCheckBig,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
+  SlidersHorizontal,
+  Columns2,
+  Film,
+  Check,
   Copy,
   File,
-  Folder,
   FolderOpen,
   FolderSearch,
+  Home,
   Images,
   Maximize2,
-  Paperclip,
+  RefreshCw,
   Search,
   SquareArrowOutUpRight,
+  X,
+  Trash2,
 } from 'lucide-react';
+import { BrowserThumbnail } from '../components/BrowserThumbnail';
+import { InspectorMedia } from '../components/InspectorMedia';
+import { PaginatedList } from '../components/PaginatedList';
+import { BrowserLocation } from '../components/BrowserLocation';
+import { BrowserPanelDivider } from '../components/BrowserPanelDivider';
+import { useBrowserPanels } from '../lib/use-browser-panels';
 import {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type Dispatch,
-  type PointerEvent as ReactPointerEvent,
   type SetStateAction,
 } from 'react';
 import type {
   AppPreferences,
   BrowserFile,
+  BrowserTrashResult,
+  FileDescriptor,
   BrowserSortField,
   DirectoryListing,
   MediaMetadata,
   SortDirection,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
+import { BrowserDirectoryTree } from '../components/BrowserDirectoryTree';
 import { VirtualMediaGrid } from '../components/VirtualMediaGrid';
+import { VirtualFilmstrip } from '../components/VirtualFilmstrip';
+import { SingleFilePreview } from '../components/SingleFilePreview';
+import { useKeyboardMode, useNavigationKey, useTrashKey } from '../lib/keyboard-mode';
+import { BrowserTrashDialog } from '../components/BrowserTrashDialog';
+import { TaskReportAction } from '../components/TaskReportDialog';
+import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
+import { TimelapseAuditDialog } from '../components/TimelapseAuditDialog';
+import { PhotoComparison } from '../components/PhotoComparison';
 import { MediaPreview } from '../components/MediaPreview';
-import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
+import { metadataReadFailure, retainMetadataOnFailure } from '../lib/metadata-read-failure';
+import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
+import { SingleFolderStart, useFolderSwitcher } from '../components/entry/FolderWorkbench';
+import { Button, IconButton, Notice, Spinner } from '../components/Ui';
 import {
   errorMessage,
-  formatBytes,
-  formatDate,
   naturalCollator,
 } from '../lib/format';
 
-type KindFilter = 'all' | 'image' | 'raw' | 'video' | 'other';
+import { kindFilters, mediaKind, MediaKindFilter, type KindFilter } from '../components/MediaKindFilter';
 
-function captureTimestamp(metadata: MediaMetadata): number | null {
-  const capture = metadata.summary.find((field) => field.label === '拍摄时间');
-  if (!capture) return null;
-  const normalized = capture.value.replace(
-    /^(\d{4}):(\d{2}):(\d{2})/u,
-    '$1-$2-$3',
-  );
-  const value = new Date(normalized).getTime();
-  return Number.isNaN(value) ? null : value;
-}
-
-function MetadataList({
-  metadata,
-  mode,
-}: {
-  metadata: MediaMetadata | null;
-  mode: 'summary' | 'all';
-}) {
-  if (!metadata) {
-    return <div className="inspector-loading"><Spinner label="读取元数据" /></div>;
-  }
-  const fields = mode === 'summary' ? metadata.summary : metadata.fields;
-  return (
-    <>
-      {metadata.warning ? <Notice tone="warning">{metadata.warning}</Notice> : null}
-      <dl className="metadata-list">
-        {fields.map((field, index) => (
-          <div key={`${field.group}:${field.label}:${index}`}>
-            <dt>
-              <span>{field.group}</span>
-              {field.label}
-            </dt>
-            <dd title={field.value}>{field.value}</dd>
-          </div>
-        ))}
-      </dl>
-    </>
-  );
+function isWithinBrowserRoot(directory: string, root: string): boolean {
+  return !root || withinDirectory(directory, root);
 }
 
 export function BrowserWorkspace({
   preferences,
   setPreferences,
+  onExecutionStateChange,
 }: {
   preferences: AppPreferences;
   setPreferences: Dispatch<SetStateAction<AppPreferences | null>>;
+  onExecutionStateChange?: (busy: boolean) => void;
 }) {
+  const switcher = useFolderSwitcher();
   const [root, setRoot] = useState(preferences.browser.root ?? '');
   const [listing, setListing] = useState<DirectoryListing | null>(null);
   const [selectedPath, setSelectedPath] = useState('');
   const [metadata, setMetadata] = useState<MediaMetadata | null>(null);
+  const [metadataError, setMetadataError] = useState('');
+  const [metadataLoading, setMetadataLoading] = useState(false);
+  const [metadataAttempt, setMetadataAttempt] = useState(0);
+  const metadataSelection = useRef<{ listing: DirectoryListing | null; path: string }>({ listing: null, path: '' });
+  const metadataReadGeneration = useRef(0);
   const [metadataMode, setMetadataMode] = useState<'summary' | 'all'>('summary');
   const [sortField, setSortField] = useState<BrowserSortField>(
     preferences.browser.sortField,
@@ -105,388 +110,1131 @@ export function BrowserWorkspace({
   const [sortDirection, setSortDirection] = useState<SortDirection>(
     preferences.browser.sortDirection,
   );
-  const [captureTimes, setCaptureTimes] = useState<Record<string, number | null>>({});
+  const [captureTimes, setCaptureTimes] = useState<Record<string, CaptureTime | null>>({});
   const [captureLoading, setCaptureLoading] = useState(false);
+  const [captureErrors, setCaptureErrors] = useState<Record<string, string>>({});
+  const [captureAttempt, setCaptureAttempt] = useState(0);
+  const [captureProgress, setCaptureProgress] = useState({ completed: 0, total: 0 });
+  const captureRetry = useRef<{ listing: DirectoryListing; paths: Set<string> } | null>(null);
+  const captureBusy = useRef(false);
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [search, setSearch] = useState('');
-  const [thumbSize, setThumbSize] = useState(184);
+  const [metadataQuery, setMetadataQuery] = useState('');
+  const [metadataFilter, setMetadataFilter] = useState<{
+    listing: DirectoryListing;
+    query: string;
+    paths: Set<string>;
+    errors: number;
+    failedPaths: Set<string>;
+  } | null>(null);
+  const [metadataFilterAttempt, setMetadataFilterAttempt] = useState(0);
+  const filterReadUpdates = useRef<{ listing: DirectoryListing; values: Map<string, MediaMetadata> } | null>(null);
+  const filterRetry = useRef<{ listing: DirectoryListing; query: string; failedPaths: Set<string>; matches: Set<string> } | null>(null);
+  const [metadataFilterLoading, setMetadataFilterLoading] = useState(false);
+  const [metadataFilterProgress, setMetadataFilterProgress] = useState<{
+    listing: DirectoryListing;
+    query: string;
+    completed: number;
+    total: number;
+  } | null>(null);
+  const [thumbSize, setThumbSize] = useState(172);
+  const [viewMode, setViewMode] = useState<MediaView>('grid');
   const [previewPath, setPreviewPath] = useState('');
-  const [pathsExpanded, setPathsExpanded] = useState(false);
-  const [treeWidth, setTreeWidth] = useState(178);
-  const [layoutWidth, setLayoutWidth] = useState(1000);
+  const [trashTarget, setTrashTarget] = useState<FileDescriptor[] | null>(null);
+  const [multiMode, setMultiMode] = useState(false);
+  const [batchFiles, setBatchFiles] = useState<Map<string, FileDescriptor>>(new Map());
+  const [selectionNotice, setSelectionNotice] = useState('');
+  const selectionAnchor = useRef('');
+  const [trashExecuting, setTrashExecuting] = useState(false);
+  const [trashResult, setTrashResult] = useState<BrowserTrashResult | null>(null);
+  const [preserveAnchorRevision, setPreserveAnchorRevision] = useState(0);
+  const trashKey = useTrashKey(!trashTarget && !previewPath);
+  const [showTimelapseAudit, setShowTimelapseAudit] = useState(false);
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareFiles, setCompareFiles] = useState<FileDescriptor[]>([]);
+  const [comparing, setComparing] = useState(false);
+  const [compareNotice, setCompareNotice] = useState('');
+  useEffect(() => {
+    if (!listing) return;
+    // Keep selections across directories; a refreshed directory supersedes its old observations.
+    const current = compareFiles;
+    const next = current.flatMap(file => {
+      if (file.path.slice(0, file.path.lastIndexOf('/')) !== listing.directory.replace(/\/$/u, '')) return [file];
+      const fresh = listing.files.find(item => item.path === file.path && ['image', 'raw'].includes(item.kind));
+      return fresh ? [fresh] : [];
+    });
+    if (next.length !== current.length || next.some((file, i) => fileReadKey(file) !== fileReadKey(current[i]))) {
+      setComparing(false); setCompareNotice('目录已刷新，对比选择已按当前文件更新。'); setCompareFiles(next);
+    }
+  }, [listing]);
+  const toggleCompareFile = (file: FileDescriptor) => {
+    setSelectedPath(file.path);
+    if (!['image', 'raw'].includes(file.kind)) { setCompareNotice('请选择普通照片或 RAW 进行对比。'); return; }
+    setCompareNotice('');
+    if (compareFiles.length === 4 && !compareFiles.some(item => item.path === file.path)) setCompareNotice('最多对比 4 张，请先移除一张。');
+    setCompareFiles(current => current.some(item => item.path === file.path)
+      ? current.filter(item => item.path !== file.path)
+      : current.length < 4 ? [...current, file] : current);
+  };
+  const [metadataExpanded, setMetadataExpanded] = useState(false);
+  const panels = useBrowserPanels(root);
+  const { layoutRef, tree, inspector, showFolders, showInspector, togglePanels } = panels;
+  const panelsHidden = !showFolders && !showInspector;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const {
+    copiedPath, actionError, copyPath: copySelectedPath, showInFolder: showSelectedInFolder, openPath: openSelectedPath,
+  } = useFileActions(listing, selectedPath);
+  const [history, setHistory] = useState<{ entries: string[]; index: number }>({ entries: [], index: 0 });
+  const keyboardMode = useKeyboardMode();
+  const navigationKey = useNavigationKey();
   const gridRef = useRef<HTMLDivElement>(null);
-  const layoutRef = useRef<HTMLDivElement>(null);
-  const draggingTreeRef = useRef(false);
-  const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, number | null> }>({ listing: null, values: {} });
-
-  const maxTreeWidth = () => Math.max(150, layoutWidth - (window.innerWidth <= 920 ? 317 : window.innerWidth <= 1260 ? 577 : 611));
-  const setClampedTreeWidth = (width: number) => setTreeWidth(Math.round(Math.min(maxTreeWidth(), Math.max(150, width))));
-  const handleTreePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!draggingTreeRef.current || !layoutRef.current) return;
-    setClampedTreeWidth(event.clientX - layoutRef.current.getBoundingClientRect().left);
-  };
-
-  useEffect(() => {
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const metadataInputRef = useRef<HTMLInputElement>(null);
+  const singleViewActive = viewMode === 'single' && !multiMode && !compareMode;
+  const focusResults = useCallback(() => {
     const layout = layoutRef.current;
-    if (!layout || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry?.contentRect.width ?? layout.clientWidth;
-      if (width <= 0) return;
-      setLayoutWidth(width);
-      const reserved = window.innerWidth <= 920 ? 317 : window.innerWidth <= 1260 ? 577 : 611;
-      setTreeWidth((current) => Math.min(current, Math.max(150, width - reserved)));
-    });
-    observer.observe(layout);
-    return () => observer.disconnect();
-  }, [root]);
+    if (!layout || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+    (gridRef.current ?? layout.querySelector<HTMLElement>('.browser-single-view')
+      ?? layout.querySelector<HTMLElement>('.media-grid-wrap'))?.focus({ preventScroll: true });
+  }, [layoutRef]);
+  const switchView = useCallback((mode: MediaView) => {
+    if (mode === 'single' && (multiMode || compareMode)) return;
+    setViewMode(mode);
+    requestAnimationFrame(focusResults);
+  }, [compareMode, multiMode, focusResults]);
+  useEffect(() => {
+    if (switcher.visible) return;
+    const key = (event: KeyboardEvent) => {
+      if (!layoutRef.current || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey
+        || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (event.key === 'Escape' && event.target === searchInputRef.current && !modifiedShortcut(event)) {
+        event.preventDefault();
+        focusResults();
+        return;
+      }
+      const searchShortcut = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f';
+      if (ownsPreviewKeys(event.target) && !(searchShortcut && event.target === searchInputRef.current)) return;
+      if (searchShortcut || (!modifiedShortcut(event) && keyboardMode === 'vim' && event.key === '/')) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (!modifiedShortcut(event) && event.key === 'F9') {
+        event.preventDefault();
+        togglePanels();
+        if (event.target instanceof Element && event.target.closest('.folder-rail, .media-inspector, [role="separator"]')) {
+          requestAnimationFrame(focusResults);
+        }
+      } else if (!modifiedShortcut(event) && keyboardMode === 'standard' && (event.key === 'g' || event.key === 'e')) {
+        event.preventDefault();
+        switchView(event.key === 'g' ? 'grid' : 'single');
+      }
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [focusResults, keyboardMode, layoutRef, switchView, togglePanels, switcher.visible]);
+  const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, CaptureTime | null>; errors: Record<string, string>; complete: boolean }>({ listing: null, values: {}, errors: {}, complete: false });
+  const metadataRequests = useRef<{
+    listing: DirectoryListing | null;
+    pending: Map<string, Promise<MediaMetadata>>;
+    reads: Map<Promise<MediaMetadata>, SharedRead<MediaMetadata>>;
+    refresh: Set<string>;
+    recent: Map<string, MediaMetadata>;
+    superseded: Map<string, { latest?: MediaMetadata; readers: Set<Promise<MediaMetadata>> }>;
+  }>({
+    listing: null, pending: new Map(), reads: new Map(), refresh: new Set(), recent: new Map(), superseded: new Map(),
+  });
+  const navigationGeneration = useRef(0);
+  const directoryRequest = useRef<ReturnType<typeof requestDirectoryListing> | null>(null);
+  const sortGeneration = useRef(0);
+  const selectedByDirectory = useRef(new Map<string, string>());
 
-  async function loadDirectory(directory: string, saveRoot = false, remember = true) {
+  const getCachedMetadata = useCallback((filePath: string, currentListing: DirectoryListing, signal: AbortSignal) => {
+    signal.throwIfAborted();
+    if (metadataRequests.current.listing !== currentListing) {
+      metadataRequests.current = { listing: currentListing, pending: new Map(), reads: new Map(), refresh: new Set(), recent: new Map(), superseded: new Map() };
+    }
+    const cache = metadataRequests.current;
+    const recent = cache.recent.get(filePath);
+    if (recent) {
+      cache.recent.delete(filePath);
+      cache.recent.set(filePath, recent);
+      return Promise.resolve(recent);
+    }
+    let request = cache.pending.get(filePath);
+    if (!request) {
+      const supersedingResult = () => {
+        const superseded = cache.superseded.get(filePath);
+        const result = cache.pending.get(filePath) ?? superseded?.latest ?? cache.recent.get(filePath)
+          ?? metadataReadFailure(filePath, null, '读取结果已更新，请重新读取');
+        if (request && superseded) {
+          superseded.readers.delete(request);
+          if (superseded.readers.size === 0) cache.superseded.delete(filePath);
+        }
+        return result;
+      };
+      const read = requestMetadata(filePath, cache.refresh.delete(filePath));
+      request = read.promise.then((details) => {
+        if (metadataRequests.current === cache) {
+          if (cache.pending.get(filePath) !== request) return supersedingResult();
+          const superseded = cache.superseded.get(filePath);
+          if (superseded) superseded.latest = details;
+          cache.pending.delete(filePath);
+          if (!details.warning) cache.recent.set(filePath, details);
+          if (cache.recent.size > 128) {
+            const oldest = cache.recent.keys().next().value;
+            if (oldest) cache.recent.delete(oldest);
+          }
+        }
+        return details;
+      }, (error: unknown) => {
+        if (metadataRequests.current === cache) {
+          if (cache.pending.get(filePath) !== request) return supersedingResult();
+          const superseded = cache.superseded.get(filePath);
+          if (superseded) superseded.latest = metadataReadFailure(filePath, null, error);
+          cache.pending.delete(filePath);
+        }
+        throw error;
+      });
+      const current = request;
+      const shared = shareRead(current, () => {
+        if (cache.pending.get(filePath) === current) cache.pending.delete(filePath);
+        read.cancel();
+      });
+      cache.reads.set(current, shared);
+      void current.then(() => cache.reads.delete(current), () => cache.reads.delete(current));
+      cache.pending.set(filePath, current);
+    }
+    return cache.reads.get(request)!.read(signal);
+  }, []);
+
+  function supersedeMetadataRequest(filePath: string, latest?: MediaMetadata) {
+    const cache = metadataRequests.current;
+    const request = cache.pending.get(filePath);
+    let superseded = cache.superseded.get(filePath);
+    if (request) {
+      if (!superseded) { superseded = { readers: new Set() }; cache.superseded.set(filePath, superseded); }
+      superseded.readers.add(request);
+    }
+    if (superseded && latest) superseded.latest = latest;
+    cache.pending.delete(filePath);
+  }
+
+  async function loadDirectory(directory: string, options: {
+    saveRoot?: boolean;
+    remember?: boolean;
+    historyIndex?: number;
+    refresh?: boolean;
+  } = {}) {
+    const generation = ++navigationGeneration.current;
+    if (options.saveRoot || directory !== listing?.directory) {
+      setMultiMode(false); setBatchFiles(new Map()); selectionAnchor.current = ''; setSelectionNotice('');
+    }
+    setTrashTarget(null);
+    void window.photography.invalidateBrowserTrash?.().catch(() => undefined);
+    directoryRequest.current?.cancel();
+    const request = requestDirectoryListing(directory, preferences.sidecarExtensions);
+    directoryRequest.current = request;
     setLoading(true);
     setError('');
     try {
-      const next = await window.photography.listDirectory(
-        directory,
-        preferences.sidecarExtensions,
-      );
+      const next = await request.promise;
+      if (generation !== navigationGeneration.current) return false;
       setListing(next);
-      setSelectedPath(next.files[0]?.path ?? '');
-      setCaptureTimes({});
-      if (saveRoot) setRoot(directory);
-      if (remember) {
-        const saved = await window.photography.updatePreferences({
-          browser: saveRoot ? { root: directory, currentDirectory: directory } : { currentDirectory: directory },
+      setSelectedPath((current) => {
+        const preferred = options.refresh ? current : selectedByDirectory.current.get(next.directory);
+        return next.files.find((file) => file.path === preferred)?.path ?? next.files[0]?.path ?? '';
+      });
+      setCaptureTimes({}); setCaptureErrors({}); captureRetry.current = null;
+      if (options.saveRoot) {
+        setRoot(next.directory);
+        selectedByDirectory.current.clear();
+        setHistory({ entries: [next.directory], index: 0 });
+      } else if (options.refresh) {
+        // A refresh keeps the current location and history position.
+      } else if (options.historyIndex !== undefined) {
+        setHistory((current) => ({ ...current, index: options.historyIndex! }));
+      } else {
+        setHistory((current) => {
+          if (current.entries[current.index] === next.directory) return current;
+          const entries = [...current.entries.slice(0, current.index + 1), next.directory];
+          return { entries, index: entries.length - 1 };
         });
-        setPreferences((current) => current ? { ...current, browser: saved.browser } : saved);
+      }
+      if (options.remember !== false) {
+        const browserPatch = options.saveRoot
+          ? { root: next.directory, currentDirectory: next.directory }
+          : { currentDirectory: next.directory };
+        try {
+          const saved = await window.photography.updatePreferences({ browser: browserPatch });
+          if (generation === navigationGeneration.current) {
+            setPreferences((current) => current
+              ? { ...current, browser: { ...current.browser, ...browserPatch } }
+              : saved);
+          }
+        } catch (caught) {
+          if (generation === navigationGeneration.current) {
+            setError(`目录已打开，但浏览位置未能保存：${errorMessage(caught)}`);
+          }
+        }
       }
       return true;
     } catch (caught) {
-      setError(errorMessage(caught));
+      if (generation === navigationGeneration.current) {
+        setError(`无法读取 ${directory}：${errorMessage(caught)}。当前仍显示上次读取的目录。`);
+      }
       return false;
     } finally {
-      setLoading(false);
+      if (directoryRequest.current === request) directoryRequest.current = null;
+      if (generation === navigationGeneration.current) setLoading(false);
     }
   }
 
+  const parentDirectory = listing?.parent && listing.directory !== root && isWithinBrowserRoot(listing.parent, root)
+    ? listing.parent : null;
   useEffect(() => {
-    const initialDirectory = preferences.browser.currentDirectory || root;
+    if (switcher.visible) return;
+    const handleHistoryShortcut = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || event.isComposing
+        || previewPath || ownsPreviewKeys(event.target) || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (event.key === 'ArrowUp' && parentDirectory) {
+        event.preventDefault();
+        void loadDirectory(parentDirectory);
+        return;
+      }
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const nextIndex = history.index + (event.key === 'ArrowLeft' ? -1 : 1);
+      if (nextIndex >= 0 && nextIndex < history.entries.length) {
+        void loadDirectory(history.entries[nextIndex], { historyIndex: nextIndex });
+      }
+    };
+    window.addEventListener('keydown', handleHistoryShortcut);
+    return () => window.removeEventListener('keydown', handleHistoryShortcut);
+  }, [history, parentDirectory, previewPath, switcher.visible]);
+
+  useEffect(() => {
+    if (listing && selectedPath) selectedByDirectory.current.set(listing.directory, selectedPath);
+  }, [listing, selectedPath]);
+
+  useEffect(() => {
+    const remembered = preferences.browser.currentDirectory;
+    const initialDirectory = remembered && isWithinBrowserRoot(remembered, root) ? remembered : root;
+    let active = true;
     if (initialDirectory) void (async () => {
-      const loaded = await loadDirectory(initialDirectory, false, false);
-      if (!loaded && root && initialDirectory !== root) await loadDirectory(root);
+      const initialGeneration = navigationGeneration.current + 1;
+      const loaded = await loadDirectory(initialDirectory, { remember: false });
+      if (active && navigationGeneration.current === initialGeneration && !loaded && root && initialDirectory !== root) await loadDirectory(root);
     })();
+    return () => { active = false; navigationGeneration.current += 1; directoryRequest.current?.cancel(); };
     // The saved directory is loaded once; navigation owns later changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    if (!selectedPath) {
+    if (!selectedPath || !listing) {
       setMetadata(null);
+      setMetadataError('');
+      setMetadataLoading(false);
+      metadataSelection.current = { listing: null, path: '' };
       return;
     }
-    setMetadata(null);
+    if (metadataSelection.current.listing !== listing || metadataSelection.current.path !== selectedPath) {
+      setMetadata(null);
+      setMetadataError('');
+    }
+    metadataSelection.current = { listing, path: selectedPath };
+    setMetadataLoading(true);
     let active = true;
-    void window.photography
-      .getMetadata(selectedPath)
+    const generation = ++metadataReadGeneration.current;
+    const controller = new AbortController();
+    void getCachedMetadata(selectedPath, listing, controller.signal)
       .then((value) => {
-        if (active) setMetadata(value);
+        if (active && generation === metadataReadGeneration.current) applyMetadataResult(value);
       })
       .catch((caught) => {
-        if (active) setError(errorMessage(caught));
+        if (active && generation === metadataReadGeneration.current) {
+          setMetadataError(errorMessage(caught));
+          setMetadataLoading(false);
+        }
       });
     return () => {
-      active = false;
+      active = false; controller.abort();
     };
-  }, [selectedPath]);
+  }, [getCachedMetadata, listing, selectedPath, metadataAttempt]);
+
+  function applyMetadataResult(value: MediaMetadata) {
+    recordFilterRead(value);
+    setMetadata((current) => retainMetadataOnFailure(value, current));
+    setMetadataError('');
+    setMetadataLoading(false);
+    recordCaptureRead(value, true);
+    setMetadataFilter((current) => {
+      if (!current || current.listing !== listing) return current;
+      const matches = value.summary.some((field) => `${field.label} ${field.value}`.toLocaleLowerCase('zh-CN').includes(current.query));
+      const failed = Boolean(value.warning);
+      if (current.paths.has(value.path) === matches && current.failedPaths.has(value.path) === failed) return current;
+      const paths = new Set(current.paths);
+      const failedPaths = new Set(current.failedPaths);
+      paths.delete(value.path);
+      if (matches) paths.add(value.path);
+      if (failed) failedPaths.add(value.path);
+      else failedPaths.delete(value.path);
+      return { ...current, paths, failedPaths, errors: failedPaths.size };
+    });
+  }
+
+  function recordCaptureRead(value: MediaMetadata, publish = false) {
+    const cache = captureCache.current;
+    if (cache.listing !== listing) return;
+    const before = JSON.stringify(cache.values[value.path]);
+    const previousError = cache.errors[value.path];
+    const captured = metadataCaptureTime(value);
+    cache.values[value.path] = value.warning ? captured ?? cache.values[value.path] ?? null : captured;
+    if (value.warning) cache.errors[value.path] = value.warning;
+    else delete cache.errors[value.path];
+    if (publish && cache.complete && (before !== JSON.stringify(cache.values[value.path]) || previousError !== cache.errors[value.path])) {
+      setCaptureTimes({ ...cache.values }); setCaptureErrors({ ...cache.errors });
+    }
+  }
+
+  function recordFilterRead(value: MediaMetadata) {
+    const updates = filterReadUpdates.current;
+    if (updates?.listing === listing) updates.values.set(value.path, value);
+  }
+
+  function receivePreviewMetadata(value: MediaMetadata) {
+    const cache = metadataRequests.current;
+    if (!listing || cache.listing !== listing || !listing.files.some((file) => file.path === value.path)) return;
+    recordFilterRead(value);
+    recordCaptureRead(value, true);
+    supersedeMetadataRequest(value.path, value);
+    cache.recent.delete(value.path);
+    if (!value.warning) cache.recent.set(value.path, value);
+    if (cache.recent.size > 128) cache.recent.delete(cache.recent.keys().next().value!);
+    if (value.path === selectedPath) {
+      metadataReadGeneration.current += 1;
+      applyMetadataResult(value);
+    }
+  }
+
+  function refreshSelectedMetadata() {
+    if (!listing || !selectedPath || metadataLoading) return;
+    if (metadataRequests.current.listing === listing) metadataRequests.current.recent.delete(selectedPath);
+    supersedeMetadataRequest(selectedPath);
+    metadataRequests.current.refresh.add(selectedPath);
+    setMetadataAttempt((current) => current + 1);
+  }
+
+  function closePreview() {
+    setPreviewPath('');
+    requestAnimationFrame(() => {
+      // Keep the dialog's restored opener when the photographer stayed on
+      // that file. After navigating, continue on the last photo viewed.
+      if (previewPath === selectedPath && document.activeElement?.matches('[data-inspector-open], [data-loupe-open]')) return;
+      focusResults();
+    });
+  }
 
   useEffect(() => {
     if (sortField !== 'captureTime' || !listing) {
-      setCaptureLoading(false);
+      setCaptureLoading(false); captureBusy.current = false; captureRetry.current = null;
       return;
     }
-    let active = true;
-    let cursor = 0;
+    let active = true; const controller = new AbortController();
+    let cursor = 0; let completed = 0; let lastReportAt = performance.now();
     if (captureCache.current.listing !== listing) {
-      captureCache.current = { listing, values: {} };
+      captureCache.current = { listing, values: {}, errors: {}, complete: false };
     }
-    const values = captureCache.current.values;
-    setCaptureLoading(true);
+    const cache = captureCache.current;
+    const retry = captureRetry.current?.listing === listing ? captureRetry.current.paths : null;
+    captureRetry.current = null;
+    if (!retry && cache.complete && listing.files.every(file => file.path in cache.values)) return;
+    const files = listing.files.filter(file => retry ? retry.has(file.path) : !(file.path in cache.values));
+    cache.complete = false;
+    captureBusy.current = files.length > 0;
+    setCaptureLoading(files.length > 0);
+    setCaptureProgress({ completed, total: files.length });
     const worker = async () => {
-      while (active && cursor < listing.files.length) {
-        const file = listing.files[cursor++];
-        if (file.path in values) continue;
-        try {
-          values[file.path] = captureTimestamp(await window.photography.getMetadata(file.path));
-        } catch {
-          values[file.path] = null;
+      while (active && cursor < files.length) {
+        const file = files[cursor++];
+        const previous = cache.values[file.path]; const previousError = cache.errors[file.path];
+        let details: MediaMetadata;
+        try { details = await getCachedMetadata(file.path, listing, controller.signal); }
+        catch (caught) { details = metadataReadFailure(file.path, null, caught); }
+        if (!active) return;
+        // A preview or inspector refresh may have superseded this read while it was pending.
+        if (cache.values[file.path] === previous && cache.errors[file.path] === previousError) {
+          recordCaptureRead(details); recordFilterRead(details);
+        }
+        completed += 1;
+        const now = performance.now();
+        if (completed === files.length || now - lastReportAt >= 150) {
+          setCaptureProgress({ completed, total: files.length }); lastReportAt = now;
         }
       }
     };
     void Promise.all(Array.from({ length: 4 }, worker)).then(() => {
-      if (active) {
-        setCaptureTimes({ ...values });
-        setCaptureLoading(false);
+      if (!active) return;
+      cache.complete = true;
+      setCaptureTimes({ ...cache.values }); setCaptureErrors({ ...cache.errors });
+      captureBusy.current = false; setCaptureLoading(false);
+    });
+    return () => { active = false; controller.abort(); captureBusy.current = false; };
+  }, [getCachedMetadata, listing, sortField, captureAttempt]);
+
+  function retryCaptureTimes() {
+    if (!listing || captureBusy.current || sortField !== 'captureTime') return;
+    const paths = new Set(Object.keys(captureErrors));
+    if (!paths.size) return;
+    captureBusy.current = true;
+    captureRetry.current = { listing, paths };
+    for (const path of paths) {
+      metadataRequests.current.recent.delete(path);
+      supersedeMetadataRequest(path);
+      metadataRequests.current.refresh.add(path);
+    }
+    if (paths.has(selectedPath)) setMetadataAttempt(current => current + 1);
+    setCaptureAttempt(current => current + 1);
+  }
+
+  useEffect(() => {
+    const query = metadataQuery.trim().toLocaleLowerCase('zh-CN');
+    if (!listing || !query) {
+      filterReadUpdates.current = null;
+      setMetadataFilter(null);
+      setMetadataFilterLoading(false);
+      setMetadataFilterProgress(null);
+      return;
+    }
+    let active = true; const controller = new AbortController();
+    let cursor = 0;
+    const retry = filterRetry.current?.listing === listing && filterRetry.current.query === query ? filterRetry.current : null;
+    filterRetry.current = null;
+    if (!retry && metadataFilter?.listing === listing && metadataFilter.query === query) return;
+    const files = retry ? listing.files.filter((file) => retry.failedPaths.has(file.path)) : listing.files;
+    const failedPaths = new Set<string>();
+    let completed = 0;
+    let lastReported = 0;
+    let lastReportAt = 0;
+    const paths = new Set(retry?.matches);
+    const updates = { listing, values: new Map<string, MediaMetadata>() };
+    filterReadUpdates.current = updates;
+    const accept = (details: MediaMetadata) => {
+      paths.delete(details.path);
+      failedPaths.delete(details.path);
+      if (details.warning) failedPaths.add(details.path);
+      recordCaptureRead(details);
+      if (details.summary.some((field) => `${field.label} ${field.value}`.toLocaleLowerCase('zh-CN').includes(query))) paths.add(details.path);
+    };
+    setMetadataFilterLoading(true);
+    setMetadataFilterProgress({ listing, query, completed: 0, total: files.length });
+    const worker = async () => {
+      while (active && cursor < files.length) {
+        const file = files[cursor++];
+        try {
+          const details = await getCachedMetadata(file.path, listing, controller.signal);
+          if (!active) return;
+          accept(updates.values.get(file.path) ?? details);
+        } catch (error) {
+          if (active) accept(updates.values.get(file.path) ?? metadataReadFailure(file.path, null, error));
+        } finally {
+          if (active) {
+            completed += 1;
+            const now = Date.now();
+            if (completed === files.length || completed - lastReported >= 16 || now - lastReportAt >= 150) {
+              setMetadataFilterProgress({ listing, query, completed, total: files.length });
+              lastReported = completed;
+              lastReportAt = now;
+            }
+          }
+        }
+      }
+    };
+    void Promise.all(Array.from({ length: 4 }, worker)).then(() => {
+      if (!active) return;
+      for (const details of updates.values.values()) accept(details);
+      if (filterReadUpdates.current === updates) filterReadUpdates.current = null;
+      setMetadataFilter({ listing, query, paths, errors: failedPaths.size, failedPaths });
+      setMetadataFilterLoading(false);
+      if (captureCache.current.listing === listing && captureCache.current.complete) {
+        setCaptureTimes({ ...captureCache.current.values });
+        setCaptureErrors({ ...captureCache.current.errors });
       }
     });
-    return () => { active = false; };
-  }, [listing, sortField]);
+    return () => { active = false; controller.abort(); if (filterReadUpdates.current === updates) filterReadUpdates.current = null; };
+  }, [getCachedMetadata, listing, metadataQuery, metadataFilterAttempt]);
+
+  function retryIncompleteFilter() {
+    const query = metadataQuery.trim().toLocaleLowerCase('zh-CN');
+    if (!listing || metadataFilterLoading || metadataFilter?.listing !== listing || metadataFilter.query !== query) return;
+    filterRetry.current = { listing, query, failedPaths: new Set(metadataFilter.failedPaths), matches: new Set(metadataFilter.paths) };
+    if (metadataFilter.failedPaths.has(selectedPath)) setMetadataAttempt((current) => current + 1);
+    setMetadataFilterAttempt((current) => current + 1);
+  }
+
+  async function enterRoot(directory: string) {
+    if (switcher.visible && directory === root) { switcher.close(); return; }
+    if (await loadDirectory(directory, { saveRoot: true })) switcher.close();
+  }
 
   async function chooseRoot() {
-    const choice = await window.photography.chooseDirectory('选择素材浏览起点', root || undefined);
-    if (choice) await loadDirectory(choice.path, true);
+    try {
+      const choice = await window.photography.chooseDirectory('选择素材浏览起点', root || undefined);
+      if (choice) await enterRoot(choice.path);
+    } catch (caught) {
+      setError(`选择浏览起点失败：${errorMessage(caught)}`);
+    }
   }
 
   async function changeSort(field: BrowserSortField, direction: SortDirection) {
+    const generation = ++sortGeneration.current;
     setSortField(field);
     setSortDirection(direction);
-    const saved = await window.photography.updatePreferences({
-      browser: { sortField: field, sortDirection: direction },
-    });
-    setPreferences((current) => current ? { ...current, browser: saved.browser } : saved);
+    try {
+      const saved = await window.photography.updatePreferences({
+        browser: { sortField: field, sortDirection: direction },
+      });
+      if (generation === sortGeneration.current) {
+        setPreferences((current) => current
+          ? { ...current, browser: { ...current.browser, sortField: field, sortDirection: direction } }
+          : saved);
+      }
+    } catch (caught) {
+      if (generation === sortGeneration.current) {
+        setError(`排序设置未能保存：${errorMessage(caught)}`);
+      }
+    }
   }
 
-  const visibleFiles = useMemo(() => {
+  const matchingFiles = useMemo(() => {
     if (!listing) return [];
     const query = search.trim().toLocaleLowerCase('zh-CN');
-    const filtered = listing.files.filter(
+    const metadataFilterQuery = metadataQuery.trim().toLocaleLowerCase('zh-CN');
+    const matchingPaths = metadataFilter?.listing === listing && metadataFilter.query === metadataFilterQuery
+      ? metadataFilter.paths : null;
+    return listing.files.filter(
       (file) =>
-        (kindFilter === 'all' || file.kind === kindFilter) &&
-        (!query || file.name.toLocaleLowerCase('zh-CN').includes(query)),
+        (!query || file.name.toLocaleLowerCase('zh-CN').includes(query)) &&
+        (!matchingPaths || matchingPaths.has(file.path)),
     );
+  }, [listing, metadataFilter, metadataQuery, search]);
+  const visibleFiles = useMemo(() => {
+    const filtered = kindFilter === 'all' ? matchingFiles : matchingFiles.filter(file => mediaKind(file) === kindFilter);
     const direction = sortDirection === 'asc' ? 1 : -1;
     return [...filtered].sort((left, right) => {
       if (sortField === 'modifiedTime') {
         return (left.mtimeMs - right.mtimeMs) * direction;
       }
       if (sortField === 'captureTime') {
-        const leftTime = captureTimes[left.path];
-        const rightTime = captureTimes[right.path];
-        if (leftTime === null || leftTime === undefined) {
-          return rightTime === null || rightTime === undefined ? naturalCollator.compare(left.name, right.name) : 1;
-        }
-        if (rightTime === null || rightTime === undefined) return -1;
-        return (leftTime - rightTime) * direction;
+        return compareCaptureTimes(captureTimes[left.path], captureTimes[right.path], sortDirection)
+          || naturalCollator.compare(left.name, right.name) * direction;
       }
       return naturalCollator.compare(left.name, right.name) * direction;
     });
-  }, [captureTimes, kindFilter, listing, search, sortDirection, sortField]);
+  }, [captureTimes, kindFilter, matchingFiles, sortDirection, sortField]);
+
+  const metadataFilterQuery = metadataQuery.trim().toLocaleLowerCase('zh-CN');
+  const metadataFilterPending = Boolean(metadataFilterQuery) && (
+    metadataFilterLoading || metadataFilter?.listing !== listing || metadataFilter.query !== metadataFilterQuery
+  );
+  const filterProgress = metadataFilterProgress?.listing === listing && metadataFilterProgress.query === metadataFilterQuery
+    ? metadataFilterProgress
+    : { completed: 0, total: listing?.files.length ?? 0 };
 
   useEffect(() => {
     if (visibleFiles.some((file) => file.path === selectedPath)) return;
     setSelectedPath(visibleFiles[0]?.path ?? '');
   }, [selectedPath, visibleFiles]);
 
-  const selected = listing?.files.find((file) => file.path === selectedPath);
+  // The filter and the effect reconciling the stored selection can commit on
+  // different renders. Derive both panes from the same visible file immediately.
+  const selectedIndex = visibleFiles.findIndex(file => file.path === selectedPath);
+  const currentSingleIndex = selectedIndex < 0 && visibleFiles.length ? 0 : selectedIndex;
+  const sourceSelected = visibleFiles[currentSingleIndex];
+  const metadataCurrent = metadataSelection.current.listing === listing && metadataSelection.current.path === sourceSelected?.path;
+  const requestedMetadata = metadataCurrent && metadata?.path === sourceSelected?.path ? metadata
+    : sourceSelected && metadataRequests.current.listing === listing ? metadataRequests.current.recent.get(sourceSelected.path) ?? null : null;
+  const target = sourceSelected ? fileWithMetadataInfo(sourceSelected, requestedMetadata) : undefined;
+  const { frame, waiting: switchingFile, showProgress } = usePreviewFrame({
+    file: target,
+    metadata: requestedMetadata,
+    error: metadataCurrent ? metadataError : '',
+  }, previewPath || trashExecuting || loading ? null : singleViewActive ? 2048 : showInspector ? 760 : null, listing);
+  const { file: selected, metadata: selectedMetadata, error: selectedMetadataError } = frame;
 
-  if (!root && !listing) {
-    return (
-      <EmptyState
-        icon={<Images />}
-        title="选择一处素材目录"
-        action={<Button tone="primary" onClick={() => void chooseRoot()}><FolderOpen size={17} />选择浏览起点</Button>}
-      >
-        浏览当前文件夹中的图片、RAW、视频与元数据。所有打开和检查操作都不会修改素材。
-      </EmptyState>
-    );
+  const visiblePaths = useMemo(() => new Set(visibleFiles.map(file => file.path)), [visibleFiles]);
+  const hiddenSelected = [...batchFiles.keys()].filter(path => !visiblePaths.has(path)).length;
+  useEffect(() => {
+    if (!listing || !batchFiles.size) return;
+    const current = new Map(listing.files.map(file => [file.path, file]));
+    const kept = new Map([...batchFiles].filter(([path, observed]) => fileReadKey(observed) === fileReadKey(current.get(path))));
+    if (kept.size !== batchFiles.size) { setBatchFiles(kept); setSelectionNotice('目录已变化，已移除消失或身份变化的选择，请核对剩余项。'); }
+  }, [listing]);
+
+  const selectionPending = !multiMode && (switchingFile || sourceSelected?.path !== selectedPath);
+  const trashBlocked = selectionPending ? '请等素材显示后再清理' : listing?.warnings.length ? '目录未完整读取，请刷新后再清理'
+    : loading || metadataFilterPending || captureLoading ? '请等待读取和筛选完成' : '';
+  const canTrash = !trashBlocked && !trashTarget;
+  function requestTrash(files: FileDescriptor[]) {
+    if (!canTrash || !listing || !files.length) return;
+    const observed = new Map(listing.files.map(file => [file.path, file]));
+    const targets = files.map(file => observed.get(file.path)).filter((file): file is BrowserFile => Boolean(file));
+    if (targets.length !== files.length || targets.some((file, index) => fileReadKey(file) !== fileReadKey(files[index]))) { setSelectionNotice('所选文件已变化，请刷新目录并重新选择。'); return; }
+    setTrashResult(null); setTrashTarget(files);
   }
+  function requestBatchTrash() {
+    const ordered = [...visibleFiles.filter(file => batchFiles.has(file.path)), ...(listing?.files.filter(file => batchFiles.has(file.path) && !visiblePaths.has(file.path)) ?? [])];
+    requestTrash(ordered.map(file => batchFiles.get(file.path)!));
+  }
+  function selectBatch(path: string, range = false, additive = false) {
+    if (!listing || loading || metadataFilterPending) return;
+    const anchor = visiblePaths.has(selectionAnchor.current) ? selectionAnchor.current : selectedPath;
+    setMultiMode(true); setCompareMode(false); setSelectionNotice('');
+    setBatchFiles(current => {
+      if (range) {
+        const start = visibleFiles.findIndex(file => file.path === anchor), end = visibleFiles.findIndex(file => file.path === path);
+        const next = additive ? new Map(current) : new Map<string, FileDescriptor>();
+        for (const file of visibleFiles.slice(Math.min(start < 0 ? end : start, end), Math.max(start, end) + 1)) next.set(file.path, file);
+        return next;
+      }
+      const next = new Map(current);
+      if (!multiMode && additive) { const previous = listing.files.find(file => file.path === selectedPath); if (previous) next.set(previous.path, previous); }
+      const file = listing.files.find(file => file.path === path);
+      if (next.has(path)) next.delete(path); else if (file) next.set(path, file);
+      return next;
+    });
+    if (!range) selectionAnchor.current = path;
+    else if (!visiblePaths.has(selectionAnchor.current)) selectionAnchor.current = anchor;
+    setSelectedPath(path);
+  }
+  function selectAllVisible() {
+    if (loading || metadataFilterPending || !visibleFiles.length) return;
+    switchView(viewMode === 'single' ? 'grid' : viewMode);
+    setMultiMode(true); setCompareMode(false); setSelectionNotice('');
+    setBatchFiles(new Map(visibleFiles.map(file => [file.path, file])));
+    selectionAnchor.current = selectedPath;
+  }
+  const needsResultFocus = useRef(false);
+  function clearBatchSelection() {
+    needsResultFocus.current = true;
+    setBatchFiles(new Map());
+    selectionAnchor.current = '';
+  }
+  function exitMultiMode() { setMultiMode(false); clearBatchSelection(); setSelectionNotice(''); }
+  function closeTrash() { needsResultFocus.current = true; setTrashTarget(null); }
+  // A frame scheduled from the IPC response can run before the confirmation
+  // unmounts. Wait for the actual replacement card and feedback bar to commit.
+  useLayoutEffect(() => {
+    if (!needsResultFocus.current || trashTarget) return;
+    needsResultFocus.current = false;
+    const active = document.activeElement;
+    if (document.querySelector('[role="dialog"][aria-modal="true"]') || (active !== document.body && !active?.matches(':disabled'))) return;
+    const grid = gridRef.current;
+    const next = grid?.querySelector<HTMLElement>('.media-card.is-selected') ?? grid
+      ?? layoutRef.current?.querySelector<HTMLElement>('.browser-single-view') ?? searchInputRef.current;
+    next?.focus();
+  }, [trashTarget, batchFiles, layoutRef]);
+
+  function receiveTrashResult(result: BrowserTrashResult) {
+    setTrashResult(result);
+    if (!listing || !result.removedPaths.length) return;
+    const removed = new Set(result.removedPaths);
+    const survivors = listing.files.filter(file => !removed.has(file.path));
+    const subjects = new Set(listing.files.map(file => file.path));
+    const next = result.listing ?? {
+      ...listing, files: survivors.map(file => ({ ...file, sidecars: [], sidecarStatus: 'incomplete' as const })),
+      sidecarCount: Math.max(0, listing.sidecarCount - result.removedPaths.filter(path => !subjects.has(path)).length),
+      warnings: [...listing.warnings, { path: listing.directory, reason: result.refreshError ?? '清理后未能刷新目录，请刷新后继续清理' }],
+    };
+    const unchanged = !next.warnings.length && survivors.length === next.files.length && survivors.every((file, index) => fileReadKey(file) === fileReadKey(next.files[index]));
+    if (unchanged) {
+      if (captureCache.current.listing === listing) {
+        const cache = captureCache.current;
+        cache.listing = next;
+        for (const path of removed) { delete cache.values[path]; delete cache.errors[path]; }
+        setCaptureTimes({ ...cache.values }); setCaptureErrors({ ...cache.errors });
+      }
+      const cache = metadataRequests.current;
+      if (cache.listing === listing) metadataRequests.current = { listing: next, pending: new Map(), reads: new Map(), refresh: new Set(), recent: new Map([...cache.recent].filter(([path]) => !removed.has(path))), superseded: new Map() };
+      if (metadataFilter?.listing === listing) {
+        const failedPaths = new Set([...metadataFilter.failedPaths].filter(path => !removed.has(path)));
+        setMetadataFilter({ ...metadataFilter, listing: next, paths: new Set([...metadataFilter.paths].filter(path => !removed.has(path))), failedPaths, errors: failedPaths.size });
+      }
+    }
+    const index = visibleFiles.findIndex(file => file.path === selectedPath);
+    const nextPaths = new Set(next.files.map(file => file.path));
+    const remains = (file: FileDescriptor) => !removed.has(file.path) && nextPaths.has(file.path);
+    const nextPath = visibleFiles.find(file => file.path === selectedPath && remains(file))?.path
+      ?? visibleFiles.slice(index + 1).find(remains)?.path ?? visibleFiles.slice(0, index).reverse().find(remains)?.path ?? '';
+    setBatchFiles(current => new Map([...current].filter(([path]) => !removed.has(path))));
+    setSelectedPath(nextPath);
+    if (previewPath) setPreviewPath(nextPath);
+    setCompareFiles(current => current.filter(file => !removed.has(file.path)));
+    setPreserveAnchorRevision(current => current + 1);
+    setListing(next);
+  }
+  const trashFeedback = trashResult ? <div className="browser-trash-result" role="status"><span>{trashResult.removedPaths.length ? `已移入回收站 ${trashResult.removedPaths.length} 个文件。` : '未移入任何文件。'}{trashResult.stopped ? '任务已停止。' : ''}{trashResult.failures.length ? `${trashResult.failures.length} 个文件未成功，请查看任务报告。` : ''}{trashResult.refreshError}</span><TaskReportAction reportId={trashResult.reportId} reportError={trashResult.reportError} /></div> : null;
+
+  const startView = (
+      <SingleFolderStart title="浏览起点" preferences={preferences} includeHidden
+        initialDirectory={switcher.visible ? listing?.directory ?? root : undefined}
+        onBack={switcher.visible ? switcher.close : undefined}
+        label="选择浏览起点" action="从这里开始浏览" busy={loading}
+        choose={() => void chooseRoot()} enter={directory => void enterRoot(directory)}
+        description="先查看照片和视频，再将当前目录设为浏览起点。"
+        hint="仅浏览当前层。移入回收站前须另行确认。">
+        <dl className="scope-reference">
+          <div><dt>切换照片</dt><dd>← / →</dd></div>
+          <div><dt>打开大图</dt><dd>Enter</dd></div>
+          <div><dt>切换面板</dt><dd>F9</dd></div>
+          <div><dt>大图缩放</dt><dd>1 查看 100% · 0 适应窗口</dd></div>
+        </dl>
+        {error && <Notice tone="danger">{error}</Notice>}
+      </SingleFolderStart>
+  );
+  if (!root && !listing) return startView;
+
+  const currentDirectory = listing?.directory ?? root;
+  const currentSingleFile = sourceSelected;
+  const moveSingle = (delta: number) => {
+    if (!visibleFiles.length || currentSingleIndex < 0) return;
+    const next = visibleFiles[Math.max(0, Math.min(visibleFiles.length - 1, currentSingleIndex + delta))];
+    if (next && next.path !== currentSingleFile?.path) {
+      const active = document.activeElement;
+      // Keep keyboard navigation alive when its former control becomes inert,
+      // reaches the end of the list or is removed on a photo/video transition.
+      if (active?.closest('.browser-single-view') && !active.closest('.filmstrip')) {
+        const step = active.closest<HTMLElement>('[data-preview-step]')?.dataset.previewStep;
+        const disabled = step === 'next' ? next === visibleFiles.at(-1) : next === visibleFiles[0];
+        if ((!step && active.closest('.single-file-preview')) || (step && disabled)) focusResults();
+      }
+      setSelectedPath(next.path);
+    }
+  };
+  const clearFilters = () => { setSearch(''); setKindFilter('all'); setMetadataQuery(''); searchInputRef.current?.focus(); };
+  const hasFilters = Boolean(search.trim() || kindFilter !== 'all' || metadataQuery.trim());
+  const resultOptions = <>
+    <MediaKindFilter files={matchingFiles} value={kindFilter} onChange={setKindFilter}
+      pending={metadataFilterPending} compact={singleViewActive} />
+    {!singleViewActive && <span className="browser-toolbar-spacer" />}
+    <label className="browser-sort"><span>排序</span><select
+      value={sortField}
+      onChange={(event) => void changeSort(event.target.value as BrowserSortField, sortDirection)}
+      aria-label="排序字段"
+    >
+      <option value="name">文件名</option>
+      <option value="captureTime">拍摄时间</option>
+      <option value="modifiedTime">修改时间</option>
+    </select></label>
+    <IconButton
+      label={sortDirection === 'asc' ? '当前升序，点击改为降序' : '当前降序，点击改为升序'}
+      onClick={() => void changeSort(sortField, sortDirection === 'asc' ? 'desc' : 'asc')}
+    >
+      {sortDirection === 'asc' ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
+    </IconButton>
+  </>;
 
   return (
     <>
+      {switcher.visible && startView}
+      <div className="entry-resumable" hidden={switcher.visible}>
       <div className="browser-toolbar">
-        <div className="browser-toolbar__controls">
-          <button
-            type="button"
-            className="browser-path-toggle"
-            aria-expanded={pathsExpanded}
-            onClick={() => setPathsExpanded((current) => !current)}
-          >
-            {pathsExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-            {pathsExpanded ? '隐藏路径选择' : '显示路径选择'}
-          </button>
-          <label className="search-field">
+        <div className="browser-location-bar">
+          <div className="browser-location-bar__actions">
+            <IconButton label="后退" title="后退 (Alt+←)" aria-keyshortcuts="Alt+ArrowLeft" disabled={history.index <= 0} onClick={() => void loadDirectory(history.entries[history.index - 1], { historyIndex: history.index - 1 })}>
+              <ChevronLeft size={17} />
+            </IconButton>
+            <IconButton label="前进" title="前进 (Alt+→)" aria-keyshortcuts="Alt+ArrowRight" disabled={history.index >= history.entries.length - 1} onClick={() => void loadDirectory(history.entries[history.index + 1], { historyIndex: history.index + 1 })}>
+              <ChevronRight size={17} />
+            </IconButton>
+            <IconButton label="上一级目录" title="上一级目录 (Alt+↑)" aria-keyshortcuts="Alt+ArrowUp"
+              disabled={!parentDirectory} onClick={() => { if (parentDirectory) void loadDirectory(parentDirectory); }}>
+              <ArrowUp size={17} />
+            </IconButton>
+            <IconButton label="刷新当前目录" disabled={!listing} onClick={() => { if (listing) void loadDirectory(listing.directory, { refresh: true, remember: false }); }}>
+              <RefreshCw size={17} />
+            </IconButton>
+            <IconButton label="返回浏览起点" title="返回浏览起点" disabled={!listing || listing.directory === root} onClick={() => void loadDirectory(root)}>
+              <Home size={17} />
+            </IconButton>
+          </div>
+          <BrowserLocation root={root} directory={currentDirectory}
+            onNavigate={directory => void loadDirectory(directory)}
+            onCopy={directory => void copySelectedPath(directory)} />
+          <Button tone="quiet" className="browser-path-toggle" aria-label="更换浏览起点" title="更换浏览起点" onClick={() => void chooseRoot()}>
+            <FolderOpen size={16} /><span>更换浏览起点</span>
+          </Button>
+          <div className="search-field">
             <Search size={16} />
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索当前目录" />
-          </label>
-          <select value={kindFilter} onChange={(event) => setKindFilter(event.target.value as KindFilter)} aria-label="文件类型">
-            <option value="all">全部类型</option>
-            <option value="image">普通图片</option>
-            <option value="raw">RAW</option>
-            <option value="video">视频</option>
-            <option value="other">其他文件</option>
-          </select>
-          <select
-            value={sortField}
-            onChange={(event) => void changeSort(event.target.value as BrowserSortField, sortDirection)}
-            aria-label="排序字段"
-          >
-            <option value="name">文件名</option>
-            <option value="captureTime">拍摄时间</option>
-            <option value="modifiedTime">修改时间</option>
-          </select>
-          <IconButton
-            label={sortDirection === 'asc' ? '当前升序，点击改为降序' : '当前降序，点击改为升序'}
-            onClick={() => void changeSort(sortField, sortDirection === 'asc' ? 'desc' : 'asc')}
-          >
-            {sortDirection === 'asc' ? <ArrowUp size={17} /> : <ArrowDown size={17} />}
-          </IconButton>
-          <label className="thumbnail-size">
-            <span>缩略图</span>
-            <input type="range" min="132" max="260" value={thumbSize} onChange={(event) => setThumbSize(Number(event.target.value))} />
-          </label>
+            <input ref={searchInputRef} aria-label="搜索当前目录" aria-keyshortcuts="Control+F" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索当前目录" />
+            {!search && <kbd>{keyboardMode === 'vim' ? '/' : 'Ctrl F'}</kbd>}
+            {search ? <button type="button" className="search-field__clear" aria-label="清除文件名搜索" onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}><X size={14} /></button> : null}
+          </div>
+          <Button tone="quiet" className="browser-filter-toggle" aria-label={metadataExpanded ? '收起元数据筛选' : '展开元数据筛选'} title="元数据筛选" aria-expanded={metadataExpanded} aria-controls="browser-metadata-filter" onClick={() => { setMetadataExpanded(value => !value); if (!metadataExpanded) requestAnimationFrame(() => metadataInputRef.current?.focus()); }}><SlidersHorizontal size={16} /><span>元数据筛选</span>{metadataQuery.trim() ? <span className="browser-filter-active" title={metadataQuery}>1</span> : null}</Button>
         </div>
-        {pathsExpanded ? <PathPicker label="浏览起点" path={root} onChoose={() => void chooseRoot()} compact /> : null}
+        <div className="browser-toolbar__controls">
+          <div className="browser-audit-tool">
+            <Button tone="quiet" aria-label="延时素材体检" title="延时素材体检"
+              disabled={!listing || loading} onClick={() => setShowTimelapseAudit(true)}>
+              <Film size={16} /><span>延时素材体检</span>
+            </Button>
+          </div>
+          <MediaPanelTools workspace="browse" panels={panels} />
+        </div>
+        <div id="browser-metadata-filter" className="browser-metadata-filter search-field" hidden={!metadataExpanded}>
+          <Search size={16} />
+          <input ref={metadataInputRef} aria-label="元数据筛选" value={metadataQuery} onChange={(event) => setMetadataQuery(event.target.value)} placeholder="按相机、镜头、ISO 等元数据筛选当前目录" />
+          {metadataQuery ? <button type="button" className="search-field__clear" aria-label="清除元数据筛选" onClick={() => { setMetadataQuery(''); metadataInputRef.current?.focus(); }}><X size={14} /></button> : null}
+          <small>读取完成后一次性更新</small>
+        </div>
+        {hasFilters ? <div className="browser-active-filters" role="group" aria-label="当前筛选条件">
+          <span>当前筛选</span>
+          {search.trim() ? <button type="button" title={search} aria-label={`移除文件名筛选 ${search.trim()}`} onClick={() => { setSearch(''); searchInputRef.current?.focus(); }}><span>文件名：{search.trim()}</span><X size={13} aria-hidden="true" /></button> : null}
+          {kindFilter !== 'all' ? <button type="button" aria-label="移除文件类型筛选" onClick={() => { setKindFilter('all'); searchInputRef.current?.focus(); }}><span>类型：{kindFilters.find(item => item.value === kindFilter)?.label}</span><X size={13} aria-hidden="true" /></button> : null}
+          {metadataQuery.trim() ? <button type="button" title={metadataQuery} aria-label={`移除元数据筛选 ${metadataQuery.trim()}`} onClick={() => { setMetadataQuery(''); searchInputRef.current?.focus(); }}><span>元数据：{metadataQuery.trim()}</span><X size={13} aria-hidden="true" /></button> : null}
+          <Button tone="quiet" onClick={clearFilters}>清除全部筛选</Button>
+        </div> : null}
       </div>
 
+      <div className="browser-messages">
       {error ? <Notice tone="danger">{error}</Notice> : null}
-      {captureLoading ? <div className="background-status"><Spinner label="读取当前目录的拍摄时间，完成后统一排序" /></div> : null}
+      {actionError ? <Notice tone="danger">{actionError}</Notice> : null}
+      {listing?.warnings.length ? (
+        <Notice tone="warning" title={`${listing.warnings.length} 个项目读取失败`}>
+          附属归属未确认，暂时无法清理。请核对下列路径，处理后刷新当前目录。
+          <details>
+            <summary>查看未读取的路径</summary>
+            <PaginatedList items={listing.warnings} label="未读取的路径">{page =>
+              <ul tabIndex={0} aria-label="目录读取问题">
+                {page.map((warning, index) => (
+                  <li key={index}><code>{warning.path}</code> · {warning.reason}</li>
+                ))}
+              </ul>}
+            </PaginatedList>
+          </details>
+        </Notice>
+      ) : null}
+      {sortField === 'captureTime' && listing ? <small>有时区的时间先按实际时刻排序；未知时区另组按相机时间排序，缺失时间排末尾。</small> : null}
+      {captureLoading ? <div className="background-status"><Spinner label={`读取当前目录的拍摄时间 ${captureProgress.completed} / ${captureProgress.total}，完成后统一排序`} /></div> : null}
+      {sortField === 'captureTime' && Object.keys(captureErrors).length > 0 ? <div role="status" aria-live="polite"><Notice tone="warning"><div className="metadata-read-warning">
+        <span>{Object.keys(captureErrors).length} 个文件的拍摄时间读取失败，排序结果可能不完整。</span>
+        <details><summary>查看拍摄时间读取失败原因</summary><p>{[...new Set(Object.values(captureErrors))].slice(0, 3).join('；')}</p></details>
+        <Button tone="quiet" disabled={captureLoading} onClick={retryCaptureTimes}>重试未读取的拍摄时间</Button>
+      </div></Notice></div> : null}
+      {metadataFilterQuery && metadataFilter && !metadataFilterPending && metadataFilter.errors > 0 ? (
+        <Notice tone="warning"><div className="metadata-read-warning">
+          <span>{metadataFilter.errors} 个文件的元数据未能完整读取，筛选结果可能不完整。</span>
+          <Button tone="quiet" onClick={retryIncompleteFilter}>重试未完整读取的元数据</Button>
+        </div></Notice>
+      ) : null}
 
-      <div ref={layoutRef} className="browser-layout" style={{ '--browser-tree-width': `${treeWidth}px` } as CSSProperties}>
-        <aside id="browser-folder-rail" className="folder-rail">
-          <div className="folder-rail__heading">
-            <span className="eyebrow">文件夹</span>
-            <strong title={listing?.directory}>{listing?.directory.split('/').filter(Boolean).at(-1) || '/'}</strong>
-          </div>
-          {listing?.parent ? (
-            <button className="folder-row folder-row--parent" onClick={() => void loadDirectory(listing.parent!)}>
-              <ChevronLeft size={16} />
-              上一级
-            </button>
-          ) : null}
-          <button className="folder-row is-active">
-            <FolderOpen size={16} />
-            <span>当前目录</span>
-            <small>{listing?.files.length ?? 0}</small>
-          </button>
-          <div className="folder-rail__children">
-            {listing?.directories.map((directory) => (
-              <button key={directory.path} className="folder-row" onClick={() => void loadDirectory(directory.path)}>
-                <Folder size={16} />
-                <span title={directory.name}>{directory.name}</span>
-                <ChevronRight size={14} />
-              </button>
-            ))}
-          </div>
-        </aside>
-
-        <div
-          className="browser-tree-resizer"
-          role="separator"
-          aria-label="调整文件树宽度"
-          title="拖动调整文件树宽度"
-          aria-orientation="vertical"
-          aria-controls="browser-folder-rail"
-          aria-valuemin={150}
-          aria-valuemax={maxTreeWidth()}
-          aria-valuenow={treeWidth}
-          tabIndex={0}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            draggingTreeRef.current = true;
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={handleTreePointerMove}
-          onPointerUp={(event) => {
-            draggingTreeRef.current = false;
-            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-              event.currentTarget.releasePointerCapture(event.pointerId);
+      </div>
+      {!multiMode && (compareMode || compareFiles.length) ? <div className="browser-comparison-tools">
+        <strong>已选 {compareFiles.length} / 4</strong>
+        <span>{compareMode ? '可跨目录挑选' : '对比队列已保留'}</span>
+        <div className="browser-comparison-queue">
+          {!compareFiles.length && <span>选择 2–4 张照片或 RAW，可同步缩放</span>}
+          {compareFiles.map((file, index) => <button className="comparison-chip" key={file.path} title={file.path}
+            aria-label={`移除对比照片 ${file.name}`} aria-description={`第 ${index + 1} 张，${file.path}`}
+            onClick={() => setCompareFiles(current => current.filter(item => item.path !== file.path))}>
+            <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={128} alt="" className="comparison-chip__thumbnail" />
+            <span className="comparison-number">{index + 1}</span>
+            <span className="comparison-name end-ellipsis"><bdi dir="ltr">{file.name}</bdi></span>
+            <X size={13} aria-hidden="true" /></button>)}</div>
+        <Button tone="quiet" disabled={!compareFiles.length} onClick={() => { setCompareFiles([]); setCompareNotice(''); }}>清空对比选择</Button>
+        <Button tone="primary" disabled={compareFiles.length < 2} onClick={() => setComparing(true)}>开始对比</Button>
+      </div> : null}
+      {compareNotice ? <div className="browser-compare-notice" role="status">{compareNotice}</div> : null}
+      {multiMode ? <div className="browser-batch-tools" role="group" aria-label="素材多选操作" onKeyDown={event => {
+        if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.nativeEvent.isComposing) { event.preventDefault(); exitMultiMode(); }
+      }}>
+        <strong role="status" className={hiddenSelected ? 'has-hidden' : undefined}>已选 {batchFiles.size} 个素材{hiddenSelected ? `（${hiddenSelected} 项不在当前筛选）` : ''}</strong>
+        <span className="browser-batch-hint">Shift 连选 · 空格勾选</span>
+        <span className="browser-mode-warning">{compareFiles.length ? '对比队列已保留 · ' : ''}切到对比将清空多选</span>
+        <Button tone="quiet" disabled={loading || metadataFilterPending || !visibleFiles.length} onClick={selectAllVisible}>全选当前结果</Button>
+        <Button tone="quiet" disabled={!batchFiles.size} onClick={clearBatchSelection}>清空选择</Button>
+        <Button tone="danger" disabled={!canTrash || !batchFiles.size} title={trashBlocked || (!batchFiles.size ? '请先勾选素材' : undefined)} onClick={requestBatchTrash}>将所选素材移入回收站</Button>
+      </div> : null}
+      {selectionNotice ? <div className="browser-compare-notice" role="status">{selectionNotice}</div> : null}
+      <div ref={layoutRef} className={`browser-layout ${showInspector ? '' : 'browser-layout--no-inspector'} ${showFolders ? '' : 'browser-layout--no-folders'}`} style={{ '--browser-tree-width': `${tree.width}px`, '--browser-inspector-width': `${inspector.width}px` } as CSSProperties}
+        onKeyDown={event => {
+          if (document.querySelector('[role="dialog"][aria-modal="true"]') || !(event.target instanceof Element) || !event.target.closest('.media-grid, .media-inspector, .browser-single-view')) return;
+          if (!ownsPreviewKeys(event.target) && !event.nativeEvent.isComposing) {
+            if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a') { event.preventDefault(); selectAllVisible(); return; }
+            if (multiMode && event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); exitMultiMode(); return; }
+            if (singleViewActive && event.target.closest('.browser-single-view') && !modifiedShortcut(event.nativeEvent)) {
+              const key = navigationKey(event);
+              if (key === 'ArrowLeft' || (keyboardMode === 'vim' && key === 'ArrowUp')) { event.preventDefault(); moveSingle(-1); return; }
+              if (key === 'ArrowRight' || (keyboardMode === 'vim' && key === 'ArrowDown')) { event.preventDefault(); moveSingle(1); return; }
+              if (keyboardMode === 'vim' && key === 'Home') { event.preventDefault(); moveSingle(-currentSingleIndex); return; }
+              if (keyboardMode === 'vim' && key === 'End') { event.preventDefault(); moveSingle(visibleFiles.length - 1 - currentSingleIndex); return; }
             }
-          }}
-          onPointerCancel={() => { draggingTreeRef.current = false; }}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowLeft') setClampedTreeWidth(treeWidth - 20);
-            else if (event.key === 'ArrowRight') setClampedTreeWidth(treeWidth + 20);
-            else if (event.key === 'Home') setClampedTreeWidth(150);
-            else if (event.key === 'End') setClampedTreeWidth(maxTreeWidth());
-            else return;
-            event.preventDefault();
-          }}
-        />
+          }
+          if (trashKey(event, selectionPending)) { if (multiMode) requestBatchTrash(); else if (sourceSelected) requestTrash([sourceSelected]); }
+        }}>
+        <BrowserDirectoryTree navigation={switcher.button} root={root} listing={listing} sidecarExtensions={preferences.sidecarExtensions} onNavigate={directory => { if (directory !== listing?.directory) void loadDirectory(directory); }} />
 
-        <section className="media-grid-wrap">
-          <div className="media-grid-heading">
-            <span>{visibleFiles.length} 个素材</span>
-            <small>{listing?.directory}</small>
-          </div>
+        <BrowserPanelDivider side="left" {...tree} />
+
+        <section className="media-grid-wrap" tabIndex={-1} aria-label="素材浏览结果">
+          {!singleViewActive && <div className="media-grid-heading">{resultOptions}</div>}
           {loading ? (
-            <div className="inline-empty"><Spinner label="正在读取目录" /></div>
+            <div className="browser-grid-loading"><Spinner label="正在读取目录" /><div className="browser-grid-skeleton" aria-hidden="true">{Array.from({ length: 12 }, (_, index) => <div key={index} />)}</div></div>
+          ) : metadataFilterPending ? (
+            <div className="inline-empty"><Spinner label="正在按元数据筛选当前目录" /></div>
           ) : visibleFiles.length === 0 ? (
-            <div className="inline-empty"><File size={21} />当前筛选下没有素材</div>
+            <div className="inline-empty"><File size={21} />{
+              listing?.files.length === 0
+                ? listing.directories.length > 0
+                  ? '当前目录没有直接素材，请从左侧选择子文件夹'
+                  : '当前目录没有素材'
+                : '当前筛选下没有素材'
+            }{listing?.files.length && (search || kindFilter !== 'all' || metadataQuery) ? <Button onClick={clearFilters}>清除筛选</Button> : null}</div>
+          ) : singleViewActive && currentSingleFile ? (
+            <div className="browser-single-view" tabIndex={-1} role="group" aria-label="单图浏览">
+              <SingleFilePreview file={selected ?? currentSingleFile} compact externalInspector
+                covered={Boolean(previewPath) || switcher.visible} suspended={trashExecuting}
+                pending={switchingFile} progressName={showProgress ? currentSingleFile.name : undefined}
+                onRequestTrash={selected ? () => requestTrash([selected]) : undefined}
+                trashTitle={trashBlocked || (keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）')}
+                trashDisabled={!canTrash || selected?.path !== currentSingleFile.path}
+                externalMetadata={selected && selectedMetadataError
+                  ? metadataReadFailure(selected.path, selectedMetadata, selectedMetadataError) : selectedMetadata}
+                externalMetadataLoading={metadataLoading || !metadataCurrent}
+                onRetryExternalMetadata={refreshSelectedMetadata}
+                position={{ index: currentSingleIndex, total: visibleFiles.length, move: moveSingle }}
+                headerActions={<IconButton disabled={switchingFile} data-loupe-open label="全窗口预览" onClick={() => setPreviewPath(currentSingleFile.path)}><Maximize2 size={16} /></IconButton>}
+              />
+              {!previewPath && <VirtualFilmstrip files={visibleFiles} index={currentSingleIndex} onSelect={(nextIndex) => {
+                const next = visibleFiles[nextIndex];
+                if (next) setSelectedPath(next.path);
+              }} />}
+            </div>
           ) : (
-            <VirtualMediaGrid files={visibleFiles} thumbSize={thumbSize} gridRef={gridRef}
-              renderFile={(file) => (
+            <VirtualMediaGrid files={visibleFiles} preserveAnchorRevision={preserveAnchorRevision}
+              listMode={viewMode === 'list'} className={viewMode === 'list' ? 'is-list browser-file-list' : ''}
+              thumbSize={thumbSize} gridRef={gridRef} selectedPath={selectedPath} onSelect={setSelectedPath}
+              onRangeSelect={compareMode ? undefined : path => selectBatch(path, true)}
+              renderFile={(file, index) => {
+                const comparison = compareFiles.findIndex(item => item.path === file.path) + 1;
+                const checked = multiMode ? batchFiles.has(file.path) : undefined;
+                const current = selectedPath === file.path;
+                const captureStatus = sortField !== 'captureTime' ? ''
+                  : captureErrors[file.path] ? '拍摄时间读取失败'
+                  : !(file.path in captureTimes) ? '拍摄时间未读取'
+                  : captureTimes[file.path] == null ? '无拍摄时间' : '';
+                return (
                 <button
                   key={file.path}
-                  className={`media-card ${selectedPath === file.path ? 'is-selected' : ''}`}
-                  onClick={() => setSelectedPath(file.path)}
-                  onDoubleClick={() => setPreviewPath(file.path)}
+                  data-grid-index={index}
+                  tabIndex={selectedPath === file.path ? 0 : -1}
+                  className={`media-card ${current ? 'is-selected' : ''} ${comparison ? 'is-compare-selected' : ''} ${checked ? 'is-batch-selected' : ''}`}
+                  aria-current={current || undefined}
+                  aria-pressed={compareMode ? comparison > 0 : checked ?? current}
+                  onClick={event => {
+                    if (compareMode) toggleCompareFile(file);
+                    else if (multiMode || event.ctrlKey || event.metaKey || event.shiftKey) { if (event.detail < 2) selectBatch(file.path, event.shiftKey, event.ctrlKey || event.metaKey); }
+                    else setSelectedPath(file.path);
+                  }}
+                  onDoubleClick={() => { if (!compareMode) { if (multiMode) setBatchFiles(current => new Map(current).set(file.path, file)); setPreviewPath(file.path); } }}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || (event.key !== 'Enter' && (event.key !== ' ' || compareMode))) return;
+                    event.preventDefault();
+                    if (multiMode && event.key === ' ') selectBatch(file.path);
+                    else if (compareMode) toggleCompareFile(file);
+                    else { setSelectedPath(file.path); setPreviewPath(file.path); }
+                  }}
                 >
-                  <div className="media-card__visual">
-                    <Thumbnail path={file.path} kind={file.kind} size={Math.min(512, Math.ceil(thumbSize * 2))} alt={file.name} lazy root={gridRef} />
-                    <span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span>
-                    {file.sidecars.length > 0 ? (
-                      <span className="sidecar-badge" title={`${file.sidecars.length} 个附属文件`}>
-                        <Paperclip size={12} />{file.sidecars.length}
-                      </span>
-                    ) : null}
-                  </div>
-                  <strong title={file.name}>{file.name}</strong>
-                  <span>
-                    {formatBytes(file.size)}
-                    {sortField === 'captureTime' && captureTimes[file.path] == null ? ' · 无拍摄时间' : ''}
-                  </span>
+                  <BrowserThumbnail file={file} root={gridRef} checked={checked}
+                    comparison={comparison} captureStatus={captureStatus} />
                 </button>
-              )}
+                );
+              }}
             />
           )}
         </section>
 
-        <aside className="media-inspector">
+        {showInspector && <BrowserPanelDivider side="right" {...inspector} />}
+        {showInspector ? <aside className="media-inspector" id="browser-inspector" aria-busy={switchingFile || undefined}>
+          <div className="browser-inspector-heading"><h2>检查器</h2>{showProgress && <span role="status">正在切换…</span>}</div>
           {selected ? (
             <>
-              <div className="media-inspector__preview" onDoubleClick={() => setPreviewPath(selected.path)}>
-                <Thumbnail path={selected.path} kind={selected.kind} size={760} alt={selected.name} />
-                <IconButton label="全窗口预览" onClick={() => setPreviewPath(selected.path)}>
-                  <Maximize2 size={17} />
-                </IconButton>
-              </div>
-              <div className="media-inspector__title">
-                <span className={`format-stamp format-stamp--${selected.kind}`}>{selected.extension || 'FILE'}</span>
-                <strong title={selected.name}>{selected.name}</strong>
-                <small>{formatBytes(selected.size)} · {formatDate(selected.mtimeMs)}</small>
-              </div>
-              <div className="media-inspector__actions">
-                <IconButton label="复制路径" onClick={() => void window.photography.copyPath(selected.path)}><Copy size={17} /></IconButton>
-                <IconButton label="在文件管理器中显示" onClick={() => void window.photography.showInFolder(selected.path)}><FolderSearch size={17} /></IconButton>
-                <IconButton label="用默认应用打开" onClick={() => void window.photography.openPath(selected.path)}><SquareArrowOutUpRight size={17} /></IconButton>
-              </div>
-              {selected.sidecars.length > 0 ? (
-                <div className="sidecar-list">
-                  <span><Paperclip size={14} />附属文件</span>
-                  {selected.sidecars.map((pathValue) => <small key={pathValue}>{pathValue.split('/').at(-1)}</small>)}
-                </div>
-              ) : null}
-              <div className="tab-switch">
-                <button className={metadataMode === 'summary' ? 'is-active' : ''} onClick={() => setMetadataMode('summary')}>概要</button>
-                <button className={metadataMode === 'all' ? 'is-active' : ''} onClick={() => setMetadataMode('all')}>全部元数据</button>
-              </div>
-              <div className="media-inspector__metadata">
-                <MetadataList metadata={metadata} mode={metadataMode} />
-              </div>
+              <InspectorMedia file={selected} single={singleViewActive} waiting={switchingFile}
+                covered={Boolean(previewPath)} status={trashExecuting ? '正在移入回收站' : undefined}
+                onOpen={setPreviewPath} />
+              {!singleViewActive && <div className="media-inspector__actions" inert={switchingFile}>
+                <Button tone="quiet" aria-label={copiedPath === selected.path ? '已复制路径' : '复制路径'} onClick={() => void copySelectedPath(selected.path)}>{copiedPath === selected.path ? <Check size={15} /> : <Copy size={15} />}{copiedPath === selected.path ? '已复制' : '复制路径'}</Button>
+                <Button tone="quiet" aria-label="在文件管理器中显示" onClick={() => void showSelectedInFolder(selected.path)}><FolderSearch size={15} />定位</Button>
+                <IconButton label="用默认应用打开" onClick={() => void openSelectedPath(selected.path)}><SquareArrowOutUpRight size={17} /></IconButton>
+                {!multiMode ? <IconButton label="移入回收站" title={trashBlocked || (keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）')} disabled={!canTrash} onClick={() => requestTrash([selected])}><Trash2 size={17} /></IconButton> : null}
+              </div>}
+              <MetadataDetails file={selected} embedded mode={metadataMode} onModeChange={setMetadataMode}
+                onRetry={refreshSelectedMetadata} loading={switchingFile || !metadataCurrent || metadataLoading}
+                metadata={selectedMetadataError ? metadataReadFailure(selected.path, selectedMetadata, selectedMetadataError) : selectedMetadata} />
+              <InspectorSidecars file={selected} />
             </>
           ) : (
             <div className="inline-empty"><Images size={22} />选择一项查看元数据</div>
           )}
-        </aside>
+        </aside> : null}
       </div>
+      <footer className="browser-statusbar" role="group" aria-label="浏览状态">
+        <MediaViewSwitch label="浏览视图" mode={viewMode}
+          singleDisabled={multiMode || compareMode} onChange={switchView} />
+        <div className="browser-view-tools" role="group" aria-label="素材操作">
+          <Button tone="quiet" aria-pressed={multiMode} aria-label={multiMode ? '结束多选' : '多选素材'}
+            title={multiMode ? '退出并清空多选' : '勾选当前目录素材，可批量移入回收站。对比队列会保留。'} onClick={() => {
+            if (multiMode) exitMultiMode();
+            else { if (singleViewActive) setViewMode('grid'); setMultiMode(true); setCompareMode(false); }
+            requestAnimationFrame(focusResults);
+          }}>
+            <SquareCheckBig size={16} /><span>{multiMode ? '结束多选' : '多选素材'}</span>
+          </Button>
+          <Button tone="quiet" aria-pressed={compareMode} aria-label={compareMode ? '结束挑选照片' : '挑选照片对比'}
+            title={compareMode ? '退出挑选，保留对比队列' : '跨目录比较 2–4 张照片，切换会清空多选勾选'} onClick={() => {
+            if (singleViewActive) setViewMode('grid');
+            exitMultiMode();
+            setCompareMode(value => !value);
+            requestAnimationFrame(focusResults);
+          }}>
+            <Columns2 size={16} /><span>{compareMode ? '结束挑选照片' : '挑选照片对比'}</span>
+          </Button>
+        </div>
+        {singleViewActive && <div className="browser-loupe-order" role="group" aria-label="单图范围与排序">{resultOptions}</div>}
+        <div className="browser-result-summary">
+          <span title="只列本层素材，附属文件另计">仅当前目录<span className="scope-detail"> · 不含子文件夹</span></span>
+          <span role="status">{metadataFilterPending ? `正在按元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : `${visibleFiles.length} 个素材`}</span>
+          {hasFilters && !metadataFilterPending ? <span>共 {listing?.files.length ?? 0} 个</span> : null}
+        </div>
+        {!singleViewActive && <span>{compareMode ? `对比已选 ${compareFiles.length} 张` : selected ? `当前第 ${currentSingleIndex + 1} / ${visibleFiles.length} 项` : '未选择素材'}</span>}
+        <span className="browser-statusbar__task" role="status">{loading ? '正在读取目录' : metadataFilterPending ? `元数据筛选 · ${filterProgress.completed} / ${filterProgress.total}` : captureLoading ? '正在读取拍摄时间' : listing?.warnings.length ? '目录读取不完整' : error ? '目录状态需检查' : '目录已读取'}</span>
+        <span className="browser-statusbar__keys">
+          <kbd>{keyboardMode === 'vim' ? 'hjkl' : singleViewActive ? '← →' : '↑↓←→'}</kbd> 选片
+          {singleViewActive ? <><kbd>1</kbd> 100%</> : <><kbd>空格</kbd> {multiMode || compareMode ? '勾选' : '大图'}</>}
+          <kbd>F9</kbd> {panelsHidden ? '还原面板' : '隐藏面板'}
+        </span>
+        {viewMode === 'grid' && <ThumbnailSize value={thumbSize} onChange={setThumbSize} />}
+      </footer>
+      {copiedPath ? <span className="browser-copy-feedback" role="status">已复制完整路径</span> : null}
+      {!previewPath ? trashFeedback : null}
 
+      {showTimelapseAudit ? <TimelapseAuditDialog initialDirectory={listing?.directory ?? ''} onClose={() => setShowTimelapseAudit(false)} /> : null}
+      {comparing ? <PhotoComparison files={compareFiles} onClose={() => setComparing(false)} /> : null}
       {previewPath ? (
         <MediaPreview
           files={visibleFiles}
           initialPath={previewPath}
           onSelect={(file) => setSelectedPath(file.path)}
-          onClose={() => setPreviewPath('')}
+          onClose={closePreview}
+          onMetadataRead={receivePreviewMetadata}
+          onRequestTrash={canTrash ? file => requestTrash([file]) : undefined}
+          suspended={trashExecuting}
+          feedback={trashFeedback}
         />
       ) : null}
+      {trashTarget ? <BrowserTrashDialog root={root} files={trashTarget} hiddenCount={trashTarget.filter(file => !visiblePaths.has(file.path)).length} onClose={closeTrash} onResult={receiveTrashResult} onExecuting={busy => { setTrashExecuting(busy); onExecutionStateChange?.(busy); }} /> : null}
+      </div>
     </>
   );
 }

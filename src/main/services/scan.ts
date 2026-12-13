@@ -1,3 +1,4 @@
+import type { PreparationContext } from './preparation';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -10,7 +11,7 @@ import type {
   ScanWarning,
   SourceFolderNode,
 } from '../../shared/contracts';
-import { descriptorFromStats, naturalCollator } from './filesystem';
+import { descriptorFromStats, FILE_STAT_BATCH_SIZE, naturalCollator } from './filesystem';
 
 export interface RecursiveScanOptions {
   recursive: boolean;
@@ -46,9 +47,10 @@ export async function scanRealFiles(
       return;
     }
 
-    for (let start = 0; start < entries.length; start += 32) {
+    const childDirectories: string[] = [];
+    for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
       options.signal?.throwIfAborted();
-      await Promise.all(entries.slice(start, start + 32).map(async (entry) => {
+      await Promise.all(entries.slice(start, start + FILE_STAT_BATCH_SIZE).map(async (entry) => {
         options.signal?.throwIfAborted();
         const entryPath = path.join(directory, entry.name);
         if (!options.includeHidden && entry.name.startsWith('.')) {
@@ -60,7 +62,7 @@ export async function scanRealFiles(
         }
         if (entry.isDirectory()) {
           if (options.recursive) {
-            await visit(entryPath);
+            childDirectories.push(entryPath);
           }
           return;
         }
@@ -83,6 +85,9 @@ export async function scanRealFiles(
         }
       }));
     }
+    for (const childDirectory of childDirectories) {
+      await visit(childDirectory);
+    }
   }
 
   await visit(root);
@@ -94,11 +99,17 @@ export async function scanRealFiles(
 
 export async function detectExtensions(
   request: DetectExtensionsRequest,
+  task?: PreparationContext,
 ): Promise<DetectExtensionsResult> {
+  task?.signal.throwIfAborted();
+  task?.report({ stage: 'listing', completed: 0, total: null, currentPath: request.root });
   const { files, warnings } = await scanRealFiles(request.root, {
     recursive: request.recursive,
     includeHidden: request.includeHidden,
+    signal: task?.signal,
+    onFileDiscovered: completed => task?.report({ stage: 'listing', completed, total: null, currentPath: request.root }),
   });
+  task?.report({ stage: 'listing', completed: files.length, total: files.length, currentPath: request.root });
   const counts = new Map<string, number>();
   for (const file of files) {
     const key = file.extension || '（无后缀）';
@@ -113,6 +124,7 @@ export async function detectExtensions(
 }
 
 interface SourceFolderVisit {
+  skipped?: boolean;
   counts: Map<string, number>;
   fileCount: number;
   children: SourceFolderNode[];
@@ -124,9 +136,11 @@ interface SourceFolderVisit {
  */
 export async function scanSourceFolders(
   request: ScanSourceFoldersRequest,
+  task?: PreparationContext,
 ): Promise<ScanSourceFoldersResult> {
   const { root, includeHidden = false } = request;
   const warnings: ScanWarning[] = [];
+  let discovered = 0;
 
   function countInto(counts: Map<string, number>, extension: string): void {
     counts.set(extension, (counts.get(extension) ?? 0) + 1);
@@ -138,69 +152,97 @@ export async function scanSourceFolders(
       .sort((a, b) => naturalCollator.compare(a.extension, b.extension));
   }
 
-  async function visit(directory: string): Promise<SourceFolderVisit> {
+  async function visit(directory: string, isRoot = false): Promise<SourceFolderVisit> {
+    task?.signal.throwIfAborted();
+    task?.report({ stage: 'listing', completed: discovered, total: null, currentPath: directory });
     const counts = new Map<string, number>();
     const children: SourceFolderNode[] = [];
     let fileCount = 0;
     let entries;
     try {
       const directoryStats = await fs.lstat(directory);
+      task?.signal.throwIfAborted();
       if (directoryStats.isSymbolicLink() || !directoryStats.isDirectory()) {
-        warnings.push({ path: directory, reason: '已跳过符号链接或非目录项目' });
-        return { counts, fileCount, children };
+        if (isRoot) throw new Error('素材目录不是可用的真实目录');
+        warnings.push(directoryStats.isSymbolicLink()
+          ? { path: directory, reason: '已跳过符号链接', code: 'symlink-skipped' }
+          : { path: directory, reason: '目录类型在扫描期间发生变化，请重新扫描', code: 'unreadable' });
+        return { counts, fileCount, children, skipped: true };
       }
       entries = await fs.readdir(directory, { withFileTypes: true });
     } catch (error) {
+      task?.signal.throwIfAborted();
+      if (isRoot) throw error;
       warnings.push({
         path: directory,
         reason: error instanceof Error ? error.message : String(error),
+        code: 'unreadable',
       });
       return { counts, fileCount, children };
     }
 
-    await Promise.all(
-      entries.map(async (entry) => {
+    const childDirectories: Array<{ path: string; name: string }> = [];
+    for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
+      task?.signal.throwIfAborted();
+      await Promise.all(entries.slice(start, start + FILE_STAT_BATCH_SIZE).map(async (entry) => {
+        task?.signal.throwIfAborted();
         const entryPath = path.join(directory, entry.name);
         if (!includeHidden && entry.name.startsWith('.')) {
           return;
         }
         if (entry.isSymbolicLink()) {
-          warnings.push({ path: entryPath, reason: '已跳过符号链接' });
+          warnings.push({ path: entryPath, reason: '已跳过符号链接', code: 'symlink-skipped' });
           return;
         }
         if (entry.isDirectory()) {
-          const nested = await visit(entryPath);
-          children.push({
-            path: entryPath,
-            name: entry.name,
-            fileCount: nested.fileCount,
-            extensions: toCounts(nested.counts),
-            children: nested.children,
-          });
+          childDirectories.push({ path: entryPath, name: entry.name });
           return;
         }
         if (!entry.isFile()) {
+          warnings.push({ path: entryPath, reason: '已跳过特殊文件', code: 'special-file-skipped' });
           return;
         }
         try {
           const stats = await fs.lstat(entryPath);
+          task?.signal.throwIfAborted();
           if (!stats.isSymbolicLink() && stats.isFile()) {
             fileCount += 1;
+            task?.report({ stage: 'listing', completed: ++discovered, total: null, currentPath: entryPath });
             const extension = descriptorFromStats(entryPath, stats).extension;
             countInto(counts, extension || '（无后缀）');
+          } else {
+            warnings.push(stats.isSymbolicLink()
+              ? { path: entryPath, reason: '已跳过符号链接', code: 'symlink-skipped' }
+              : { path: entryPath, reason: '文件类型在扫描期间发生变化，请重新扫描', code: 'unreadable' });
           }
         } catch (error) {
+          task?.signal.throwIfAborted();
           warnings.push({
             path: entryPath,
             reason: error instanceof Error ? error.message : String(error),
+            code: 'unreadable',
           });
         }
-      }),
-    );
+      }));
+    }
+    for (const childDirectory of childDirectories) {
+      const nested = await visit(childDirectory.path);
+      if (nested.skipped) continue;
+      children.push({
+        path: childDirectory.path,
+        name: childDirectory.name,
+        fileCount: nested.fileCount,
+        extensions: toCounts(nested.counts),
+        children: nested.children,
+      });
+    }
+    children.sort((a, b) => naturalCollator.compare(a.name, b.name));
     return { counts, fileCount, children };
   }
 
-  const rootVisit = await visit(root);
+  const rootVisit = await visit(root, true);
+  task?.signal.throwIfAborted();
+  task?.report({ stage: 'listing', completed: discovered, total: discovered, currentPath: root });
   const topLevelFolders = [...rootVisit.children].sort((a, b) =>
     naturalCollator.compare(a.name, b.name),
   );

@@ -1,32 +1,136 @@
-import { Columns2, Copy, FolderSearch, SquareArrowOutUpRight } from 'lucide-react';
-import { errorMessage } from '../lib/format';
-import { IconButton } from './Ui';
+import { AppWindow, Check, Copy, FolderSearch, MoreHorizontal, SquareArrowOutUpRight } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useFileActions } from '../lib/use-file-actions';
 
 export function PreviewFileActions({
   path,
+  disabled = false,
   onError,
   onChooseApplication,
 }: {
   path: string;
+  disabled?: boolean;
   onError: (message: string) => void;
   onChooseApplication: () => void;
 }) {
-  return <div className="compare-preview__actions">
-    <IconButton label="在文件管理器中显示" onClick={() => void window.photography.showInFolder(path)}>
-      <FolderSearch size={17} />
-    </IconButton>
-    <IconButton label="复制路径" onClick={() => void window.photography.copyPath(path)}>
-      <Copy size={17} />
-    </IconButton>
-    <span className="compare-preview__action-divider" aria-hidden="true" />
-    <IconButton label="用默认应用打开" onClick={() => {
-      onError('');
-      void window.photography.openPath(path).then((error) => {
-        if (error) onError(error);
-      }).catch((error) => onError(errorMessage(error)));
-    }}>
-      <SquareArrowOutUpRight size={17} />
-    </IconButton>
-    <IconButton label="选择打开应用" onClick={onChooseApplication}><Columns2 size={17} /></IconButton>
-  </div>;
+  const [open, setOpen] = useState(false);
+  const { copiedPath, copyPath, showInFolder, openPath } = useFileActions(path, disabled, onError);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    setOpen(false);
+  }, [path, disabled]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing && !event.repeat) {
+        const modal = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].at(-1);
+        if (modal && !modal.contains(rootRef.current)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="compare-preview__actions preview-actions-wrap"
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false); }}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        event.preventDefault();
+        event.stopPropagation();
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        setOpen(true);
+        requestAnimationFrame(() => {
+          const items = [...(rootRef.current?.querySelectorAll<HTMLButtonElement>('[role=menuitem]') ?? [])];
+          if (!items.length) return;
+          const index = items.findIndex(item => item === document.activeElement);
+          items[index < 0 ? (direction > 0 ? 0 : items.length - 1) : (index + direction + items.length) % items.length]?.focus();
+        });
+      }}>
+      <button
+        disabled={disabled}
+        ref={triggerRef}
+        type="button"
+        className="icon-button"
+        aria-label="更多操作"
+        title="更多文件操作"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <MoreHorizontal size={17} />
+      </button>
+      {open && !disabled ? (
+        <div className="preview-actions-menu" role="menu" aria-label="文件操作">
+          <button
+            type="button"
+            role="menuitem"
+            aria-label="在文件管理器中显示"
+            onClick={() => {
+              setOpen(false);
+              triggerRef.current?.focus();
+              void showInFolder(path);
+            }}
+          >
+            <FolderSearch size={15} aria-hidden="true" />
+            <span>在文件管理器中显示</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            aria-label={copiedPath === path ? '已复制路径' : '复制路径'}
+            onClick={() => void copyPath(path)}
+          >
+            {copiedPath === path ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+            <span>{copiedPath === path ? '已复制路径' : '复制路径'}</span>
+          </button>
+          <hr />
+          <button
+            type="button"
+            role="menuitem"
+            aria-label="用默认应用打开"
+            onClick={() => {
+              setOpen(false);
+              triggerRef.current?.focus();
+              void openPath(path);
+            }}
+          >
+            <SquareArrowOutUpRight size={15} aria-hidden="true" />
+            <span>用默认应用打开</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            aria-label="选择打开应用"
+            onClick={() => {
+              setOpen(false);
+              triggerRef.current?.focus();
+              onChooseApplication();
+            }}
+          >
+            <AppWindow size={15} aria-hidden="true" />
+            <span>选择打开应用…</span>
+          </button>
+        </div>
+      ) : null}
+      <span className="visually-hidden" role="status">{copiedPath === path ? '文件路径已复制' : ''}</span>
+    </div>
+  );
 }

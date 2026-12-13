@@ -7,20 +7,22 @@ import { extensionOf, mediaKindForExtension } from '../../shared/media-formats';
 import { assertRealFile } from './filesystem';
 import {
   bucketFor,
+  sameThumbnailSource,
   type ThumbnailBucket,
   type ThumbnailCache,
+  type ThumbnailSourceIdentity,
 } from './thumbnail-cache';
 import type { ThumbnailQueue } from './thumbnail-queue';
-import { renderThumbnail, type RenderedThumbnail } from './thumbnail-render';
+import { renderThumbnail, type PreviewOrientationFallback } from './thumbnail-render';
 
 export interface ThumbnailDeps {
   cache: ThumbnailCache;
   queue: ThumbnailQueue;
-  render?: (source: string | Buffer, bucket: number) => Promise<RenderedThumbnail>;
+  render?: typeof renderThumbnail;
 }
 
 export interface ThumbnailService {
-  getThumbnail(filePath: string, size: number): Promise<ThumbnailResult>;
+  getThumbnail(filePath: string, size: number, regenerate?: boolean, signal?: AbortSignal): Promise<ThumbnailResult>;
 }
 
 const UNAVAILABLE: ThumbnailResult = {
@@ -43,6 +45,21 @@ function ffmpegPoster(filePath: string, size: number): Promise<Buffer> {
       { encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, timeout: 30_000 },
       (error, stdout) => (error ? reject(error) : resolve(stdout)),
     );
+  });
+}
+
+async function rawOrientation(filePath: string): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    execFile('/usr/bin/exiv2', ['-K', 'Exif.Image.Orientation', '-K', 'Exif.PanasonicRaw.Orientation', '-Pkv', filePath],
+      { encoding: 'utf8', timeout: 20_000, maxBuffer: 64 * 1024 }, (error, stdout) => {
+        if (error) { resolve(undefined); return; }
+        const values = new Map<string, number>();
+        for (const line of stdout.split(/\r?\n/u)) {
+          const match = line.trim().match(/^(Exif\.(?:Image|PanasonicRaw)\.Orientation)\s+([1-8])$/u);
+          if (match) values.set(match[1], Number(match[2]));
+        }
+        resolve(values.get('Exif.Image.Orientation') ?? values.get('Exif.PanasonicRaw.Orientation'));
+      });
   });
 }
 
@@ -79,16 +96,39 @@ async function embeddedRawPreview(filePath: string): Promise<Buffer | null> {
 export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
   const { cache, queue } = deps;
   const render = deps.render ?? renderThumbnail;
-  const pending = new Map<string, Promise<ThumbnailResult>>();
+  interface PendingThumbnail {
+    promise: Promise<ThumbnailResult>; regenerate: boolean; controller: AbortController; consumers: number; started: boolean;
+  }
+  const pending = new Map<string, PendingThumbnail>();
+  function subscribe(key: string, entry: PendingThumbnail, signal?: AbortSignal): Promise<ThumbnailResult> {
+    entry.consumers += 1;
+    return new Promise((resolve, reject) => {
+      let active = true;
+      const release = () => {
+        if (!active) return;
+        active = false; signal?.removeEventListener('abort', abort);
+        entry.consumers -= 1;
+        if (!entry.consumers && !entry.started) {
+          entry.controller.abort();
+          if (pending.get(key) === entry) pending.delete(key);
+        }
+      };
+      const abort = () => { release(); reject(signal?.reason); };
+      signal?.addEventListener('abort', abort, { once: true });
+      entry.promise.then(value => { if (active) { release(); resolve(value); } }, error => { if (active) { release(); reject(error); } });
+      if (signal?.aborted) abort();
+    });
+  }
 
   async function produce(
     filePath: string,
     bucket: ThumbnailBucket,
-    stats: { mtimeMs: number; size: number },
+    stats: ThumbnailSourceIdentity,
+    regenerate: boolean,
   ): Promise<ThumbnailResult> {
-    const lookup = await cache.read(filePath, bucket, stats);
+    const lookup = regenerate ? { kind: 'miss' as const } : await cache.read(filePath, bucket, stats);
 
-    if (lookup.kind === 'fail') return UNAVAILABLE;
+    if (lookup.kind === 'fail') return { ...UNAVAILABLE, message: lookup.reason ?? UNAVAILABLE.message };
 
     if (lookup.kind === 'hit') {
       return {
@@ -108,6 +148,8 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
     //     never return the oversized buffer directly.
     let source: string | Buffer | null = null;
     let semanticSource: ThumbnailResult['source'] = 'cache';
+    let fallbackOrientation: PreviewOrientationFallback | undefined;
+    let failureReason = UNAVAILABLE.message!;
 
     if (lookup.kind === 'upscale-source') {
       source = lookup.buffer;
@@ -119,24 +161,27 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
         source = filePath;
       } else if (kind === 'raw') {
         source = await embeddedRawPreview(filePath);
+        fallbackOrientation = () => rawOrientation(filePath);
         semanticSource = 'embedded-preview';
+        failureReason = '未能读取 RAW 内嵌预览，请确认文件和读取工具可用。';
       } else if (kind === 'video') {
         try {
           source = await ffmpegPoster(filePath, bucket);
           semanticSource = 'video-poster';
-        } catch {
+        } catch (error) {
           source = null;
+          failureReason = `无法生成视频预览：${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
         }
       }
     }
 
     if (!source) {
-      await cache.writeFail(filePath, bucket, 'no source', stats);
-      return UNAVAILABLE;
+      await cache.writeFail(filePath, bucket, failureReason, stats);
+      return { ...UNAVAILABLE, message: failureReason };
     }
 
     try {
-      const rendered = await render(source, bucket);
+      const rendered = await render(source, bucket, fallbackOrientation);
       await cache.write(filePath, bucket, rendered, stats);
       return {
         dataUrl: `data:image/jpeg;base64,${rendered.buffer.toString('base64')}`,
@@ -145,33 +190,40 @@ export function createThumbnailService(deps: ThumbnailDeps): ThumbnailService {
         source: semanticSource,
       };
     } catch (error) {
-      await cache.writeFail(
-        filePath,
-        bucket,
-        error instanceof Error ? error.message : String(error),
-        stats,
-      );
-      return UNAVAILABLE;
+      const message = `无法生成预览：${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
+      await cache.writeFail(filePath, bucket, message, stats);
+      return { ...UNAVAILABLE, message };
     }
   }
 
   return {
-    getThumbnail(filePath, size) {
+    getThumbnail(filePath, size, regenerate = false, signal) {
+      if (signal?.aborted) return Promise.reject(signal.reason);
       const bucket = bucketFor(size);
       const key = `${path.resolve(filePath)}:${bucket}`;
       const existing = pending.get(key);
-      if (existing) return existing;
+      if (existing && (!regenerate || existing.regenerate)) return subscribe(key, existing, signal);
+      const controller = new AbortController();
       // Separate buckets have separate cache files. Do not make a full preview
       // wait for this file's small thumbnail at the back of the folder queue.
-      const next = queue.run(async () => {
+      const run = () => queue.run(async () => {
+        entry.started = true;
         const stats = await assertRealFile(filePath);
-        return produce(filePath, bucket, stats);
-      }, bucket === 2048 ? 2 : bucket === 1024 ? 1 : 0);
+        const result = await produce(filePath, bucket, stats, regenerate);
+        const after = await assertRealFile(filePath);
+        return sameThumbnailSource(stats, after) ? result : {
+          ...UNAVAILABLE, message: '文件在生成预览期间发生变化，请重新读取或重试。',
+        };
+      }, bucket === 2048 ? 2 : bucket === 1024 ? 1 : 0, controller.signal);
+      // Serialize an explicit rebuild after an ordinary read so cached failures
+      // cannot satisfy the retry and cache files for one bucket never race.
+      const next = (existing ? existing.promise.catch(() => undefined) : Promise.resolve()).then(run);
       const settled = next.finally(() => {
-        if (pending.get(key) === settled) pending.delete(key);
+        if (pending.get(key)?.promise === settled) pending.delete(key);
       });
-      pending.set(key, settled);
-      return settled;
+      const entry: PendingThumbnail = { promise: settled, regenerate, controller, consumers: 0, started: false };
+      pending.set(key, entry);
+      return subscribe(key, entry, signal);
     },
   };
 }

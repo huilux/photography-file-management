@@ -8,9 +8,9 @@ import type {
 } from '../src/main/services/import-plan';
 import {
   buildImportPlan,
-  hashFile,
   validateImportPlan,
 } from '../src/main/services/import-plan';
+import { hashFile } from '../src/main/services/file-content';
 import { scanImportSource, type ImportSourceSnapshot } from '../src/main/services/import-scanner';
 
 const roots: string[] = [];

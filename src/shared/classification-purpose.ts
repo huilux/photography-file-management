@@ -38,28 +38,67 @@ export interface ResolvedPurpose {
   timeLapseGroupId?: string;
   reason: string;
 }
-/** File override > direct-directory override > nearest manual folder override > first matching proxy ancestor (descendants inherit its base). */
-export function resolveClassificationPurpose(root: string, directory: string, file: string | undefined,
-  assignments: readonly ClassificationAssignment[], config: ClassificationPurposeConfig): ResolvedPurpose {
-  const exact = file && assignments.find((item) => item.scope === 'file' && item.path === file);
-  const direct = assignments.find((item) => item.scope === 'directory' && item.path === directory);
-  const manual = exact || direct || assignments.filter((item) => item.scope === 'folder' && withinFolder(item.path, directory))
-    .sort((a, b) => b.path.length - a.path.length)[0];
-  if (manual) return { purpose: manual.purpose, base: manual.scope === 'file' ? directory : manual.path,
-    timeLapseGroupId: manual.timeLapseGroupId, reason: `手动指定：${manual.path}` };
-  let current = directory;
-  const ancestors: string[] = [];
-  while (withinFolder(root, current)) {
-    ancestors.unshift(current);
-    if (current === root) break;
-    current = current.slice(0, current.lastIndexOf('/')) || '/';
+export interface ClassificationPurposeResolver {
+  resolve(directory: string, file?: string): ResolvedPurpose;
+  fileAssignmentsByDirectory: ReadonlyMap<string, readonly ClassificationAssignment[]>;
+  assignmentsByGroup: ReadonlyMap<string, readonly ClassificationAssignment[]>;
+}
+
+/** Build once per editing/plan snapshot; directory-only overrides never leak to descendants. */
+export function createClassificationPurposeResolver(root: string, assignments: readonly ClassificationAssignment[], config: ClassificationPurposeConfig): ClassificationPurposeResolver {
+  const files = new Map<string, ClassificationAssignment>();
+  const directories = new Map<string, ClassificationAssignment>();
+  const folders = new Map<string, ClassificationAssignment>();
+  const fileAssignmentsByDirectory = new Map<string, ClassificationAssignment[]>();
+  const assignmentsByGroup = new Map<string, ClassificationAssignment[]>();
+  for (const assignment of assignments) {
+    const index = assignment.scope === 'file' ? files : assignment.scope === 'directory' ? directories : folders;
+    if (index.has(assignment.path)) continue;
+    index.set(assignment.path, assignment);
+    if (assignment.timeLapseGroupId) {
+      const entries = assignmentsByGroup.get(assignment.timeLapseGroupId);
+      if (entries) entries.push(assignment); else assignmentsByGroup.set(assignment.timeLapseGroupId, [assignment]);
+    }
+    if (assignment.scope === 'file') {
+      const directory = assignment.path.slice(0, assignment.path.lastIndexOf('/')) || '/';
+      const entries = fileAssignmentsByDirectory.get(directory);
+      if (entries) entries.push(assignment); else fileAssignmentsByDirectory.set(directory, [assignment]);
+    }
   }
-  for (const folder of ancestors) {
-    const name = folder.split('/').at(-1) ?? '';
-    const match = config.proxyRules.find((rule) => matchesProxyFolder(name, rule));
-    if (match) return { purpose: 'proxy', base: folder, reason: `目录规则：${match.pattern}${match.caseSensitive ? '（区分大小写）' : '（忽略大小写）'}` };
-  }
-  return { purpose: 'ordinary', base: root, reason: '普通后缀规则' };
+  const manualPurpose = (assignment: ClassificationAssignment, directory: string): ResolvedPurpose => ({
+    purpose: assignment.purpose, base: assignment.scope === 'file' ? directory : assignment.path,
+    timeLapseGroupId: assignment.timeLapseGroupId, reason: `手动指定：${assignment.path}`,
+  });
+  const directoryCache = new Map<string, ResolvedPurpose>();
+  const resolveDirectory = (directory: string): ResolvedPurpose => {
+    const cached = directoryCache.get(directory);
+    if (cached) return cached;
+    const ancestors: string[] = [];
+    let current = directory;
+    while (true) {
+      ancestors.push(current);
+      if (current === '/') break;
+      current = current.slice(0, current.lastIndexOf('/')) || '/';
+    }
+    const manual = directories.get(directory) ?? ancestors.map(folder => folders.get(folder)).find(Boolean);
+    let resolved: ResolvedPurpose = { purpose: 'ordinary', base: root, reason: '普通后缀规则' };
+    if (manual) resolved = manualPurpose(manual, directory);
+    else for (const folder of ancestors.reverse()) {
+      if (!withinFolder(root, folder)) continue;
+      const name = folder.split('/').at(-1) ?? '';
+      const rule = config.proxyRules.find(rule => matchesProxyFolder(name, rule));
+      if (rule) {
+        resolved = { purpose: 'proxy', base: folder, reason: `目录规则：${rule.pattern}${rule.caseSensitive ? '（区分大小写）' : '（忽略大小写）'}` };
+        break;
+      }
+    }
+    directoryCache.set(directory, resolved);
+    return resolved;
+  };
+  return { fileAssignmentsByDirectory, assignmentsByGroup, resolve(directory, file) {
+    const exact = file ? files.get(file) : undefined;
+    return exact ? manualPurpose(exact, directory) : resolveDirectory(directory);
+  } };
 }
 export function validatePurposeConfig(config: ClassificationPurposeConfig): string | null {
   const pathError = validateClassificationFolder(config.proxyTarget) || validateClassificationFolder(config.timeLapseTarget);
@@ -71,6 +110,7 @@ export function validateTimeLapseGroups(groups: readonly TimeLapseGroup[]): stri
   const ids = new Set<string>(); const names = new Set<string>();
   for (const group of groups) {
     if (validateClassificationFolder(group.name) || group.name.includes('/')) return '延时组名称应是一个有效的文件夹名称';
+    if (group.sequenceNaming && group.layout !== 'flat') return '连续编号需要合并同层，以便形成可用于视频的文件序列';
     if (ids.has(group.id) || names.has(group.name.toLocaleUpperCase('en-US'))) return '延时组名称不能重复，请加入已有组或使用不同名称';
     ids.add(group.id); names.add(group.name.toLocaleUpperCase('en-US'));
   }

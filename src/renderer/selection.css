@@ -1,0 +1,122 @@
+/* Shared media picking surfaces. Import batches and classification subjects
+   have different selection models but use the same controls and geometry. */
+.source-folder-toggle { display: grid; place-items: center; width: 20px; height: 32px; color: var(--muted); }
+.source-folder-toggle:hover { color: var(--accent); }
+.media-card .document-icon { position: absolute; inset: 0; margin: auto; color: var(--muted); }
+:is(.classification-purpose-layout, .import-selection__body) .folder-rail__toolbar { padding-left: 12px; gap: 4px; }
+:is(.classification-purpose-layout, .import-selection__body) .folder-rail__toolbar button { font-size: var(--caption); padding-inline: 5px; }
+.source-selection__columns { display: flex; align-items: center; flex: none; gap: 8px; min-height: 29px; justify-content: space-between; color: var(--muted); font-size: var(--caption); padding-inline: 12px; border-bottom: 1px solid var(--line); }
+.subject-heading, .subject-tools, .subject-folder-toggle, .subject-selection, .scope-folders button { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.subject-heading { padding-inline: 8px; }
+.subject-heading h2 { min-width: 0; flex: 1 1 134px; font-size: var(--body); font-weight: 500; }
+.subject-folder-toggle { width: 100%; min-height: var(--control); text-align: left; }
+.subject-folder-toggle:hover { color: var(--accent); }
+.subject-folder-toggle svg { flex: none; }
+.subject-folder-toggle[aria-expanded=false] svg { transform: rotate(-90deg); }
+.subject-tools { flex: 1 1 680px; justify-content: end; }
+.subject-tools .browser-kind-filters { flex: none; padding-inline: 0; margin-right: auto; }
+.subject-tools .browser-kind-filters button { padding-inline: 7px; gap: 4px; }
+.subject-tools select { font-size: var(--caption); padding-inline: 6px; }
+.subject-tools .file-locator { flex: 1; max-width: 290px; }
+.subject-tools .file-locator .search-field { min-width: 76px; width: auto; }
+.subject-tools .file-locator input { min-width: 0; }
+.subject-tools .file-locator kbd { color: var(--muted); background: none; padding-inline: 3px; border: 0; font-family: var(--display); }
+.subject-tools .browser-sort { flex: none; }
+.subject-tools .browser-sort select { min-width: 88px; }
+.subject-tools .browser-kind-select { flex: none; max-width: 130px; }
+.is-list .media-card { grid-template-columns: 22px 82px minmax(0,1fr) auto; grid-template-rows: minmax(0,1fr); gap: 10px; align-items: center; padding-inline: 6px 10px; }
+.is-list .media-card__visual { grid-column: 2; height: 54px; }
+.is-list .thumbnail-check { top: 50%; transform: translateY(-50%); }
+.is-list .thumbnail-check span { box-shadow: none; width: 17px; height: 17px; border-color: var(--muted); background: var(--input-bg); }
+.is-list .thumbnail-check input:checked + span { border-color: var(--primary); }
+.browser-file-list .browser-batch-check, .browser-file-list .comparison-check {
+  inset: 50% auto auto -30px;
+  transform: translateY(-50%);
+}
+.browser-file-list .browser-batch-check + .comparison-check { left: auto; right: 4px; }
+.subject-selection { flex: none; border-top: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: var(--caption); min-height: 36px; padding-inline: 12px; }
+.subject-selection > span { margin-right: auto; }
+.subject-selection .browser-view-mode { margin-right: 4px; }
+.subject-selection .thumbnail-size { margin-left: 6px; padding-left: 12px; border-left: 1px solid var(--line); }
+.subject-selection .thumbnail-size input { width: clamp(75px, 14cqw, 140px); }
+@container (max-width: 730px) {
+  .subject-selection .thumbnail-size span, .subject-selection .browser-view-mode span, .subject-selection > span > span { display: none; }
+}
+@container (max-width: 495px) {
+  .subject-selection .thumbnail-size { margin-left: 0; padding-left: 0; border: 0; }
+  .subject-selection .thumbnail-size input { width: 64px; }
+  .subject-selection .browser-view-mode { margin-right: 0; padding-right: 2px; }
+}
+.subject-selection em { font-style: normal; color: var(--amber); }
+.subject-selection .button { font-size: var(--caption); padding-inline: 5px; }
+/* File inspection never shares a scroll position with the assignment editor. */
+.subject-inspector { scroll-padding-top: 80px; }
+.subject-inspector .media-inspector__preview > svg { color: var(--muted); }
+.subject-facts { padding: 8px 12px; border-block: 1px solid var(--line); font-size: var(--caption); }
+.subject-facts > div { display: grid; grid-template-columns: 64px minmax(0,1fr); gap: 8px; padding-block: 5px; align-items: center; }
+.subject-facts dt { color: var(--muted); }
+.subject-facts dd { min-width: 0; }
+.subject-purpose { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.subject-facts .path-picker__path { min-height: 24px; }
+.subject-facts .path-picker__path span { flex: 1; }
+.subject-outside, .subject-metadata-toggle { display: flex; align-items: center; gap: 6px; }
+.subject-outside { color: var(--amber); padding: 10px 12px; font-size: var(--caption); }
+.subject-metadata-toggle { justify-content: space-between; width: 100%; padding: 8px 12px; min-height: var(--bar); color: var(--text-soft); }
+.subject-metadata-toggle:hover { background: var(--row-hover); }
+.subject-metadata-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.subject-metadata-toggle:focus-visible { outline-offset: -2px; }
+
+@container (max-width: 885px) {
+  .subject-tools .file-locator kbd, .subject-tools .browser-sort > span { display: none; }
+  .subject-tools .browser-kind-filters button { padding-inline: 5px; }
+  .subject-tools { flex-basis: 605px; }
+}
+@container (max-width: 729px) {
+  .subject-tools .browser-kind-filters { display: none; }
+  .subject-tools .browser-kind-select { display: inline-flex; }
+  .subject-tools { flex-basis: 410px; }
+}
+@container (max-width: 590px) {
+  .subject-heading h2 { max-width: 28%; }
+  .subject-tools { flex-basis: 290px; gap: 3px; }
+  .subject-tools .browser-sort { margin: 0; }
+  .subject-tools .file-locator .search-field { min-width: 56px; padding: 0 4px; }
+  .subject-tools .file-locator > span { padding-inline: 2px; }
+  .subject-tools .file-locator button { width: 26px; min-width: 26px; }
+  .subject-selection { flex-wrap: wrap; padding-inline: 5px; }
+  .is-list .media-card { grid-template-columns: 20px 55px minmax(0,1fr); gap: 4px; }
+  .is-list .purpose-file-time { position: absolute; bottom: 2px; left: 2px; max-width: 34%; }
+}
+@container (max-width: 505px) {
+  .subject-heading, .subject-tools { flex-wrap: wrap; height: auto; padding-block: 2px; gap: 2px; }
+  .subject-heading h2 { max-width: 100%; flex: 1 0 100%; }
+  .subject-tools { flex: 1 1 100%; }
+  .subject-tools .browser-sort select { min-width: 76px; }
+  .subject-tools .file-locator .search-field svg { display: none; }
+  .subject-tools .file-locator:has(> span) { order: 1; flex: 1 0 100%; max-width: none; }
+  .subject-tools .browser-kind-select { margin-right: auto; }
+}
+@container (max-width: 365px) {
+  .subject-selection { display: grid; grid-template: auto auto / minmax(0, 1fr) auto auto; gap: 0 4px; }
+  .subject-selection .browser-view-mode { grid-area: 2 / 1; border-right: 0; }
+  .subject-selection .thumbnail-size { grid-area: 2 / 2 / auto / -1; justify-content: end; }
+  .subject-selection .thumbnail-size input { width: 75px; }
+  .subject-selection .button { padding-inline: 3px; }
+  .subject-tools .browser-kind-select { max-width: 98px; }
+}
+@media (max-height: 620px) {
+  .subject-inspector .media-inspector__preview { height: 104px; }
+  .subject-selection { gap: 0 4px; }
+  .subject-inspector .media-inspector__title { padding-block: 6px; }
+  .media-grid-wrap .filmstrip { padding-block: 3px 1px; }
+  .media-grid-wrap .filmstrip__spacer, .media-grid-wrap .filmstrip button { height: 40px; }
+  @container (max-width: 505px) {
+    .subject-heading:has(.subject-tools) { flex-wrap: nowrap; gap: 0; padding: 1px 4px; }
+    .subject-heading:has(.subject-tools) h2 { max-width: 32px; flex-basis: 28px; }
+    .subject-folder-toggle[aria-expanded=true] { justify-content: center; }
+    .subject-heading:has(.subject-tools) .subject-folder-toggle span { display: none; }
+    .subject-tools { flex-basis: 0; padding-block: 1px; }
+    .subject-tools .browser-sort select { min-width: 70px; padding-inline: 4px; }
+    .subject-tools .browser-kind-select { max-width: 84px; padding-inline: 4px; }
+  }
+}

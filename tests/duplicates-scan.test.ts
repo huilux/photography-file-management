@@ -94,7 +94,7 @@ test('reports scan stages and distinguishes attached, ambiguous, and absent side
   expect(files.get('c.jpg')?.possibleSidecars).toEqual([]);
   expect(progress).toContainEqual({ stage: 'listing', completed: 6, total: 6 });
   expect(progress).toContainEqual({ stage: 'fingerprinting', completed: 3, total: 3 });
-  expect(progress).toContainEqual({ stage: 'hashing', completed: 3, total: 3 });
+  expect(progress).toContainEqual(expect.objectContaining({ stage: 'hashing', completed: 3, total: 3, bytesRead: content.length * 3, totalBytes: content.length * 3 }));
   expect(progress.at(-1)).toEqual({ stage: 'finalizing', completed: 0, total: null });
 });
 
@@ -129,4 +129,41 @@ test('an abort during full hashing stops without returning partial groups', asyn
     { root, extensions: ['JPG'], includeHidden: false },
     controller.signal,
   )).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+test('full hashing reports monotonic aggregate bytes before the first file finishes', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'duplicate-hash-bytes-')); temporaryDirectories.push(root);
+  const content = Buffer.alloc(1024 * 1024, 7);
+  await Promise.all(['a', 'b', 'c'].map(name => fs.writeFile(path.join(root, `${name}.jpg`), content)));
+  const events: Array<Omit<import('../src/shared/contracts').DuplicateScanProgress, 'scanId'>> = [];
+  const result = await scanDuplicates({ root, extensions: ['JPG'], includeHidden: false }, undefined, progress => events.push(progress));
+  const hashing = events.filter(event => event.stage === 'hashing');
+  expect(result.groups).toHaveLength(1);
+  expect(hashing.some(event => event.completed === 0 && event.bytesRead! > 0 && event.bytesRead! < event.totalBytes!)).toBe(true);
+  expect(hashing.at(-1)).toMatchObject({ completed: 3, bytesRead: content.length * 3, totalBytes: content.length * 3, currentPath: expect.stringContaining(root) });
+  expect(hashing.every((event, index) => index === 0 || event.bytesRead! >= hashing[index - 1].bytesRead!)).toBe(true);
+  expect(events.at(-1)).not.toHaveProperty('bytesRead');
+});
+
+test('pair progress includes the differing block and does not pretend unread tails were read', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'duplicate-pair-bytes-')); temporaryDirectories.push(root);
+  const left = Buffer.alloc(3 * 1024 * 1024, 8), right = Buffer.from(left); right[128 * 1024] = 9;
+  await fs.writeFile(path.join(root, 'a.jpg'), left); await fs.writeFile(path.join(root, 'b.jpg'), right);
+  const events: Array<Omit<import('../src/shared/contracts').DuplicateScanProgress, 'scanId'>> = [];
+  const result = await scanDuplicates({ root, extensions: ['JPG'], includeHidden: false }, undefined, progress => events.push(progress));
+  const comparing = events.filter(event => event.stage === 'comparing');
+  expect(result.groups).toHaveLength(0);
+  expect(comparing.some(event => event.completed === 0 && event.bytesRead === 2 * 1024 * 1024)).toBe(true);
+  expect(comparing.at(-1)).toMatchObject({ completed: 1, bytesRead: 2 * 1024 * 1024, totalBytes: 6 * 1024 * 1024 });
+});
+
+test('cancelling after a hashing byte update aborts streams and publishes no later progress or groups', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'duplicate-bytes-cancel-')); temporaryDirectories.push(root);
+  await Promise.all(['a', 'b', 'c'].map(name => fs.writeFile(path.join(root, `${name}.jpg`), Buffer.alloc(1024 * 1024, 3))));
+  const controller = new AbortController(); let updatesAfterCancel = 0, cancelAt = 0;
+  await expect(scanDuplicates({ root, extensions: ['JPG'], includeHidden: false }, controller.signal, progress => {
+    if (controller.signal.aborted) updatesAfterCancel++;
+    if (progress.stage === 'hashing' && progress.bytesRead) { cancelAt = progress.bytesRead; controller.abort(); }
+  })).rejects.toMatchObject({ name: 'AbortError' });
+  expect(cancelAt).toBeGreaterThan(0); expect(updatesAfterCancel).toBe(0);
 });

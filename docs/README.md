@@ -1,30 +1,23 @@
-# 项目文档导航
+# 文档导航
 
-本项目已经有可运行的 V1。以下文档分为「当前依据」和「历史记录」；不要把旧实施计划中的未勾选步骤当成当前待办。
+[项目首页与界面截图](../README.md) · [发行版下载](https://github.com/huilux/photography-file-management/releases)
 
-## 当前依据
+## 安装与使用
 
-1. [项目 README](../README.md)：安装、验证、封装与当前能力。
-2. [V1 功能规格](v1-functional-specification.md)：功能与文件安全边界。
-3. [GUI 信息架构](gui-information-architecture.md)：现行工作区与交互流程。
-4. [领域术语](../CONTEXT.md)：项目内的规范用语。
-5. [架构决策](adr/)：已接受及被后续决策取代的取舍。阅读时以各 ADR 的状态为准。
+| 我想做什么 | 从哪里开始 |
+| --- | --- |
+| 选择发行版、验证下载或升级 | [Linux 安装指南](linux.md) |
+| 第一次打开应用 | [选择工作区](user-guide.md#选择工作区) · [目录导航](user-guide.md#目录导航) · [标准与 Vim 键位](user-guide.md#键位方式) |
+| 从卡上导入并整理照片 | [素材导入](user-guide.md#素材导入) · [导入归类](user-guide.md#导入归类) · [附属文件与撤销](user-guide.md#附属文件与撤销) |
+| 看图、选片或检查延时序列 | [素材浏览](user-guide.md#素材浏览) · [多张照片对比](user-guide.md#多张照片对比) · [延时素材体检](user-guide.md#延时素材体检) |
+| 核对两个目录或清理副本 | [目录对账](user-guide.md#目录对账) · [重复文件扫描](user-guide.md#重复文件扫描) · [多选素材与批量清理](user-guide.md#多选素材与批量清理) |
+| 处理异常、查看任务报告 | [设置与异常恢复](user-guide.md#设置与异常恢复) |
+| 查阅术语 | [素材来源、拍摄批次目录、归类计划与附属文件](glossary.md) |
 
-## 历史记录与提案
+## 贡献与维护
 
-- [大目录预览性能检查](performance-review.md)：2026-09-08 的测试记录及 2026-09-18 的查重补充，测试数量不是当前总数。
-- [视觉重构提案](ui-visual-redesign-proposal.md)：尚未实施，不作为当前界面说明。
-- [缩略图设计](archive/thumbnail-sharp/spec.md)与[实施计划](archive/thumbnail-sharp/plan.md)、[素材导入设计](archive/mounted-media-import/spec.md)与[实施计划](archive/mounted-media-import/plan.md)：已完成项目的设计过程归档；具体接口和步骤可能已经过时。
-
-## 决策索引
-
-- [0001 本地桌面 GUI](adr/0001-local-desktop-gui.md) · [0002 实时文件系统](adr/0002-live-filesystem-without-media-catalog.md) · [0003 Linux 优先](adr/0003-linux-first.md)
-- [0004 计划化可恢复归类](adr/0004-journaled-reversible-classification.md) · [0005 Electron 桌面运行时](adr/0005-electron-desktop-runtime.md)
-- [0006 多来源平铺](adr/0006-classification-multi-source-flatten.md)（目标层级与空目录策略已被 0008 取代）
-- [0007 独立素材导入](adr/0007-separate-mounted-media-import.md) · [0008 相对目标路径](adr/0008-classification-target-paths.md) · [0009 用途分组](adr/0009-classification-purpose-groups.md)
-
-## 后续功能的规格与测试约定
-
-后续新功能按一个稳定的英文短名（例如 `batch-rename`）建立 `docs/features/<feature-slug>/`：`spec.md` 写目标、范围、行为和可验证的验收标准；`plan.md` 写设计取舍、模块边界、风险及迁移方案；`tasks.md` 写实施顺序，并链接到对应的 `tests/` 测试文件。影响现行 V1 契约时，同步更新本导航所列规格与 ADR；不要让新功能文档和现行规格长期矛盾。
-
-TDD 是先写失败测试、实现、再重构的开发方式，不要求特定 `docs/` 目录。本项目的自动化测试继续集中在根目录 [tests/](../tests/)，按行为或公开接口命名；`tasks.md` 记录验收标准到测试的对应关系，而不是复制测试代码。历史实施计划中的未勾选框不是当前执行状态。已完成的 Superpowers 规格和计划统一放在 `docs/archive/`，根目录被忽略的 `.superpowers/` 只保留本地过程产物，不作为项目文档。
+- [贡献指南](../CONTRIBUTING.md)涵盖开发环境、验证和提交要求。涉及文件丢失、越权或覆盖的风险请先阅读[安全报告](../SECURITY.md)。
+- [构建与分发](build.md)介绍 GitHub Actions、各发行版的软件包及本地复现方式。
+- [功能规格](functional-specification.md)描述当前行为与文件安全契约。[文件操作与恢复设计](file-operations.md)详述授权、复制发布、移动、回滚和恢复。
+- [架构说明](architecture.md)介绍进程职责、信任边界、预览调度和本地存储。[架构决策](adr/README.md)记录取舍及已被取代的约束。
+- [测试与验收依据](testing.md)将功能映射到回归用例。[原生 Electron 检查](../tests/electron/README.md)提供隔离窗口、合成素材和打包成品的验证方法。

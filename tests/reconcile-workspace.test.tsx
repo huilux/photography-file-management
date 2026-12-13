@@ -1,10 +1,11 @@
 /** @vitest-environment jsdom */
 import { act } from 'react';
+import { KeyboardModeContext } from '../src/renderer/lib/keyboard-mode';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ReconcileWorkspace } from '../src/renderer/screens/ReconcileWorkspace';
 import * as formatting from '../src/renderer/lib/format';
-import type { AppPreferences, PhotographyApi, ReconcileDeleteResult, ReconcileResult } from '../src/shared/contracts';
+import type { AppPreferences, CleanupProgress, PhotographyApi, PreparationProgress, ReconcileDeleteResult, ReconcileResult } from '../src/shared/contracts';
 
 const preferences: AppPreferences = {
   lastWorkspace: 'reconcile',
@@ -21,6 +22,8 @@ const result: ReconcileResult = {
   }] }], summary: { onlyA: 1, onlyB: 0, matched: 0, conflicts: 0 },
 };
 let root: Root;
+const cleanupListeners = new Set<(progress: CleanupProgress) => void>();
+const preparationListeners = new Set<(progress: PreparationProgress) => void>();
 const deleteFiles = vi.fn();
 function button(text: string) {
   const found = [...document.querySelectorAll('button')].find((element) => element.textContent?.trim() === text);
@@ -31,9 +34,16 @@ async function click(element: HTMLElement) { await act(async () => element.click
 function radio(mode: string) { return document.querySelector<HTMLInputElement>(`input[value="${mode}"]`)!; }
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IntersectionObserver: class { observe() {} disconnect() {} } });
+  preparationListeners.clear(); cleanupListeners.clear();
   deleteFiles.mockReset().mockResolvedValue({ deletedPaths: ['/a/ONLY.JPG'], failures: [] });
   window.photography = {
     reconcile: vi.fn().mockResolvedValue(result),
+    cancelCleanup: vi.fn().mockResolvedValue(undefined),
+    onCleanupProgress: vi.fn(listener => { cleanupListeners.add(listener); return () => { cleanupListeners.delete(listener); }; }),
+    cancelPreparation: vi.fn().mockResolvedValue(undefined),
+    invalidateReconcile: vi.fn().mockResolvedValue(undefined),
+    onPreparationProgress: vi.fn(listener => { preparationListeners.add(listener); return () => { preparationListeners.delete(listener); }; }),
+    chooseDirectory: vi.fn().mockResolvedValue(null),
     updatePreferences: vi.fn().mockResolvedValue(preferences),
     reconcileDelete: deleteFiles,
     getThumbnail: vi.fn().mockResolvedValue({ dataUrl: null, width: null, height: null, source: 'unavailable' }),
@@ -93,6 +103,83 @@ test('点击文件卡片的缩略图和文件名切换勾选，复选框不会�
   expect(selection.checked).toBe(false);
 });
 
+test('冲突文件卡按 Enter 预览当前文件，保留勾选与关闭后的焦点', async () => {
+  await loadMultipleFiles();
+  const selected = checkbox('选择 A 侧 CONFLICT.JPG');
+  const target = checkbox('选择 A 侧 CONFLICT.JPEG');
+  await click(selected);
+  const card = target.closest('.diff-file-choice')!.querySelector('button')!;
+  card.focus();
+  const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => card.dispatchEvent(enter));
+  expect(enter.defaultPrevented).toBe(true);
+  expect(document.querySelector('.preview-inspector')?.textContent).toContain('/a/CONFLICT.JPEG');
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="关闭大图对比"]')!);
+  expect(document.activeElement).toBe(card);
+  expect(selected.checked).toBe(true);
+  expect(target.checked).toBe(false);
+});
+
+test('无匹配时查看全部结果解除文件名和状态筛选，保留两侧勾选', async () => {
+  await loadMultipleFiles();
+  await click(checkbox('选择 A 侧 ONLY.JPG'));
+  await click(checkbox('选择 B 侧 B.RW2'));
+  await click(button('已配对'));
+  await searchFor('NOT_FOUND');
+  await click(button('查看全部结果'));
+  expect(button('全部').getAttribute('aria-pressed')).toBe('true');
+  expect(document.activeElement).toBe(document.querySelector('[aria-label="搜索对账文件名"]'));
+  expect(checkbox('选择 A 侧 ONLY.JPG').checked).toBe(true);
+  expect(checkbox('选择 B 侧 B.RW2').checked).toBe(true);
+  expect(window.photography.reconcile).toHaveBeenCalledTimes(2);
+});
+
+test('整侧清理和删除已选分别提示当前筛选外的素材数，取消不改变勾选', async () => {
+  await loadMultipleFiles();
+  await click(checkbox('选择 A 侧 ONLY.JPG'));
+  await click(checkbox('选择 A 侧 THIRD.JPG'));
+  await searchFor('ONLY');
+  await click(button('清理 A 侧 3'));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前筛选外的 2 个素材文件');
+  await click(button('取消'));
+  await click(button('删除 A 侧已选 2'));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前筛选外的 1 个素材文件');
+  await click(button('取消'));
+  expect(deleteFiles).not.toHaveBeenCalled();
+  expect(checkbox('选择 A 侧 ONLY.JPG').checked).toBe(true);
+});
+
+test('对账读取期间更换目录不会重新显示旧计划或提供旧文件清理入口', async () => {
+  let finishOldScan!: (value: ReconcileResult) => void;
+  vi.mocked(window.photography.reconcile).mockImplementationOnce(() =>
+    new Promise((resolve) => { finishOldScan = resolve; }));
+  vi.mocked(window.photography.chooseDirectory).mockResolvedValue({ path: '/new' });
+  const savedBefore = vi.mocked(window.photography.updatePreferences).mock.calls.length;
+
+  await click(button('开始对账'));
+  await click(button('展开目录设置'));
+  await click(document.querySelector<HTMLButtonElement>('.reconcile-side--a .path-picker button')!);
+  expect(document.body.textContent).toContain('/new');
+  expect(document.querySelector('.reconcile-results')).toBeNull();
+
+  await act(async () => finishOldScan(result));
+  expect(document.querySelector('.reconcile-results')).toBeNull();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(vi.mocked(window.photography.updatePreferences).mock.calls.length).toBe(savedBefore);
+});
+
+test('对账目录保存回包不覆盖较新的工作区偏好', async () => {
+  let current: AppPreferences = { ...preferences, lastWorkspace: 'browser' };
+  await act(async () => root.render(
+    <ReconcileWorkspace preferences={preferences} setPreferences={(next) => {
+      current = (typeof next === 'function' ? next(current) : next) ?? current;
+    }} />,
+  ));
+  await click(button('开始对账'));
+  expect(current.lastWorkspace).toBe('browser');
+  expect(current.reconcile.directoryA).toBe('/a');
+});
+
 test('大量文件下打开确认框不重绘文件卡片，勾选只更新受影响的行', async () => {
   const count = 500;
   const rows = Array.from({ length: count }, (_, index) => {
@@ -137,7 +224,8 @@ test('大量对账结果只挂载视口附近的行，滚动后仍能处理视�
   expect(list.querySelectorAll('.diff-row').length).toBeLessThan(30);
   await click(checkbox('选择 A 侧 VIRTUAL_0000.JPG'));
   await act(async () => {
-    list.scrollTop = 420 * 136;
+    const height = Number.parseFloat(list.querySelector<HTMLElement>('.diff-list__spacer')!.style.height);
+    list.scrollTop = 420 * height / count;
     list.dispatchEvent(new Event('scroll', { bubbles: true }));
   });
   expect(list.querySelectorAll('.diff-row').length).toBeLessThan(30);
@@ -196,7 +284,7 @@ test('只删除 A 侧勾选的部分文件，保留未选中项和 B 侧选中�
   expect(dialog.textContent).not.toContain('/a/THIRD.JPG');
   await click(button('移入回收站'));
   expect(deleteFiles).toHaveBeenCalledTimes(1);
-  expect(deleteFiles).toHaveBeenCalledWith({ planId: 'plan', paths: ['/a/ONLY.JPG', '/a/SECOND.JPG'], mode: 'trash' });
+  expect(deleteFiles).toHaveBeenCalledWith({ taskId: expect.any(String), planId: 'plan', paths: ['/a/ONLY.JPG', '/a/SECOND.JPG'], mode: 'trash' });
   expect(checkbox('选择 A 侧 SECOND.JPG').checked).toBe(true);
   expect(checkbox('选择 A 侧 THIRD.JPG').checked).toBe(false);
   expect(checkbox('选择 B 侧 B.RW2').checked).toBe(true);
@@ -274,9 +362,18 @@ test('按状态筛选对账结果，已配对项仍不能勾选删除', async ()
 
 test('预览显示第九项以后的 ISO，并提供选择应用入口', async () => {
   await act(async () => document.querySelector('.diff-file button, button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
-  expect(document.querySelector('.compare-preview__metadata')?.textContent).toContain('ISO');
-  expect(document.querySelector('.compare-preview__metadata')?.textContent).toContain('1600');
+  expect(document.querySelector('.preview-inspector [aria-label="拍摄参数"]')?.textContent).toContain('ISO');
+  expect(document.querySelector('.preview-inspector [aria-label="拍摄参数"]')?.textContent).toContain('1600');
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!);
   expect(document.querySelector('button[aria-label="选择打开应用"]')).not.toBeNull();
+});
+
+test('对账检查器关闭返回本对比的展开入口', async () => {
+  await act(async()=>document.querySelector('.diff-file button, button.diff-file')!.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
+  const close=document.querySelector<HTMLButtonElement>('[aria-label="收起元数据"]')!;
+  await act(async()=>{close.focus();close.click();});
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('显示元数据');
+  expect(document.querySelector('.preview-inspector')).toBeNull();
 });
 
 test('目录后缀以标签多选，对账完成自动收起设置', async () => {
@@ -286,7 +383,7 @@ test('目录后缀以标签多选，对账完成自动收起设置', async () =>
   window.photography.chooseDirectory = vi.fn().mockResolvedValue({ path: '/new', name: 'new' });
   vi.mocked(window.photography.detectExtensions).mockResolvedValue({ extensions: [{ extension: 'JPG', count: 5 }, { extension: 'NEF', count: 2 }, { extension: 'XMP', count: 3 }], warnings: [] });
   await click(document.querySelector<HTMLButtonElement>('.reconcile-side .path-picker button')!);
-  expect(window.photography.detectExtensions).toHaveBeenCalledWith({ root: '/new', recursive: false, includeHidden: false });
+  expect(window.photography.detectExtensions).toHaveBeenCalledWith({ taskId: expect.any(String), root: '/new', recursive: false, includeHidden: false });
   const jpg = document.querySelector<HTMLButtonElement>('button[aria-label="目录 A 参与 JPG"]')!;
   const nef = document.querySelector<HTMLButtonElement>('button[aria-label="目录 A 参与 NEF"]')!;
   expect(jpg.getAttribute('aria-pressed')).toBe('true');
@@ -310,6 +407,24 @@ test('目录后缀以标签多选，对账完成自动收起设置', async () =>
   expect(document.querySelector('.reconcile-setup')?.hasAttribute('hidden')).toBe(true);
 });
 
+test('一侧批量选择后缀只包括当前可参与的格式，清空时阻止开始对账', async () => {
+  await click(button('展开目录设置'));
+  vi.mocked(window.photography.detectExtensions).mockResolvedValueOnce({
+    extensions: [{ extension: 'JPG', count: 8 }, { extension: 'NEF', count: 6 }, { extension: 'XMP', count: 1 }],
+    warnings: [],
+  });
+  await click(document.querySelector<HTMLButtonElement>('.reconcile-side--a .directory-extensions__heading button')!);
+  await click(button('全选'));
+  expect(document.querySelector('.reconcile-side--a')?.textContent).toContain('已选 2 种 · 14 个文件');
+  await click(button('清空'));
+  expect(button('开始对账').disabled).toBe(true);
+  await click(button('全选'));
+  await click(button('开始对账'));
+  expect(window.photography.reconcile).toHaveBeenLastCalledWith(expect.objectContaining({
+    extensionsA: ['JPG', 'NEF'], extensionsB: ['RW2'],
+  }));
+});
+
 test('收起目录设置后仍显示 A 和 B 的完整绝对路径', async () => {
   window.photography.chooseDirectory = vi.fn()
     .mockResolvedValueOnce({ path: '/camera-one/DCIM', name: 'DCIM' })
@@ -318,7 +433,7 @@ test('收起目录设置后仍显示 A 和 B 的完整绝对路径', async () =>
   await click(document.querySelector<HTMLButtonElement>('.reconcile-side--b .path-picker button')!);
   await click(button('开始对账'));
   expect(document.querySelector('.reconcile-setup')?.hasAttribute('hidden')).toBe(true);
-  expect([...document.querySelectorAll('.reconcile-setup-summary__path code')].map((node) => node.textContent))
+  expect([...document.querySelectorAll('.reconcile-setup-summary__path summary bdi')].map((node) => node.textContent))
     .toEqual(['/camera-one/DCIM', '/archive-two/DCIM']);
   expect([...document.querySelectorAll('.diff-column-headings strong')].map((node) => node.textContent))
     .toEqual(['DCIM', 'DCIM']);
@@ -338,6 +453,7 @@ test('目录偏好保存失败时仍显示已完成的对账结果', async () =>
 
 test('预览中选择应用并设为该后缀默认值，取消不打开应用', async () => {
   await act(async () => document.querySelector('button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择应用 看图软件"]')!);
   await click(document.querySelector<HTMLInputElement>('.open-with-remember input')!);
@@ -345,6 +461,7 @@ test('预览中选择应用并设为该后缀默认值，取消不打开应用',
   expect(window.photography.openWith).toHaveBeenCalledWith({ path: '/a/ONLY.JPG', applicationId: '/apps/viewer.desktop', remember: true });
   expect(document.querySelector('.open-with-overlay')).toBeNull();
   expect(document.querySelector('.preview-overlay')).not.toBeNull();
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
   await click(button('取消'));
   expect(window.photography.openWith).toHaveBeenCalledTimes(1);
@@ -354,7 +471,8 @@ test('双击冲突行的具体文件，预览和打开应用针对该文件', as
   await loadMultipleFiles();
   const card = checkbox('选择 A 侧 CONFLICT.JPEG').closest('.diff-file-choice')!.querySelector('button')!;
   await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
-  expect(window.photography.getMetadata).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
+  expect(window.photography.getMetadata).toHaveBeenCalledWith('/a/CONFLICT.JPEG', expect.any(String), false);
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
   expect(window.photography.listOpenApplications).toHaveBeenCalledWith('/a/CONFLICT.JPEG');
 });
@@ -369,7 +487,7 @@ test('取消不删除，重新打开恢复回收站默认值，单个删除传�
   await click(button('删除 A 侧'));
   expect(radio('trash').checked).toBe(true);
   await click(button('移入回收站'));
-  expect(deleteFiles).toHaveBeenCalledWith({ planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'trash' });
+  expect(deleteFiles).toHaveBeenCalledWith({ taskId: expect.any(String), planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'trash' });
   expect(document.body.textContent).toContain('1 个文件移入回收站');
 });
 
@@ -381,12 +499,55 @@ test('批量永久删除执行期间禁止切换和重复提交，失败项保�
   await click(button('永久删除'));
   expect(radio('trash').disabled).toBe(true);
   expect(button('取消').disabled).toBe(true);
-  expect(deleteFiles).toHaveBeenCalledWith({ planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'permanent' });
+  expect(deleteFiles).toHaveBeenCalledWith({ taskId: expect.any(String), planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'permanent' });
   expect([...document.querySelectorAll('.modal-actions button')].every((element) => (element as HTMLButtonElement).disabled)).toBe(true);
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(document.querySelector('[role="dialog"]')?.contains(document.activeElement)).toBe(true);
   await act(async () => finish({ deletedPaths: [], failures: [{ path: '/a/ONLY.JPG', reason: '磁盘为只读' }] }));
   expect(document.body.textContent).toContain('0 个文件已永久删除');
   expect(document.body.textContent).toContain('磁盘为只读');
   expect(button('删除 A 侧')).toBeTruthy();
+});
+
+test('清理确认捕获键盘焦点，Esc 取消并返回原入口', async () => {
+  const trigger = button('删除 A 侧');
+  trigger.focus();
+  await click(trigger);
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(document.activeElement).toBe(button('取消'));
+  const summary = dialog.querySelector('summary')!;
+  await act(async () => summary.focus());
+  const nextFromSummary = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  await act(async () => summary.dispatchEvent(nextFromSummary));
+  expect(nextFromSummary.defaultPrevented).toBe(false);
+  await act(async () => button('移入回收站').focus());
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })));
+  expect(document.activeElement).toBe(radio('trash'));
+  await click(radio('permanent'));
+  await act(async () => radio('permanent').focus());
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })));
+  expect(document.activeElement).toBe(button('永久删除'));
+  await act(async () => trigger.focus());
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(deleteFiles).not.toHaveBeenCalled();
+});
+
+test('对账大图对比隔离背景、命名对话框，关闭后返回文件卡', async () => {
+  const opener=document.querySelector<HTMLButtonElement>('button.diff-file')!;
+  opener.focus();
+  await act(async()=>opener.dispatchEvent(new MouseEvent('dblclick',{bubbles:true})));
+  const dialog=document.querySelector<HTMLElement>('.preview-overlay')!;
+  expect(dialog.querySelector('[aria-hidden="true"][tabindex="0"]')).toBeNull();
+  expect(dialog.getAttribute('aria-label')).toContain('大图对比');
+  expect(document.querySelector<HTMLElement>('.reconcile-setup-summary')?.inert).toBe(true);
+  await act(async()=>document.querySelector<HTMLElement>('[data-viewer-guard]')!.focus());
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="关闭大图对比"]')!);
+  expect(document.activeElement).toBe(opener);
 });
 
 test('打开应用支持名称搜索和分类筛选，失败后可重试', async () => {
@@ -395,6 +556,7 @@ test('打开应用支持名称搜索和分类筛选，失败后可重试', async
     { id: '/apps/system.desktop', name: '系统工具', categories: ['System'] },
   ], defaultApplicationId: null });
   await act(async () => document.querySelector('button.diff-file')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await click(document.querySelector<HTMLButtonElement>('button[aria-label="更多操作"]')!);
   await click(document.querySelector<HTMLButtonElement>('button[aria-label="选择打开应用"]')!);
   const search = document.querySelector<HTMLInputElement>('input[aria-label="搜索应用"]');
   expect(search).not.toBeNull();
@@ -435,6 +597,45 @@ test('双图共用右侧信息栏，可切换 A/B 并收起', async () => {
   expect(document.querySelectorAll('.compare-preview__canvas')).toHaveLength(2);
 });
 
+test('大图对比只重试当前侧失败的元数据，保留另一侧和缩放视图', async () => {
+  await loadMultipleFiles();
+  await click(button('全部'));
+  let failA = true;
+  vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => {
+    if (filePath.startsWith('/a/') && failA) { failA = false; throw new Error('A 侧读取失败'); }
+    return { path: filePath, source: 'exiv2', fields: [], summary: [{ group: '拍摄', label: '相机', value: filePath.startsWith('/a/') ? '相机 A' : '相机 B' }] };
+  });
+  const card = document.querySelector('strong[title="MATCHED.JPG"]')!.closest('button')!;
+  await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('A 侧读取失败');
+  await click(button('100%'));
+  await click(button('重试读取元数据'));
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('相机 A');
+  expect(document.querySelectorAll('.compare-preview__media--actual')).toHaveLength(2);
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.filter(([filePath]) => filePath === '/b/MATCHED.RW2')).toHaveLength(1);
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.filter(([filePath]) => filePath === '/a/MATCHED.JPG')).toHaveLength(2);
+  await click(button('目录 B'));
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('相机 B');
+});
+
+
+test('大图对比可刷新当前侧成功元数据，保留另一侧和缩放视图', async () => {
+  await loadMultipleFiles();
+  await click(button('全部'));
+  vi.mocked(window.photography.getMetadata).mockImplementation(async (filePath) => ({ path: filePath, source: 'exiv2', fields: [],
+    summary: [{ group: '拍摄', label: '相机', value: filePath.startsWith('/a/') ? '相机 A' : '相机 B' }] }));
+  const card = document.querySelector('strong[title="MATCHED.JPG"]')!.closest('button')!;
+  await act(async () => card.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await click(button('100%'));
+  await click(button('目录 B'));
+  vi.mocked(window.photography.getMetadata).mockResolvedValueOnce({ path: '/b/MATCHED.RW2', source: 'exiv2', fields: [],
+    summary: [{ group: '拍摄', label: '相机', value: '相机 B 新值' }] });
+  await click(document.querySelector<HTMLButtonElement>('[aria-label="刷新元数据"]')!);
+  expect(document.querySelector('aside[aria-label="元数据"]')?.textContent).toContain('相机 B 新值');
+  expect(document.querySelectorAll('.compare-preview__media--actual')).toHaveLength(2);
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.filter(([filePath]) => filePath === '/a/MATCHED.JPG')).toHaveLength(1);
+  expect(vi.mocked(window.photography.getMetadata).mock.calls.filter(([filePath]) => filePath === '/b/MATCHED.RW2')).toHaveLength(2);
+});
 
 test('对账结果不为视口外卡片提交缩略图任务', async () => {
   vi.mocked(window.photography.getThumbnail).mockClear();
@@ -443,4 +644,117 @@ test('对账结果不为视口外卡片提交缩略图任务', async () => {
   }] });
   await click(button('开始对账'));
   expect(window.photography.getThumbnail).not.toHaveBeenCalled();
+});
+
+
+test('对账主扫描显示当前进度，可取消与重试，迟到结果不能恢复清理授权', async () => {
+  let finish!: (value: ReconcileResult) => void;
+  vi.mocked(window.photography.reconcile).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(button('开始对账'));
+  const request = vi.mocked(window.photography.reconcile).mock.calls.at(-1)![0];
+  await act(async () => preparationListeners.forEach(listener => listener({ taskId: request.taskId!, stage: 'checking', completed: 32, total: 100, currentPath: '/a/32.JPG' })));
+  expect(document.querySelector('.preparation-status')?.textContent).toContain('32 / 100');
+  expect(document.querySelector('.preparation-status')?.textContent).toContain('/a/32.JPG');
+  await click(button('取消对账'));
+  expect(window.photography.cancelPreparation).toHaveBeenCalledWith(request.taskId);
+  expect(window.photography.invalidateReconcile).toHaveBeenCalled();
+  await act(async () => finish(result));
+  expect(document.querySelector('.reconcile-results')).toBeNull();
+  await click(button('开始对账'));
+  expect(document.querySelector('.reconcile-results')).not.toBeNull();
+  expect(document.querySelector('.preparation-status')).toBeNull();
+});
+
+test('对账整侧清理确认分页不缩小实际清理范围，初始焦点仍在取消', async () => {
+  const rows = Array.from({ length: 205 }, (_, i) => ({ ...result.rows[0], key: String(i), displayStem: `photo-${i}`, filesA: [{ ...result.rows[0].filesA[0], path: `/a/${i}.JPG` }] }));
+  vi.mocked(window.photography.reconcile).mockResolvedValue({ ...result, rows, summary: { matched: 0, conflicts: 0, onlyA: 205, onlyB: 0 } });
+  await click(button('开始对账')); await click(button('清理 A 侧 205'));
+  expect(document.querySelectorAll('.deletion-file-list li')).toHaveLength(100);
+  expect(document.activeElement).toBe(button('取消'));
+  await click(document.querySelector('[aria-label="对账清理明细下一页"]')!);
+  expect(document.querySelector('.deletion-file-list')?.textContent).toContain('/a/100.JPG');
+  await click(document.querySelector('[aria-label="对账清理明细下一页"]')!);
+  expect(document.querySelectorAll('.deletion-file-list li')).toHaveLength(5);
+  await click(button('移入回收站'));
+  expect(deleteFiles).toHaveBeenCalledWith(expect.objectContaining({ paths: rows.map(row => row.filesA[0].path) }));
+});
+
+test('清理进度按任务过滤，停止可重试，等待当前组结束时仍保留执行页', async () => {
+  let finish!: (value: ReconcileDeleteResult) => void;
+  deleteFiles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await click(button('删除 A 侧')); await click(button('移入回收站'));
+  const taskId = deleteFiles.mock.calls.at(-1)![0].taskId;
+  await act(async () => cleanupListeners.forEach(listener => listener({ taskId, stage: 'checking', completed: 0, total: 1, currentPath: '/a/ONLY.JPG' })));
+  expect(document.querySelector('.cleanup-status')?.textContent).toContain('/a/ONLY.JPG');
+  vi.mocked(window.photography.cancelCleanup).mockRejectedValueOnce(new Error('暂时失败'));
+  await click(button('停止清理'));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('停止清理失败：暂时失败');
+  await click(button('停止清理'));
+  expect(window.photography.cancelCleanup).toHaveBeenLastCalledWith(taskId);
+  expect(button('正在停止清理…').disabled).toBe(true);
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(button('取消').disabled).toBe(true);
+  await act(async () => finish({ stopped: true, deletedPaths: [], failures: [] }));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.body.textContent).toContain('清理已停止'); expect(document.body.textContent).toContain('剩余 1 个素材');
+  expect(document.querySelector('.diff-row--only-a')).not.toBeNull();
+});
+
+test('任务结束后迟到的停止请求失败不覆盖最终清理结果', async () => {
+  let finish!: (value: ReconcileDeleteResult) => void, rejectStop!: (reason: Error) => void;
+  deleteFiles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  vi.mocked(window.photography.cancelCleanup).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectStop = reject; }));
+  await click(button('删除 A 侧')); await click(button('移入回收站')); await click(button('停止清理'));
+  await act(async () => finish({ stopped: true, deletedPaths: [], failures: [] }));
+  await act(async () => rejectStop(new Error('迟到的失败')));
+  expect(document.body.textContent).toContain('清理已停止');
+  expect(document.body.textContent).not.toContain('迟到的失败');
+});
+
+test('Vim confirmation cancels safely and y preserves the explicitly chosen deletion mode', async () => {
+  await act(async () => root.render(<KeyboardModeContext value="vim"><ReconcileWorkspace preferences={preferences} setPreferences={vi.fn()} /></KeyboardModeContext>));
+  await click(button('开始对账')); await click(button('删除 A 侧'));
+  expect(radio('trash').checked).toBe(true);
+  await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })));
+  expect(deleteFiles).not.toHaveBeenCalled();
+  await click(button('删除 A 侧')); await click(radio('permanent'));
+  await act(async () => radio('permanent').dispatchEvent(new KeyboardEvent('keydown', { key: 'y', bubbles: true })));
+  expect(deleteFiles).toHaveBeenCalledOnce(); expect(deleteFiles).toHaveBeenCalledWith({ taskId: expect.any(String), planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'permanent' });
+});
+
+test('对账清理展示随行附属、总大小和保留候选，执行仍只引用已确认主体', async () => {
+  vi.mocked(window.photography.reconcile).mockResolvedValue({
+    ...result,
+    cleanupCompanions: { '/a/ONLY.JPG': { attached: [{ path: '/a/ONLY.JPG.xmp', size: 120 }], ambiguous: ['/a/ONLY.xmp'] } },
+  });
+  await click(button('开始对账'));
+  await click(button('删除 A 侧'));
+  const modal = document.querySelector('[role=dialog]')!;
+  expect(modal.querySelector('.modal-actions')?.textContent).toContain('1 个素材 · 1 个附属 · 130 B');
+  expect(modal.querySelector('.deletion-companions')?.textContent).toContain('/a/ONLY.JPG.xmp');
+  expect(modal.querySelector('.is-retained')?.textContent).toContain('/a/ONLY.xmp');
+  await click(button('移入回收站'));
+  expect(deleteFiles).toHaveBeenCalledWith(expect.objectContaining({ planId: 'plan', paths: ['/a/ONLY.JPG'], mode: 'trash' }));
+});
+
+test('集中核对筛选外的已选行并返回原搜索，确认范围与原始勾选一致', async () => {
+  await loadMultipleFiles();
+  await click(checkbox('选择 A 侧 ONLY.JPG'));
+  await click(checkbox('选择 A 侧 THIRD.JPG'));
+  await searchFor('SECOND');
+  await click(button('只看已选行'));
+  expect(document.querySelectorAll('.diff-row')).toHaveLength(2);
+  expect(checkbox('选择 A 侧 THIRD.JPG').checked).toBe(true);
+  expect(checkbox('选择 A 侧 ONLY.JPG').checked).toBe(true);
+  await click(button('返回筛选'));
+  expect(document.querySelector<HTMLInputElement>('[aria-label="搜索对账文件名"]')?.value).toBe('SECOND');
+  expect(document.querySelectorAll('.diff-row')).toHaveLength(1);
+  await click(button('删除 A 侧已选 2'));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('当前筛选外的 2 个素材文件');
+  await click(button('取消'));
+  expect(deleteFiles).not.toHaveBeenCalled();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, key: 'f' })));
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('搜索对账文件名');
+  await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector<HTMLInputElement>('[aria-label="搜索对账文件名"]')?.value).toBe('');
 });

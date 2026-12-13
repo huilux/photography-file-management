@@ -69,6 +69,7 @@ export const preferencesPatchSchema = z
     classification: classificationPreferencesSchema.partial().optional(),
     lastWorkspace: workspaceSchema.optional(),
     theme: z.enum(['dark', 'light']).optional(),
+    keyboardMode: z.enum(['standard', 'vim']).optional(),
     reconcile: z
       .object({
         extensionsA: extensionListSchema.optional(),
@@ -80,6 +81,7 @@ export const preferencesPatchSchema = z
     browser: z
       .object({
         root: absolutePathSchema.optional(),
+        currentDirectory: absolutePathSchema.optional(),
         sortField: z.enum(['name', 'captureTime', 'modifiedTime']).optional(),
         sortDirection: z.enum(['asc', 'desc']).optional(),
       })
@@ -109,6 +111,7 @@ export const directoryChoiceSchema = z.object({
 
 export const reconcileRequestSchema = z
   .object({
+    taskId: z.string().uuid().optional(),
     directoryA: absolutePathSchema,
     directoryB: absolutePathSchema,
     extensionsA: nonEmptyExtensionListSchema,
@@ -119,6 +122,7 @@ export const reconcileRequestSchema = z
 
 export const reconcileDeleteRequestSchema = z
   .object({
+    taskId: z.string().uuid().optional(),
     planId: z.string().uuid(),
     paths: z.array(absolutePathSchema).min(1).max(20_000),
     mode: z.enum(['trash', 'permanent']).optional(),
@@ -127,6 +131,7 @@ export const reconcileDeleteRequestSchema = z
 
 export const browserListSchema = z
   .object({
+    requestId: z.string().uuid(),
     directory: absolutePathSchema,
     sidecarExtensions: extensionListSchema,
   })
@@ -134,15 +139,18 @@ export const browserListSchema = z
 
 export const thumbnailRequestSchema = z
   .object({
+    requestId: z.string().uuid().optional(),
     path: absolutePathSchema,
     size: z.number().int().min(96).max(2048).default(480),
+    regenerate: z.boolean().optional(),
   })
   .strict();
 
-export const metadataRequestSchema = z.object({ path: absolutePathSchema }).strict();
+export const metadataRequestSchema = z.object({ path: absolutePathSchema, requestId: z.string().uuid().optional(), refresh: z.boolean().optional() }).strict();
 
 export const detectExtensionsSchema = z
   .object({
+    taskId: z.string().uuid().optional(),
     root: absolutePathSchema,
     recursive: z.boolean(),
     includeHidden: z.boolean(),
@@ -168,12 +176,14 @@ export const duplicateScanSchema = z
 export const duplicateScanCancelSchema = z.string().uuid();
 
 export const duplicateTrashSchema = z.object({
+  taskId: z.string().uuid().optional(),
   scanId: z.string().uuid(),
   paths: z.array(absolutePathSchema).min(1).max(10000),
 }).strict();
 
 export const classificationPlanRequestSchema = z
   .object({
+    taskId: z.string().uuid().optional(),
     includeRootFiles: z.boolean().default(true),
     exclusions: z.array(z.object({ path: absolutePathSchema, extensions: extensionListSchema }).strict()).max(1024).optional(),
     root: absolutePathSchema,
@@ -190,12 +200,14 @@ export const classificationPlanRequestSchema = z
     }).strict()).max(100000).optional(),
     timeLapseGroups: z.array(z.object({
       id: z.string().min(1).max(120), name: z.string().min(1).max(255), layout: z.enum(['preserve', 'flat']), splitFormats: z.boolean().optional(),
+      sequenceNaming: z.boolean().optional(), sourceOrder: z.array(absolutePathSchema).max(1024).optional(),
     }).strict()).max(1024).optional(),
   })
   .strict();
 
 export const scanSourceFoldersSchema = z
   .object({
+    taskId: z.string().uuid().optional(),
     root: absolutePathSchema,
     includeHidden: z.boolean().default(false),
   })
@@ -216,10 +228,12 @@ export const importScanStartSchema = z.object({
 export const importScanCancelSchema = z.string().uuid();
 
 export const importPlanRequestSchema = z.object({
+    taskId: z.string().uuid().optional(),
   scanId: z.string().uuid(),
   destinationRoot: absolutePathSchema,
   selectedFileIds: z.array(importFileIdSchema).min(1).max(20_000)
     .transform((values) => [...new Set(values)]),
+  verification: z.enum(['size', 'sha256']).optional(),
 }).strict();
 
 export const importPlanIdSchema = z.string().uuid();
@@ -231,6 +245,22 @@ const identitySchema = z.object({
   dev: z.number().nonnegative(),
 });
 
+export const browserTrashPlanSchema = z.object({
+  taskId: z.string().uuid(), root: absolutePathSchema,
+  files: z.array(z.object({ path: absolutePathSchema, identity: identitySchema.strict(), ctimeMs: z.number().nonnegative() }).strict()).min(1).max(100_000),
+}).strict();
+export const browserTrashExecuteSchema = z.object({ taskId: z.string().uuid(), planId: z.string().uuid() }).strict();
+
+export const videoPlaybackRequestSchema = z.object({
+  path: absolutePathSchema,
+  identity: identitySchema,
+  ctimeMs: z.number().nonnegative().optional(),
+}).strict();
+
+export const videoPlaybackUrlSchema = z.string().regex(/^photo-video:\/\/playback\/[\da-f-]{36}$/u);
+
+export const originalImageUrlSchema = z.string().regex(/^photo-original:\/\/image\/[\da-f-]{36}$/u);
+
 const classificationMoveSchema = z.object({
   id: z.string(),
   source: absolutePathSchema,
@@ -238,6 +268,7 @@ const classificationMoveSchema = z.object({
   targetFolder: z.string(),
   kind: z.enum(['media', 'sidecar']),
   groupId: z.string(),
+  timeLapseGroupId: z.string().optional(),
   follows: absolutePathSchema.optional(),
   identity: identitySchema,
 });
@@ -296,3 +327,9 @@ export function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown): T {
     result.error.issues.map((issue) => `${issue.path.join('.') || '参数'}：${issue.message}`).join('；'),
   );
 }
+
+export const timelapseAuditRequestSchema = z.object({
+  id: z.string().uuid(), folders: z.array(absolutePathSchema).min(1).max(32).refine(folders => new Set(folders).size === folders.length, '目录不能重复'),
+  expectedIntervalSeconds: z.number().min(0.001).max(86400).optional(), checkDuplicates: z.boolean(),
+}).strict();
+export const timelapseAuditIdSchema = z.string().uuid();

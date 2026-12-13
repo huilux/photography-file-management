@@ -1,12 +1,13 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { listDirectory } from '../src/main/services/browser';
 import { ClassificationService } from '../src/main/services/classification';
 import { scanDuplicates } from '../src/main/services/duplicates';
 import { ReconcileService } from '../src/main/services/reconcile';
 import { FileOperationLock } from '../src/main/services/file-operation-lock';
+import { readDirectFiles } from '../src/main/services/filesystem';
 import {
   detectExtensions,
   scanRealFiles,
@@ -96,6 +97,40 @@ describe('read-only scanning and browsing', () => {
     expect(listing.files[1].sidecars).toEqual([jpegSidecar]);
   });
 
+  test('浏览大目录时限制并发文件读取，并忽略扫描期间变成符号链接的文件', async () => {
+    const root = await makeTemporaryDirectory('browser-batch');
+    const target = await writeFixture(await makeTemporaryDirectory('browser-symlink-target'), 'target.txt');
+    await Promise.all(Array.from({ length: 96 }, (_, index) =>
+      writeFixture(root, `PANA${index}.JPG`)));
+    const swapped = path.join(root, 'PANA0.JPG');
+    const originalLstat = fs.lstat.bind(fs);
+    let active = 0;
+    let maximum = 0;
+    const lstat = vi.spyOn(fs, 'lstat').mockImplementation(async (...args) => {
+      const filePath = String(args[0]);
+      active += 1;
+      maximum = Math.max(maximum, active);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      try {
+        if (filePath === swapped) {
+          await fs.rm(swapped);
+          await fs.symlink(target, swapped);
+        }
+        return await originalLstat(...args);
+      } finally {
+        active -= 1;
+      }
+    });
+    try {
+      const listing = await listDirectory(root, []);
+      expect(maximum).toBeLessThanOrEqual(32);
+      expect(listing.files).toHaveLength(95);
+      expect(listing.files.some((file) => file.path === swapped)).toBe(false);
+    } finally {
+      lstat.mockRestore();
+    }
+  });
+
   test('skips hidden items and symbolic links while reporting link warnings', async () => {
     const root = await makeTemporaryDirectory('scan');
     const visible = await writeFixture(root, 'visible.JPG', 'same bytes');
@@ -182,6 +217,113 @@ describe('read-only scanning and browsing', () => {
     expect(scan.warnings).toEqual(
       expect.arrayContaining([expect.objectContaining({ path: link })]),
     );
+  });
+
+  test('归类来源根目录缺失或不是目录时直接报错', async () => {
+    const parent = await makeTemporaryDirectory('source-root-unavailable');
+    await expect(scanSourceFolders({ root: path.join(parent, 'missing') }))
+      .rejects.toThrow();
+    const filePath = await writeFixture(parent, 'not-a-directory.txt');
+    await expect(scanSourceFolders({ root: filePath }))
+      .rejects.toThrow('素材目录不是可用的真实目录');
+  });
+
+  test('归类来源树的每一层目录都按自然顺序排列', async () => {
+    const root = await makeTemporaryDirectory('source-order');
+    const parent = path.join(root, 'DCIM');
+    await fs.mkdir(parent);
+    for (const name of ['folder10', 'folder2', 'folder1']) {
+      await fs.mkdir(path.join(parent, name));
+    }
+    const scan = await scanSourceFolders({ root });
+    expect(scan.topLevelFolders[0].children.map((item) => item.name))
+      .toEqual(['folder1', 'folder2', 'folder10']);
+  });
+
+  test('归类来源树扫描限制单个大目录的并发文件读取', async () => {
+    const root = await makeTemporaryDirectory('source-batch');
+    await Promise.all(Array.from({ length: 96 }, (_, index) =>
+      writeFixture(root, `PANA${index}.JPG`)));
+    const originalLstat = fs.lstat.bind(fs);
+    let active = 0;
+    let maximum = 0;
+    const lstat = vi.spyOn(fs, 'lstat').mockImplementation(async (...args) => {
+      active += 1;
+      maximum = Math.max(maximum, active);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      try {
+        return await originalLstat(...args);
+      } finally {
+        active -= 1;
+      }
+    });
+    try {
+      const scan = await scanSourceFolders({ root });
+      expect(scan.rootExtensions).toEqual([{ extension: 'JPG', count: 96 }]);
+      expect(maximum).toBeLessThanOrEqual(32);
+    } finally {
+      lstat.mockRestore();
+    }
+  });
+
+  test('递归扫描的多层目录也限制整体并发读取', async () => {
+    const root = await makeTemporaryDirectory('recursive-batch');
+    for (let directory = 0; directory < 8; directory += 1) {
+      const child = path.join(root, `folder${directory}`);
+      await fs.mkdir(child);
+      await Promise.all(Array.from({ length: 16 }, (_, index) =>
+        writeFixture(child, `PANA${index}.JPG`)));
+    }
+    const originalLstat = fs.lstat.bind(fs);
+    let active = 0;
+    let maximum = 0;
+    const lstat = vi.spyOn(fs, 'lstat').mockImplementation(async (...args) => {
+      active += 1;
+      maximum = Math.max(maximum, active);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      try {
+        return await originalLstat(...args);
+      } finally {
+        active -= 1;
+      }
+    });
+    try {
+      const files = await scanRealFiles(root, { recursive: true, includeHidden: false });
+      expect(files.files).toHaveLength(128);
+      expect(maximum).toBeLessThanOrEqual(32);
+      maximum = 0;
+      const folders = await scanSourceFolders({ root });
+      expect(folders.topLevelFolders).toHaveLength(8);
+      expect(maximum).toBeLessThanOrEqual(32);
+    } finally {
+      lstat.mockRestore();
+    }
+  });
+
+  test('目录对账的直接文件扫描分批读取大目录', async () => {
+    const root = await makeTemporaryDirectory('direct-batch');
+    await Promise.all(Array.from({ length: 96 }, (_, index) =>
+      writeFixture(root, `PANA${index}.JPG`)));
+    const originalLstat = fs.lstat.bind(fs);
+    let active = 0;
+    let maximum = 0;
+    const lstat = vi.spyOn(fs, 'lstat').mockImplementation(async (...args) => {
+      active += 1;
+      maximum = Math.max(maximum, active);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+      try {
+        return await originalLstat(...args);
+      } finally {
+        active -= 1;
+      }
+    });
+    try {
+      const scan = await readDirectFiles(root);
+      expect(scan.files).toHaveLength(96);
+      expect(maximum).toBeLessThanOrEqual(32);
+    } finally {
+      lstat.mockRestore();
+    }
   });
 });
 
@@ -609,4 +751,25 @@ describe('journaled classification', () => {
       blocking: 0,
     });
   });
+});
+
+test('indexed classification keeps version ambiguity and explicit owner or keep-in-place resolutions', async () => {
+  const root = await makeTemporaryDirectory('indexed-classification');
+  const service = new ClassificationService(await makeTemporaryDirectory('indexed-classification-state'));
+  const raw = await writeFixture(root, 'photo.RW2');
+  await writeFixture(root, 'photo.JPG');
+  const version = await writeFixture(root, 'photo_01.RW2');
+  const sidecar = await writeFixture(root, 'photo_01.RW2.xmp');
+  const stemSidecar = await writeFixture(root, 'photo.xmp');
+  const request = { root, rules: [{ id: 'raw', folderName: 'RAW', extensions: ['RW2'] }], sidecarExtensions: ['XMP'] };
+  const ambiguous = await service.createPlan(request);
+  expect(ambiguous.issues).toContainEqual(expect.objectContaining({ code: 'ambiguous-sidecar', candidates: [version, raw] }));
+  const resolved = await service.createPlan({ ...request, sidecarResolutions: { [sidecar]: version } });
+  expect(resolved.summary.blocking).toBe(0);
+  expect(resolved.moves.find(move => move.source === sidecar)?.follows).toBe(version);
+  expect(resolved.moves.find(move => move.source === stemSidecar)?.follows).toBe(raw);
+  const skipped = await service.createPlan({ ...request, sidecarResolutions: { [sidecar]: null } });
+  expect(skipped.moves.some(move => move.source === sidecar)).toBe(false);
+  expect(skipped.staying).toContain(sidecar);
+  expect(await fs.readFile(raw, 'utf8')).toBe('photo.RW2');
 });

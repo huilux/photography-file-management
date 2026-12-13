@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import type { ImportPlan } from '../src/shared/contracts';
+import type { ImportPlan, RecoveryProgress } from '../src/shared/contracts';
 import { FileOperationLock } from '../src/main/services/file-operation-lock';
 import { ImportExecutor } from '../src/main/services/import-executor';
 import {
@@ -22,6 +22,7 @@ const electronMocks = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: {
     enableSandbox: vi.fn(),
+    requestSingleInstanceLock: vi.fn(() => true),
     on: vi.fn(),
     whenReady: vi.fn(() => new Promise<void>(() => undefined)),
   },
@@ -34,11 +35,26 @@ vi.mock('electron', () => ({
     showOpenDialog: vi.fn(),
   },
   ipcMain: { handle: vi.fn() },
+  protocol: { registerSchemesAsPrivileged: vi.fn() },
   session: { defaultSession: {} },
   shell: { openPath: vi.fn(), showItemInFolder: vi.fn() },
 }));
 
 const roots: string[] = [];
+
+test('recovery preserves full verification and accepts older plans without a verification field', async () => {
+  const fixture = await makePlan(['photo.JPG']);
+  const store = new ImportRecoveryStore(fixture.storage);
+  await store.startState({ ...fixture.plan, verification: 'sha256' });
+  expect((await store.load())?.plan.verification).toBe('sha256');
+  const record = JSON.parse(await fs.readFile(store.planPath, 'utf8'));
+  delete record.plan.verification;
+  await fs.writeFile(store.planPath, JSON.stringify(record));
+  expect((await store.load())?.plan.verification).toBeUndefined();
+  record.plan.verification = 'unknown';
+  await fs.writeFile(store.planPath, JSON.stringify(record));
+  await expect(store.load()).rejects.toThrow();
+});
 const NOW = '2026-08-24T00:00:00.000Z';
 
 async function makePlan(
@@ -146,7 +162,12 @@ describe('import recovery cleanup', () => {
     const fixture = await makePlan();
     const { current } = await prepareCurrent(fixture);
 
-    const result = await executorFor(fixture.storage).recover();
+    const progress: RecoveryProgress[] = [];
+    const result = await executorFor(fixture.storage).recover(value => progress.push(value));
+    expect(progress.find(event => event.scope)?.scope).toEqual({ sourceRoot: fixture.source, destinationRoot: fixture.destination });
+    expect(progress).toContainEqual(expect.objectContaining({ phase: 'checking', completed: 2, total: 2 }));
+    expect(progress).toContainEqual(expect.objectContaining({ phase: 'cleaning', currentPath: current.temporaryPath }));
+    expect(progress.at(-1)?.phase).toBe('finalizing');
 
     expect(result).toEqual({
       status: 'cleared',
@@ -517,6 +538,7 @@ describe('import recovery cleanup', () => {
     await expect(store.getSummary()).resolves.toMatchObject({
       required: true,
       needsAttention: true,
+      reason: expect.stringMatching(/导入恢复记录/),
       paths: expect.arrayContaining([store.folderJournalPath]),
     });
   });

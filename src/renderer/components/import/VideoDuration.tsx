@@ -1,3 +1,4 @@
+import { requestMetadata } from '../../lib/metadata-request';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
 export function VideoDuration({
@@ -31,7 +32,8 @@ export function VideoDuration({
     if (!visible) return;
     let active = true;
     setDuration('');
-    void window.photography.getMetadata(path)
+    const request = requestMetadata(path);
+    void request.promise
       .then((metadata) => {
         const field = metadata.summary.find((item) => (
           item.group === '视频' && item.label === '时长'
@@ -42,7 +44,7 @@ export function VideoDuration({
         if (active) setDuration('');
       });
     return () => {
-      active = false;
+      active = false; request.cancel();
     };
   }, [path, visible]);
 

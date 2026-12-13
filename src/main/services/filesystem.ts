@@ -14,6 +14,8 @@ export const naturalCollator = new Intl.Collator(undefined, {
   sensitivity: 'base',
 });
 
+export const FILE_STAT_BATCH_SIZE = 32;
+
 export function identityFromStats(stats: Stats): FileIdentity {
   return {
     size: stats.size,
@@ -38,6 +40,7 @@ export function descriptorFromStats(
     size: stats.size,
     mtimeMs: stats.mtimeMs,
     kind: mediaKindForExtension(extension, sidecarExtensions),
+    ctimeMs: stats.ctimeMs,
     identity: identityFromStats(stats),
   };
 }
@@ -61,34 +64,46 @@ export async function assertRealFile(filePath: string): Promise<Stats> {
 export async function readDirectFiles(
   directory: string,
   sidecarExtensions: readonly string[] = DEFAULT_SIDECAR_EXTENSIONS,
+  signal?: AbortSignal,
+  onProgress?: (completed: number, total: number, currentPath?: string) => void,
 ): Promise<{ files: FileDescriptor[]; warnings: ScanWarning[] }> {
+  signal?.throwIfAborted();
   await assertRealDirectory(directory);
+  signal?.throwIfAborted();
   const entries = await fs.readdir(directory, { withFileTypes: true });
   const files: FileDescriptor[] = [];
   const warnings: ScanWarning[] = [];
+  onProgress?.(0, entries.length, directory);
 
-  await Promise.all(
-    entries.map(async (entry) => {
+  for (let start = 0; start < entries.length; start += FILE_STAT_BATCH_SIZE) {
+    signal?.throwIfAborted();
+    await Promise.all(entries.slice(start, start + FILE_STAT_BATCH_SIZE).map(async (entry) => {
       if (!entry.isFile()) {
         return;
       }
       const filePath = path.join(directory, entry.name);
       try {
         const stats = await fs.lstat(filePath);
+        signal?.throwIfAborted();
         if (stats.isFile() && !stats.isSymbolicLink()) {
           files.push(descriptorFromStats(filePath, stats, sidecarExtensions));
         }
       } catch (error) {
+        signal?.throwIfAborted();
         warnings.push({
           path: filePath,
           reason: error instanceof Error ? error.message : String(error),
         });
       }
-    }),
-  );
+    }));
+    onProgress?.(Math.min(start + FILE_STAT_BATCH_SIZE, entries.length), entries.length,
+      path.join(directory, entries[Math.min(start + FILE_STAT_BATCH_SIZE, entries.length) - 1].name));
+  }
 
+  signal?.throwIfAborted();
   files.sort((a, b) => naturalCollator.compare(a.name, b.name));
   warnings.sort((a, b) => naturalCollator.compare(a.path, b.path));
+  signal?.throwIfAborted();
   return { files, warnings };
 }
 
@@ -109,12 +124,8 @@ export function isDirectChild(parent: string, child: string): boolean {
 }
 
 export function isWithin(parent: string, child: string): boolean {
-  const resolvedParent = path.resolve(parent);
-  const resolvedChild = path.resolve(child);
-  return (
-    resolvedChild === resolvedParent ||
-    resolvedChild.startsWith(resolvedParent + path.sep)
-  );
+  const relative = path.relative(path.resolve(parent), path.resolve(child));
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
 export function identitiesEqual(left: FileIdentity, right: FileIdentity): boolean {
@@ -134,4 +145,3 @@ export async function canWriteDirectory(directory: string): Promise<boolean> {
     return false;
   }
 }
-

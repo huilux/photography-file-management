@@ -9,7 +9,8 @@ import type {
   FileDescriptor,
 } from '../../shared/contracts';
 import { DEFAULT_SIDECAR_EXTENSIONS, normalizeExtensionList } from '../../shared/media-formats';
-import { filesAreByteEqual, scanDuplicates } from './duplicates';
+import { scanDuplicates } from './duplicates';
+import { filesAreByteEqual } from './file-content';
 import {
   assertRealDirectory,
   assertRealFile,
@@ -18,8 +19,10 @@ import {
   isWithin,
   readDirectFiles,
 } from './filesystem';
+import type { CleanupContext } from './cleanup';
 import { FileOperationLock } from './file-operation-lock';
 import { matchSidecars, type SidecarOwnership } from './sidecars';
+import type { TaskReportStore } from './task-reports';
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -65,34 +68,53 @@ function checkedSidecars(file: DuplicateFile, ownership: SidecarOwnership): void
 }
 
 export class DuplicateService {
-  private active: { scanId: string; controller: AbortController } | null = null;
+  private active: { scanId: string; controller: AbortController; signal: AbortSignal; done: Promise<void> } | null = null;
   private prepared: { scanId: string; result: DuplicateScanResult; sidecarExtensions: string[] } | null = null;
   private trashing = false;
 
-  constructor(private readonly operationLock: FileOperationLock) {}
+  constructor(private readonly operationLock: FileOperationLock, private readonly reports?: TaskReportStore) {}
 
   async scan(
     request: DuplicateScanStartRequest,
     onProgress?: (progress: DuplicateScanProgress) => void,
+    signal?: AbortSignal,
   ): Promise<DuplicateScanResult> {
+    if (this.active?.signal.aborted) await this.active.done;
+    signal?.throwIfAborted();
     if (this.active || this.trashing) throw new Error('已有重复检查操作正在运行');
     const controller = new AbortController();
     this.prepared = null;
-    this.active = { scanId: request.scanId, controller };
+    const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+    let finished!: () => void;
+    const active = { scanId: request.scanId, controller, signal: combined, done: new Promise<void>(resolve => { finished = resolve; }) };
+    this.active = active;
     let lastProgressAt = 0;
     let lastStage: DuplicateScanProgress['stage'] | null = null;
+    let pendingProgress: Omit<DuplicateScanProgress, 'scanId'> | undefined;
+    let progressTimer: ReturnType<typeof setTimeout> | undefined;
+    const forward = (progress: Omit<DuplicateScanProgress, 'scanId'>) => {
+      clearTimeout(progressTimer); progressTimer = undefined; pendingProgress = undefined;
+      if (!onProgress || combined.aborted) return;
+      onProgress({ scanId: request.scanId, ...progress });
+      lastProgressAt = Date.now(); lastStage = progress.stage;
+    };
     try {
-      const result = await scanDuplicates(request, controller.signal, (progress) => {
-        if (!onProgress || controller.signal.aborted) return;
+      const result = await scanDuplicates(request, combined, (progress) => {
+        if (!onProgress || combined.aborted) return;
         const now = Date.now();
         if (progress.stage !== lastStage || now - lastProgressAt >= 100
           || progress.total !== null && progress.completed === progress.total) {
-          onProgress({ scanId: request.scanId, ...progress });
-          lastProgressAt = now;
-          lastStage = progress.stage;
+          forward(progress);
+        } else {
+          pendingProgress = progress;
+          progressTimer ??= setTimeout(() => {
+            const pending = pendingProgress;
+            if (!pending) return;
+            try { forward(pending); } catch (error) { controller.abort(error); }
+          }, Math.max(0, 100 - (now - lastProgressAt)));
         }
       });
-      controller.signal.throwIfAborted();
+      combined.throwIfAborted();
       this.prepared = {
         scanId: request.scanId,
         result,
@@ -100,27 +122,38 @@ export class DuplicateService {
       };
       return result;
     } finally {
-      if (this.active?.scanId === request.scanId) this.active = null;
+      clearTimeout(progressTimer); pendingProgress = undefined;
+      if (this.active === active) this.active = null;
+      finished();
     }
   }
 
   cancel(scanId: string): void {
     if (this.active?.scanId === scanId) this.active.controller.abort();
+    if (this.prepared?.scanId === scanId) this.prepared = null;
   }
+
+  invalidate(): void { this.prepared = null; this.active?.controller.abort(); }
 
   async trash(
     request: DuplicateTrashRequest,
     trashFile: (filePath: string) => Promise<void>,
+    task?: CleanupContext,
   ): Promise<DuplicateTrashResult> {
+    const startedAt = new Date().toISOString();
     const release = this.operationLock.acquire('duplicates');
     if (!release) throw new Error('已有文件操作正在执行，暂时不能清理重复文件');
     this.trashing = true;
     try {
+      await this.operationLock.assertWritesAllowed();
       const prepared = this.prepared;
       if (!prepared || prepared.scanId !== request.scanId) {
         throw new Error('扫描结果已失效，请重新扫描');
       }
       const selected = new Set(request.paths);
+      let completed = 0;
+      const report = (stage: 'checking' | 'comparing' | 'cleaning', currentPath?: string, bytesRead?: number, totalBytes?: number) => task?.report({ stage, completed, total: selected.size, currentPath, bytesRead, totalBytes });
+      report('checking', request.paths[0]);
       const filesByPath = new Map(prepared.result.groups.flatMap((group) =>
         group.files.map((file) => [file.path, file] as const)));
       if ([...selected].some((filePath) => !filesByPath.has(filePath))) {
@@ -137,8 +170,10 @@ export class DuplicateService {
       const sidecarOwnership = new Map<string, SidecarOwnership | Error>();
       const selectedDirectories = new Set([...selected].map((filePath) => path.dirname(filePath)));
       for (const directory of selectedDirectories) {
+        if (task?.signal.aborted) break;
+        report('checking', directory);
         try {
-          const scan = await readDirectFiles(directory, prepared.sidecarExtensions);
+          const scan = await readDirectFiles(directory, prepared.sidecarExtensions, task?.signal, () => report('checking', directory));
           if (scan.warnings.length > 0) throw new Error('目录读取不完整，请重新扫描');
           sidecarOwnership.set(directory, matchSidecars(scan.files, prepared.sidecarExtensions));
         } catch (error) {
@@ -150,10 +185,12 @@ export class DuplicateService {
       const trashedPaths: string[] = [];
       const trashedSidecarPaths: string[] = [];
       for (const group of prepared.result.groups) {
+        if (task?.signal.aborted) break;
         const candidates = group.files.filter((file) => selected.has(file.path));
         if (candidates.length === 0) continue;
         let retained: FileDescriptor | null = null;
         for (const file of group.files) {
+          if (task?.signal.aborted) break;
           if (selected.has(file.path)) continue;
           try {
             await assertUnchanged(prepared.result.root, file);
@@ -163,13 +200,16 @@ export class DuplicateService {
             // Another unselected copy may still provide a valid retained file.
           }
         }
+        if (task?.signal.aborted) break;
         if (!retained) {
+          completed += candidates.length;
           for (const file of candidates) {
             failures.push({ path: file.path, reason: '没有可验证的保留副本，请重新扫描' });
           }
           continue;
         }
         for (const file of candidates) {
+          if (task?.signal.aborted) break;
           try {
             const ownership = sidecarOwnership.get(path.dirname(file.path));
             if (!ownership || ownership instanceof Error) {
@@ -178,7 +218,9 @@ export class DuplicateService {
             checkedSidecars(file, ownership);
             await assertUnchanged(prepared.result.root, retained);
             await assertUnchanged(prepared.result.root, file);
-            if (!(await filesAreByteEqual(retained.path, file.path))) {
+            if (task?.signal.aborted) break;
+            report('comparing', file.path, 0, file.size * 2);
+            if (!(await filesAreByteEqual(retained, file, task?.signal, bytes => report('comparing', file.path, bytes, file.size * 2)))) {
               throw new Error('与保留文件的内容不一致，请重新扫描');
             }
             await assertUnchanged(prepared.result.root, retained);
@@ -186,6 +228,8 @@ export class DuplicateService {
             for (const sidecar of file.sidecars) {
               await assertUnchanged(prepared.result.root, sidecar);
             }
+            report('cleaning', file.path);
+            if (task?.signal.aborted) break;
             await trashFile(file.path);
             trashedPaths.push(file.path);
             for (const sidecar of file.sidecars) {
@@ -198,8 +242,10 @@ export class DuplicateService {
               }
             }
           } catch (error) {
+            if (task?.signal.aborted && error === task.signal.reason) break;
             failures.push({ path: file.path, reason: reasonOf(error) });
           }
+          completed += 1; report('cleaning', file.path);
         }
       }
 
@@ -213,8 +259,16 @@ export class DuplicateService {
             : [];
         }),
       };
-      this.prepared = { ...prepared, result };
-      return { trashedPaths, trashedSidecarPaths, failures, result };
+      if (this.prepared === prepared) this.prepared = { ...prepared, result };
+      const outcome = { trashedPaths, trashedSidecarPaths, failures, result, ...(task?.signal.aborted ? { stopped: true } : {}) };
+      if (!this.reports) return outcome;
+      const planned = [...selected].flatMap(source => {
+        const file = filesByPath.get(source)!;
+        return [{ source, size: file.size, role: 'subject' as const },
+          ...file.sidecars.map(sidecar => ({ source: sidecar.path, size: sidecar.size, role: 'sidecar' as const }))];
+      });
+      return { ...outcome, ...await this.reports.recordCleanup('duplicate-cleanup', prepared.result.root, prepared.result.root, 'trash', planned,
+        { removedPaths: [...trashedPaths, ...trashedSidecarPaths], failures, stopped: outcome.stopped }, startedAt) };
     } finally {
       this.trashing = false;
       release();

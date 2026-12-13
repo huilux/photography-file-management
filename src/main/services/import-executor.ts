@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import type { Stats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
@@ -13,6 +13,7 @@ import type {
   ImportProgress,
   ImportRecoveryResult,
   ImportRecoverySummary,
+  RecoveryProgress,
 } from '../../shared/contracts';
 import type { FileOperationLock } from './file-operation-lock';
 import { identitiesEqual, identityFromStats, isWithin } from './filesystem';
@@ -221,6 +222,33 @@ function uniquePaths(paths: readonly string[]): string[] {
   return [...new Set(paths)];
 }
 
+async function hashHandle(
+  handle: FileHandle,
+  size: number,
+  shouldStop: () => boolean,
+  onBytes: (bytes: number) => void,
+): Promise<string> {
+  const hash = createHash('sha256');
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  let position = 0;
+  while (position < size) {
+    if (shouldStop()) throw new ImportStoppedError();
+    const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, size - position), position);
+    if (!bytesRead) throw new Error('完整校验期间文件提前结束');
+    hash.update(buffer.subarray(0, bytesRead));
+    position += bytesRead;
+    onBytes(bytesRead);
+  }
+  if (shouldStop()) throw new ImportStoppedError();
+  return hash.digest('hex');
+}
+
+function sameObservation(current: Stats, expected: Stats): boolean {
+  return current.isFile() && !current.isSymbolicLink()
+    && identitiesEqual(identityFromStats(current), identityFromStats(expected))
+    && current.ctimeMs === expected.ctimeMs;
+}
+
 export class ImportExecutor {
   private running = false;
   private stopRequested = false;
@@ -313,6 +341,8 @@ export class ImportExecutor {
       issues,
       message,
       destinationRoot: plan.destinationRoot,
+      verification: plan.verification ?? 'size',
+      verified: 0,
     };
   }
 
@@ -337,15 +367,19 @@ export class ImportExecutor {
     let handle: FileHandle | null = null;
     let sourceHandle: FileHandle | null = null;
     let completedBytes = 0;
+    let verifiedBytes = 0;
+    let verificationInProgress = false;
+    let currentEntryId: string | undefined;
 
     try {
-      this.emit(this.progress(
-        'validating',
-        0,
-        copyEntries.length,
-        0,
-        plan.summary.copyBytes,
-      ));
+      try { await this.operationLock.assertWritesAllowed(); } catch (error) {
+        return this.blocked(plan, [this.issue('changed-since-plan', error instanceof Error ? error.message : String(error))], '请先处理未完成的恢复状态');
+      }
+      if (this.stopRequested) throw new ImportStoppedError();
+      this.emit({
+        ...this.progress('validating', 0, copyEntries.length, 0, plan.summary.copyBytes),
+        scope: { sourceRoot: plan.sourceRoot, destinationRoot: plan.destinationRoot },
+      });
       const existingRecovery = await this.recoveryStore.getSummary();
       if (existingRecovery.required) {
         return this.blocked(plan, [
@@ -362,11 +396,13 @@ export class ImportExecutor {
         ...await validateImportPlan(plan),
       ];
       if (validationIssues.length > 0) return this.blocked(plan, validationIssues);
+      if (this.stopRequested) throw new ImportStoppedError();
 
       const sourceRoot = await recordDirectory(plan.sourceRoot);
       const sourceDirectories = new Map<string, FileIdentity>();
       const destinationDirectories = new Map<string, FileIdentity>();
       for (const entry of copyEntries) {
+        if (this.stopRequested) throw new ImportStoppedError();
         for (const [directory, identity] of await captureExistingDirectories(
           plan.sourceRoot,
           path.dirname(entry.source),
@@ -378,6 +414,7 @@ export class ImportExecutor {
           false,
         )) destinationDirectories.set(directory, identity);
       }
+      if (this.stopRequested) throw new ImportStoppedError();
       recoveryState = await this.recoveryStore.startState(plan);
       checkpoint = recoveryState.checkpoint;
       const destinationRoot = recoveryState.destinationRoot;
@@ -426,6 +463,7 @@ export class ImportExecutor {
       );
       for (const [copyIndex, entry] of copyEntries.entries()) {
         if (this.stopRequested) throw new ImportStoppedError();
+        currentEntryId = entry.id;
         progressEntry = entry;
         progressIndex = copyIndex;
         this.emit(this.progress(
@@ -461,7 +499,7 @@ export class ImportExecutor {
         }
         sourceHandle = await fs.open(
           entry.source,
-          constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
         );
         const sourceStats = await sourceHandle.stat();
         if (!sourceStats.isFile()
@@ -501,8 +539,6 @@ export class ImportExecutor {
           () => this.stopRequested,
         );
         if (this.stopRequested) throw new ImportStoppedError();
-        await sourceHandle.close();
-        sourceHandle = null;
         await handle.utimes(new Date(), new Date(entry.identity.mtimeMs));
         await this.dependencies.syncFile(handle, temporaryPath);
         const written = await handle.stat();
@@ -511,6 +547,37 @@ export class ImportExecutor {
         if (!written.isFile() || written.isSymbolicLink() || written.size !== entry.identity.size) {
           throw new Error('复制后文件大小不一致');
         }
+        if (plan.verification === 'sha256') {
+          verificationInProgress = true;
+          const emitVerification = () => this.emit({
+            ...this.progress('verifying', copyIndex, copyEntries.length,
+              completedBytes + copiedBytes, plan.summary.copyBytes, entry.relativePath),
+            verifiedBytes,
+            totalVerificationBytes: plan.summary.copyBytes * 2,
+          });
+          emitVerification();
+          const verifiedProgress = createProgressThrottler(100, this.dependencies.nowMs, () => emitVerification());
+          const onBytes = (bytes: number) => { verifiedBytes += bytes; verifiedProgress(verifiedBytes); };
+          if (!sameObservation(await sourceHandle.stat(), sourceStats)) throw new Error('完整校验前来源文件已变化');
+          const sourceHash = await hashHandle(sourceHandle, entry.identity.size, () => this.stopRequested, onBytes);
+          const targetHandle = await fs.open(temporaryPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+          try {
+            if (!sameObservation(await targetHandle.stat(), written)) throw new Error('完整校验前副本已变化');
+            const targetHash = await hashHandle(targetHandle, entry.identity.size, () => this.stopRequested, onBytes);
+            if (!sameObservation(await targetHandle.stat(), written)
+              || !sameObservation(await fs.lstat(temporaryPath), written)) throw new Error('完整校验期间副本已变化');
+            if (sourceHash !== targetHash) throw new Error('SHA-256 完整校验失败：来源与副本内容不一致');
+          } finally { await targetHandle.close(); }
+          if (!sameObservation(await sourceHandle.stat(), sourceStats)
+            || !sameObservation(await fs.lstat(entry.source), sourceStats)
+            || !await verifyDirectoryChain(sourceRoot, path.dirname(entry.source), sourceDirectories)) {
+            throw new Error('完整校验期间来源文件已变化');
+          }
+          emitVerification();
+          verificationInProgress = false;
+        }
+        await sourceHandle.close();
+        sourceHandle = null;
         if (!await verifyDirectoryChain(
           destinationRoot,
           path.dirname(entry.target),
@@ -518,6 +585,8 @@ export class ImportExecutor {
         ) || !await targetIsAbsent(entry.target)) {
           throw new Error(`发布前目标状态已变化：${entry.target}`);
         }
+        if (!sameObservation(await fs.lstat(temporaryPath), written)) throw new Error('发布前副本已变化');
+        if (this.stopRequested) throw new ImportStoppedError();
         await this.dependencies.link(temporaryPath, entry.target);
         await this.dependencies.syncDirectory(path.dirname(entry.target));
         checkpoint.completedCopyCount = copyIndex + 1;
@@ -527,6 +596,7 @@ export class ImportExecutor {
         checkpoint.current = null;
         await this.recoveryStore.writeCheckpoint(checkpoint);
         completedBytes += copiedBytes;
+        currentEntryId = undefined;
       }
 
       await this.recoveryStore.clear();
@@ -545,6 +615,8 @@ export class ImportExecutor {
         issues: [],
         message: '素材复制完成',
         destinationRoot: plan.destinationRoot,
+        verification: plan.verification ?? 'size',
+        verified: plan.verification === 'sha256' ? copyEntries.length : 0,
       };
     } catch (error) {
       await sourceHandle?.close().catch(() => undefined);
@@ -591,7 +663,7 @@ export class ImportExecutor {
           await this.recoveryStore.writeCheckpoint(checkpoint).catch(() => undefined);
         }
       }
-      const code = (error as NodeJS.ErrnoException).code === 'ENOSPC'
+      const code = verificationInProgress ? 'verification-failed' : (error as NodeJS.ErrnoException).code === 'ENOSPC'
         ? 'insufficient-space'
         : 'unwritable-target';
       const issues = stopped ? [] : [
@@ -615,6 +687,9 @@ export class ImportExecutor {
             ? '素材复制失败；已完成文件保留，当前半成品已清理'
             : '素材复制失败，部分文件状态需要人工检查',
         destinationRoot: plan.destinationRoot,
+        verification: plan.verification ?? 'size',
+        verified: plan.verification === 'sha256' ? checkpoint?.completedCopyCount ?? 0 : 0,
+        currentEntryId,
       };
     } finally {
       this.running = false;
@@ -628,12 +703,14 @@ export class ImportExecutor {
     return this.recoveryStore.getSummary();
   }
 
-  async recover(): Promise<ImportRecoveryResult> {
+  async recover(onProgress?: (progress: RecoveryProgress) => void): Promise<ImportRecoveryResult> {
     if (this.running) throw new Error('素材复制正在执行，不能清理恢复状态');
     const releaseOperationLock = this.operationLock.acquire('import');
     if (!releaseOperationLock) throw new Error('已有文件操作正在执行');
     this.running = true;
     try {
+      onProgress?.({ operation: 'recovery', phase: 'checking', completed: 0, total: null });
+      await this.operationLock.assertWritesAllowed('import');
       let state: ImportRecoveryState | null;
       try {
         state = await this.recoveryStore.load();
@@ -652,7 +729,7 @@ export class ImportExecutor {
           summary: { required: false },
         };
       }
-      const attentionPaths = await this.cleanupState(state);
+      const attentionPaths = await this.cleanupState(state, false, onProgress);
       if (attentionPaths.length > 0) {
         state.checkpoint.phase = 'needs-attention';
         const materialAndRecordPaths = [...attentionPaths];
@@ -681,6 +758,7 @@ export class ImportExecutor {
         };
       }
       try {
+        onProgress?.({ operation: 'recovery', phase: 'finalizing', completed: 0, total: null });
         await this.recoveryStore.clear();
       } catch {
         return {
@@ -718,6 +796,7 @@ export class ImportExecutor {
     const releaseOperationLock = this.operationLock.acquire('import');
     if (!releaseOperationLock) throw new Error('已有文件操作正在执行');
     try {
+      await this.operationLock.assertWritesAllowed('import');
       await this.recoveryStore.clear();
     } finally {
       releaseOperationLock();
@@ -819,11 +898,19 @@ export class ImportExecutor {
   private async cleanupState(
     state: ImportRecoveryState,
     activeExecution = false,
+    onProgress?: (progress: RecoveryProgress) => void,
   ): Promise<string[]> {
     const attentionPaths = this.validateRecoveryState(state);
     if (attentionPaths.length > 0) return attentionPaths;
     const { checkpoint, plan } = state;
     const copyEntries = plan.entries.filter((entry) => entry.action === 'copy');
+    const totalChecks = state.createdFolders.length + checkpoint.completedCopyCount + (checkpoint.current ? 1 : 0);
+    onProgress?.({
+      operation: 'recovery', phase: 'checking', completed: 0, total: totalChecks,
+      scope: { sourceRoot: checkpoint.sourceRoot, destinationRoot: checkpoint.destinationRoot },
+    });
+    let checked = 0;
+    const checking = (currentPath: string) => onProgress?.({ operation: 'recovery', phase: 'checking', completed: checked++, total: totalChecks, currentPath });
     const directoryIdentities = new Map(
       state.createdFolders.map((folder) => [path.resolve(folder.path), folder.identity]),
     );
@@ -835,6 +922,7 @@ export class ImportExecutor {
 
     // Validate every owned directory and every completed target before the first mutation.
     for (const folder of state.createdFolders) {
+      checking(folder.path);
       const stats = await lstatIfPresent(folder.path).catch(() => null);
       if (!stats) continue;
       if (stats.isSymbolicLink() || !stats.isDirectory()
@@ -847,6 +935,7 @@ export class ImportExecutor {
     }
     for (let copyIndex = 0; copyIndex < checkpoint.completedCopyCount; copyIndex += 1) {
       const entry = copyEntries[copyIndex];
+      checking(entry?.target ?? this.recoveryStore.checkpointPath);
       if (!entry || !await this.validatePlannedTarget(state, entry, directoryIdentities)) {
         attentionPaths.push(entry?.target ?? this.recoveryStore.checkpointPath);
       }
@@ -856,6 +945,7 @@ export class ImportExecutor {
     let temporaryStats: Stats | null = null;
     let targetStats: Stats | null = null;
     if (current) {
+      checking(current.temporaryPath);
       try {
         [temporaryStats, targetStats] = await Promise.all([
           lstatIfPresent(current.temporaryPath),
@@ -895,9 +985,11 @@ export class ImportExecutor {
         attentionPaths.push(current.target);
       }
     }
+    onProgress?.({ operation: 'recovery', phase: 'checking', completed: totalChecks, total: totalChecks });
     if (attentionPaths.length > 0) return uniquePaths(attentionPaths);
 
     if (current) {
+      onProgress?.({ operation: 'recovery', phase: 'cleaning', completed: 0, total: 1, currentPath: current.temporaryPath });
       if (temporaryStats && targetStats) {
         if (!sameInode(temporaryStats, targetStats)) {
           if (!current.temporaryIdentity || !await this.unlinkRecordedTemporary(
@@ -930,7 +1022,8 @@ export class ImportExecutor {
       await this.recoveryStore.writeCheckpoint(checkpoint).catch(() => undefined);
     }
 
-    for (const folder of [...state.createdFolders].reverse()) {
+    for (const [index, folder] of [...state.createdFolders].reverse().entries()) {
+      onProgress?.({ operation: 'recovery', phase: 'cleaning', completed: index, total: state.createdFolders.length, currentPath: folder.path });
       const stats = await lstatIfPresent(folder.path).catch(() => null);
       if (!stats) continue;
       if (stats.isSymbolicLink() || !stats.isDirectory()
@@ -953,6 +1046,7 @@ export class ImportExecutor {
         }
       }
     }
+    onProgress?.({ operation: 'recovery', phase: 'cleaning', completed: state.createdFolders.length, total: state.createdFolders.length });
     return uniquePaths(attentionPaths);
   }
 }

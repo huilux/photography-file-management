@@ -1,13 +1,12 @@
-import { ChevronLeft, ChevronRight, File, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { FileDescriptor } from '../../shared/contracts';
-import { formatBytes, formatDate } from '../lib/format';
+import { canTabTo, isolateDialog } from '../lib/modal-focus';
+import { useEffect, useRef, type ReactNode } from 'react';
+import type { FileDescriptor, MediaMetadata } from '../../shared/contracts';
 import { SingleFilePreview } from './SingleFilePreview';
-import { OpenWithDialog } from './OpenWithDialog';
-import { PreviewFileActions } from './PreviewFileActions';
-import { IconButton, Notice } from './Ui';
+import { modifiedShortcut, ownsPreviewKeys, previewCloseKey } from '../lib/preview-shortcuts';
+import { useKeyboardMode, useNavigationKey, useTrashKey } from '../lib/keyboard-mode';
+import { isTopViewer } from './ViewerDialog';
 
-/** The single-file preview shell shared by import, browsing, and duplicate results. */
+/** The single-file preview shell shared by import, browsing, classification, and duplicate results. */
 export function FilePreviewDialog({
   file,
   index,
@@ -18,6 +17,9 @@ export function FilePreviewDialog({
   details,
   toolbarAction,
   footer,
+  onMetadataRead,
+  onRequestTrash,
+  suspended = false,
 }: {
   file: FileDescriptor;
   index: number;
@@ -28,119 +30,84 @@ export function FilePreviewDialog({
   details?: ReactNode;
   toolbarAction?: ReactNode;
   footer?: ReactNode;
+  onMetadataRead?: (metadata: MediaMetadata) => void;
+  onRequestTrash?: () => void;
+  suspended?: boolean;
 }) {
+  const keyboardMode = useKeyboardMode();
+  const navigationKey = useNavigationKey();
+  const trashKey = useTrashKey(Boolean(onRequestTrash) && !suspended);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const navigationFocus = useRef<string | undefined>(undefined);
   const openerRef = useRef<HTMLElement | null>(
     document.activeElement instanceof HTMLElement ? document.activeElement : null,
   );
-  const [chooseApplication, setChooseApplication] = useState(false);
-  const [openError, setOpenError] = useState('');
-  const canPreview = ['image', 'raw', 'video'].includes(file.kind);
-
-  useEffect(() => {
-    setChooseApplication(false);
-    setOpenError('');
-  }, [file.path]);
+  const focusBoundary = (last: boolean) => {
+    const controls = [...(dialogRef.current?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, video[controls], [tabindex]:not([tabindex="-1"]):not([data-preview-focus-guard])',
+    ) ?? [])].filter(canTabTo);
+    (last ? controls.at(-1) : controls[0])?.focus();
+  };
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (document.querySelector('.open-with-overlay')) return;
-      if (event.key === 'Escape') onClose();
-      if (event.key === 'ArrowLeft') onMove(-1);
-      if (event.key === 'ArrowRight') onMove(1);
-      if (event.key === 'Tab' && dialogRef.current) {
-        const controls = [...dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex="-1"])',
-        )];
-        if (controls.length === 0) return;
-        const current = controls.indexOf(document.activeElement as HTMLElement);
-        const next = event.shiftKey
-          ? current <= 0 ? controls.length - 1 : current - 1
-          : current < 0 || current === controls.length - 1 ? 0 : current + 1;
-        event.preventDefault();
-        controls[next].focus();
+      if (!isTopViewer(dialogRef.current)) return;
+      if (trashKey(event, Boolean(dialogRef.current?.querySelector('[data-frame-pending]')))) {
+        onRequestTrash?.();
+        return;
+      }
+      const blocked = modifiedShortcut(event);
+      const key = navigationKey(event);
+      if (blocked) return;
+      if (previewCloseKey(event, keyboardMode) && !document.fullscreenElement) { event.preventDefault(); onClose(); return; }
+      if (!ownsPreviewKeys(event.target)) {
+        if (key === 'ArrowLeft' || (keyboardMode === 'vim' && key === 'ArrowUp')) { event.preventDefault(); onMove(-1); }
+        if (key === 'ArrowRight' || (keyboardMode === 'vim' && key === 'ArrowDown')) { event.preventDefault(); onMove(1); }
+        if (keyboardMode === 'vim' && key === 'Home') { event.preventDefault(); onMove(-index); }
+        if (keyboardMode === 'vim' && key === 'End') { event.preventDefault(); onMove(total - 1 - index); }
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose, onMove]);
+  }, [onClose, onMove, index, total, keyboardMode, navigationKey, trashKey, onRequestTrash]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    const background: Array<{ element: HTMLElement; inert: boolean; ariaHidden: string | null }> = [];
-    let branch: HTMLElement = dialog;
-    while (branch.parentElement) {
-      const parent = branch.parentElement;
-      for (const sibling of parent.children) {
-        if (sibling === branch || !(sibling instanceof HTMLElement)) continue;
-        background.push({
-          element: sibling,
-          inert: sibling.inert === true,
-          ariaHidden: sibling.getAttribute('aria-hidden'),
-        });
-        sibling.inert = true;
-        sibling.setAttribute('aria-hidden', 'true');
-      }
-      if (parent === document.body) break;
-      branch = parent;
-    }
     dialog.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')?.focus();
+    const restoreBackground = isolateDialog(dialog);
     return () => {
-      for (const item of background) {
-        item.element.inert = item.inert;
-        if (item.ariaHidden === null) item.element.removeAttribute('aria-hidden');
-        else item.element.setAttribute('aria-hidden', item.ariaHidden);
-      }
-      if (openerRef.current?.isConnected) openerRef.current.focus();
+      restoreBackground();
+      if (openerRef.current?.isConnected) openerRef.current.focus({ preventScroll: true });
     };
   }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (dialog && !dialog.contains(document.activeElement)) {
-      dialog.querySelector<HTMLButtonElement>('[aria-label="关闭快速预览"]')?.focus();
-    }
+    if (!dialog || !isTopViewer(dialog)) return;
+    if (dialog.contains(document.activeElement) && !document.activeElement?.closest(':disabled, [inert]')) return;
+    // At an endpoint the focused arrow becomes disabled. Move to the position.
+    const direction = navigationFocus.current;
+    const target = direction
+      ? dialog.querySelector<HTMLElement>(`[data-preview-step="${direction}"]:enabled`)
+        ?? dialog.querySelector<HTMLElement>('.file-preview__position')
+      : dialog.querySelector<HTMLElement>('[aria-label="关闭快速预览"]');
+    target?.focus();
   }, [file.path]);
 
-  const navigation = <div className="file-preview__navigation" aria-label="切换预览文件">
-    <IconButton label="上一项" title="上一项（←）" disabled={index === 0} onClick={() => onMove(-1)}>
-      <ChevronLeft size={19} />
-    </IconButton>
-    <span className="file-preview__position" aria-live="polite">{index + 1} / {total}</span>
-    <IconButton label="下一项" title="下一项（→）" disabled={index === total - 1} onClick={() => onMove(1)}>
-      <ChevronRight size={19} />
-    </IconButton>
-  </div>;
-  const prefix = displayPath.endsWith(file.name)
-    ? displayPath.slice(0, -file.name.length)
-    : '';
-  const identity = <div className="file-preview__identity" title={displayPath}>
-    <code>{prefix ? <span>{prefix}</span> : null}<strong>{file.name}</strong></code>
-    <span className="file-preview__stat">{formatBytes(file.size)}</span>
-    {details}
-    <span className="file-preview__stat">{formatDate(file.mtimeMs)}</span>
-  </div>;
+  const trashTitle = keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）';
+  const closeTitle = keyboardMode === 'vim' ? '关闭预览（q / Esc）' : '关闭预览（Esc）';
 
-  return <div ref={dialogRef} className={`file-preview-dialog ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览">
+  return <div ref={dialogRef} className={`file-preview-dialog file-preview-dialog--unified ${footer ? 'has-footer' : ''}`} role="dialog" aria-modal="true" aria-label="快速预览"
+    onFocusCapture={event => { navigationFocus.current = event.target.dataset.previewStep; }}>
+    <span tabIndex={0} data-preview-focus-guard="start" onFocus={() => focusBoundary(true)} />
     <div className="file-preview-dialog__body">
-      {canPreview ? (
-        <SingleFilePreview key={file.path} file={file} compact toolbarInfo={<>{navigation}{identity}{toolbarAction}</>} onClose={onClose} />
-      ) : (
-        <div className="file-preview__generic-layout">
-          <header className="file-preview__generic-bar">
-            {navigation}{identity}{toolbarAction}
-            <PreviewFileActions path={file.path} onError={setOpenError} onChooseApplication={() => setChooseApplication(true)} />
-            <IconButton label="关闭快速预览" onClick={onClose}><X size={19} /></IconButton>
-          </header>
-          <div className="file-preview__paper is-generic"><div className="file-preview__generic">
-            <File size={68} strokeWidth={1.2} /><strong>{file.extension || '无后缀'}</strong><span>此格式使用通用文件预览</span>
-          </div></div>
-          {openError ? <div className="preview-open-error" role="alert"><Notice tone="danger">{openError}</Notice></div> : null}
-          {chooseApplication ? <OpenWithDialog path={file.path} onClose={() => setChooseApplication(false)} /> : null}
-        </div>
-      )}
+      <SingleFilePreview file={file} compact suspended={suspended}
+        position={{ index, total, move: onMove, displayPath, details }}
+        headerActions={toolbarAction} onRequestTrash={onRequestTrash} trashTitle={trashTitle}
+        onClose={onClose} closeTitle={closeTitle} onMetadataRead={onMetadataRead} />
     </div>
     {footer}
+    <span tabIndex={0} data-preview-focus-guard="end" onFocus={() => focusBoundary(false)} />
   </div>;
 }

@@ -1,18 +1,22 @@
+import { FolderWorkbench } from '../components/entry/FolderWorkbench';
+import { TaskReportAction } from '../components/TaskReportDialog';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowDownAZ,
   ArrowDownWideNarrow,
   Check,
-  CircleAlert,
+  ChevronDown,
+  ChevronUp,
+  ArrowLeft,
+  ArrowRight,
+  Minus,
   Columns2,
-  Copy,
   Link2,
-  Maximize2,
   PanelRightOpen,
   RefreshCw,
   Search,
   Trash2,
-  X,
 } from 'lucide-react';
 import {
   memo,
@@ -28,17 +32,29 @@ import {
 import type {
   AppPreferences,
   FileDescriptor,
-  MediaMetadata,
   ReconcileDeleteRequest,
+  ReconcileDeleteResult,
   ReconcileResult,
   ReconcileRow,
   ReconcileStatus,
 } from '../../shared/contracts';
 import { Thumbnail } from '../components/Thumbnail';
+import { ConfirmationHeading, ConfirmationHint, ConfirmationModal } from '../components/ConfirmationModal';
 import { MetadataInspector } from '../components/MetadataInspector';
+import { ViewerDialog } from '../components/ViewerDialog';
+import { useFileMetadata } from '../lib/use-file-metadata';
+import { fileReadKey } from '../lib/metadata-file-info';
+import { modifiedShortcut, ownsPreviewKeys } from '../lib/preview-shortcuts';
 import { PreviewPanel, initialCompareView, type CompareView } from '../components/PreviewPanel';
+import { PathDetails } from '../components/PathDetails';
 import { DirectoryExtensions } from '../components/DirectoryExtensions';
-import { Button, EmptyState, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
+import { CleanupStatus } from '../components/CleanupStatus';
+import { useCleanupTask } from '../lib/useCleanupTask';
+import { useFindField } from '../components/FileLocator';
+import { PaginatedList } from '../components/PaginatedList';
+import { PreparationStatus } from '../components/PreparationStatus';
+import { usePreparationTask } from '../lib/usePreparationTask';
+import { Button, IconButton, Notice, PathPicker, Spinner } from '../components/Ui';
 import {
   errorMessage,
   formatBytes,
@@ -52,8 +68,8 @@ const statusCopy: Record<
   { label: string; short: string; icon: typeof Check }
 > = {
   matched: { label: '已配对', short: '相同主体', icon: Check },
-  'only-a': { label: '仅 A 存在', short: 'B 缺少对应文件', icon: CircleAlert },
-  'only-b': { label: '仅 B 存在', short: 'A 缺少对应文件', icon: CircleAlert },
+  'only-a': { label: '仅 A 存在', short: 'B 缺少对应文件', icon: ArrowLeft },
+  'only-b': { label: '仅 B 存在', short: 'A 缺少对应文件', icon: ArrowRight },
   conflict: { label: '命名冲突', short: '同侧有多个同名主体', icon: AlertTriangle },
 };
 
@@ -74,13 +90,11 @@ function FileCell({
   onToggleFile: (filePath: string) => void;
   deleteDisabled: boolean;
 }) {
-  const isMissing =
-    files.length === 0 && (status === 'only-a' || status === 'only-b');
-  if (isMissing) {
+  if (!files.length) {
     return (
       <div className="diff-file diff-file--missing">
         <div className="diff-file__missing-mark">
-          <X size={22} />
+          <Minus size={16} />
         </div>
         <div>
           <strong>缺少对应文件</strong>
@@ -109,24 +123,27 @@ function FileCell({
           className="diff-file"
           disabled={deleteDisabled}
           aria-pressed={status !== 'matched' ? checkedPaths.has(file.path) : undefined}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+            event.preventDefault();
+            if (!event.repeat) onOpen(file.path);
+          }}
           onClick={() => {
             if (status !== 'matched') onToggleFile(file.path);
           }}
           onDoubleClick={() => onOpen(file.path)}
-          title={status === 'matched' ? '双击进入大图对比' : '单击勾选或取消，双击进入大图对比'}
+          title={status === 'matched' ? '双击或按 Enter 进入大图对比' : '单击或按空格勾选，双击或按 Enter 进入大图对比'}
         >
           <div className="diff-file__thumb">
-            <Thumbnail path={file.path} kind={file.kind} size={420} alt={file.name} lazy />
-            <span className={`format-stamp format-stamp--${file.kind}`}>
-              {file.extension || 'FILE'}
-            </span>
+            <Thumbnail path={file.path} kind={file.kind} identity={file.identity} ctimeMs={file.ctimeMs} size={420} alt={file.name} lazy />
           </div>
           <div className="diff-file__meta">
-            <strong title={file.name}>{file.name}</strong>
+            <strong className="end-ellipsis" title={file.name}><bdi dir="ltr">{file.name}</bdi></strong>
             <span>
+              <span className={`format-stamp format-stamp--${file.kind}`}>{file.extension || 'FILE'}</span>
               {formatBytes(file.size)}
               <i aria-hidden="true">·</i>
-              {formatDate(file.mtimeMs)}
+              <time>{formatDate(file.mtimeMs)}</time>
             </span>
           </div>
         </button>
@@ -167,21 +184,21 @@ const DiffRow = memo(function DiffRow({
     (side) => (side === 'A' ? row.filesA.length : row.filesB.length) > 0,
   );
   return (
-    <article
+    <div
       className={`diff-row diff-row--${row.status} ${selected ? 'is-selected' : ''}`}
       role="listitem"
       aria-posinset={position}
       aria-setsize={totalRows}
       onClick={() => onSelect(row.key)}
       onKeyDown={(event) => {
-        if (event.key === 'Enter' && event.target === event.currentTarget) onOpen(row);
+        if (event.key === 'Enter' && !event.nativeEvent.isComposing && !event.repeat && event.target === event.currentTarget) onOpen(row);
       }}
       tabIndex={0}
       aria-label={`${row.displayStem}：${copy.label}`}
     >
       <FileCell files={row.filesA} side="A" status={row.status} onOpen={(filePath) => onOpen(row, filePath)} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
       <div className="diff-track">
-        <span className="diff-track__stem">{row.displayStem}</span>
+        <span className="diff-track__stem end-ellipsis" title={row.displayStem}><bdi dir="ltr">{row.displayStem}</bdi></span>
         <span className="diff-track__badge">
           <StatusIcon size={14} />
           {copy.label}
@@ -193,13 +210,14 @@ const DiffRow = memo(function DiffRow({
                 key={side}
                 className="diff-track__delete"
                 disabled={deleteDisabled}
-                title={`选择删除目录 ${side} 文件的方式`}
+                aria-description={`仅本行，涉及 ${(side === 'A' ? row.filesA : row.filesB).length} 个文件，需确认方式`}
+                title={`仅本行 · 选择删除目录 ${side} 文件的方式`}
                 onClick={(event) => {
                   event.stopPropagation();
                   onDeleteSide(row, side);
                 }}
               >
-                <Trash2 size={12} />
+                <Trash2 size={16} />
                 删除 {side} 侧
               </button>
             ))}
@@ -207,7 +225,7 @@ const DiffRow = memo(function DiffRow({
         ) : null}
       </div>
       <FileCell files={row.filesB} side="B" status={row.status} onOpen={(filePath) => onOpen(row, filePath)} checkedPaths={checkedPaths} onToggleFile={onToggleFile} deleteDisabled={deleteDisabled} />
-    </article>
+    </div>
   );
 }, (previous, next) => {
   if (
@@ -224,12 +242,10 @@ const DiffRow = memo(function DiffRow({
 
 const VIRTUAL_LIST_FALLBACK_HEIGHT = 640;
 
-function estimatedDiffRowHeight(row: ReconcileRow, narrow: boolean): number {
-  const sideHeight = (count: number) => count > 0
-    ? count * 118 + Math.max(0, count - 1) * 4 + 16
-    : row.status === 'only-a' || row.status === 'only-b' ? 134 : 16;
-  if (narrow) return 112 + sideHeight(row.filesA.length) + sideHeight(row.filesB.length);
-  return Math.max(136, sideHeight(row.filesA.length), sideHeight(row.filesB.length));
+// One 76px file line per candidate plus the outer separator and vertical padding.
+// ResizeObserver replaces the estimate when a name, conflict or font changes the line.
+function estimatedDiffRowHeight(row: ReconcileRow): number {
+  return 12 + Math.max(1, row.filesA.length, row.filesB.length) * 76;
 }
 
 function rowAtOffset(offsets: number[], target: number): number {
@@ -274,6 +290,7 @@ function VirtualReconcileRows({
   deleteDisabled,
   checkedPaths,
   onToggleFile,
+  emptyContent,
 }: {
   rows: ReconcileRow[];
   resetKey: string;
@@ -284,6 +301,7 @@ function VirtualReconcileRows({
   deleteDisabled: boolean;
   checkedPaths: ReadonlySet<string>;
   onToggleFile: (filePath: string) => void;
+  emptyContent: React.ReactNode;
 }) {
   const listRef = useRef<HTMLDivElement | null>(null);
   const measuredHeights = useRef(new Map<string, number>());
@@ -291,7 +309,6 @@ function VirtualReconcileRows({
   const [heightVersion, setHeightVersion] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(VIRTUAL_LIST_FALLBACK_HEIGHT);
   const [scrollTop, setScrollTop] = useState(0);
-  const [narrow, setNarrow] = useState(() => window.innerWidth <= 720);
   const recordHeight = useCallback((key: string, height: number) => {
     const rounded = Math.ceil(height);
     if (rounded <= 0 || measuredHeights.current.get(key) === rounded) return;
@@ -310,7 +327,6 @@ function VirtualReconcileRows({
       }
       if (width > 0) lastWidth.current = width;
       setViewportHeight(element.clientHeight || VIRTUAL_LIST_FALLBACK_HEIGHT);
-      setNarrow(window.innerWidth <= 720);
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
@@ -331,10 +347,10 @@ function VirtualReconcileRows({
     const next = new Array<number>(rows.length + 1);
     next[0] = 0;
     for (let index = 0; index < rows.length; index += 1) {
-      next[index + 1] = next[index] + (measuredHeights.current.get(rows[index].key) ?? estimatedDiffRowHeight(rows[index], narrow));
+      next[index + 1] = next[index] + (measuredHeights.current.get(rows[index].key) ?? estimatedDiffRowHeight(rows[index]));
     }
     return next;
-  }, [rows, narrow, heightVersion]);
+  }, [rows, heightVersion]);
   const totalHeight = offsets[rows.length];
   const clampedTop = Math.min(scrollTop, Math.max(0, totalHeight - viewportHeight));
   const overscan = Math.max(400, viewportHeight);
@@ -349,9 +365,9 @@ function VirtualReconcileRows({
     }
   }, [totalHeight, viewportHeight]);
 
-  return <div className="diff-list" ref={listRef} role={rows.length ? 'list' : undefined} aria-label="目录对账结果"
+  return <div className="diff-list" ref={listRef} role={rows.length ? 'list' : 'region'} aria-label="目录对账结果"
     onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}>
-    {rows.length === 0 ? <div className="inline-empty"><Search size={20} />当前筛选下没有素材项</div> :
+    {rows.length === 0 ? <div className="inline-empty">{emptyContent}</div> :
       <div className="diff-list__spacer" style={{ height: totalHeight }}>
         {rows.slice(first, last).map((row, offset) => {
           const index = first + offset;
@@ -375,8 +391,8 @@ function ComparePreview({
 }) {
   const fileA = row.filesA.find((file) => file.path === initialPath) ?? row.filesA[0];
   const fileB = row.filesB.find((file) => file.path === initialPath) ?? row.filesB[0];
-  const [metadataA, setMetadataA] = useState<MediaMetadata | null>(null);
-  const [metadataB, setMetadataB] = useState<MediaMetadata | null>(null);
+  const metadataA = useFileMetadata(fileA?.path, undefined, fileReadKey(fileA));
+  const metadataB = useFileMetadata(fileB?.path, undefined, fileReadKey(fileB));
   const [showInspector, setShowInspector] = useState(true);
   const [inspectorSide, setInspectorSide] = useState<'A' | 'B'>(fileB?.path === initialPath || !fileA ? 'B' : 'A');
   const [synchronized, setSynchronized] = useState(true);
@@ -384,11 +400,13 @@ function ComparePreview({
     A: initialCompareView(),
     B: initialCompareView(),
   });
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const inspectorMetadata = inspectorSide === 'A' ? metadataA : metadataB;
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
-      if (document.querySelector('.open-with-overlay')) return;
-      if (event.key === 'Escape') onClose();
+      if (document.querySelector('.open-with-overlay') || modifiedShortcut(event)) return;
+      if (ownsPreviewKeys(event.target)) return;
       if (event.key === '0') {
         setViews({
           A: initialCompareView('fit'),
@@ -405,23 +423,6 @@ function ComparePreview({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [onClose]);
-
-  useEffect(() => {
-    let active = true;
-    if (fileA) {
-      void window.photography.getMetadata(fileA.path).then((value) => {
-        if (active) setMetadataA(value);
-      }).catch((error) => { if (active) setMetadataA({ path: fileA.path, summary: [], fields: [], source: 'filesystem', warning: errorMessage(error) }); });
-    }
-    if (fileB) {
-      void window.photography.getMetadata(fileB.path).then((value) => {
-        if (active) setMetadataB(value);
-      }).catch((error) => { if (active) setMetadataB({ path: fileB.path, summary: [], fields: [], source: 'filesystem', warning: errorMessage(error) }); });
-    }
-    return () => {
-      active = false;
-    };
-  }, [fileA, fileB]);
 
   function updateView(
     side: 'A' | 'B',
@@ -444,15 +445,11 @@ function ComparePreview({
   }
 
   return (
-    <div className="preview-overlay" role="dialog" aria-modal="true">
-      <header className="preview-overlay__bar">
-        <div>
-          <span className="eyebrow">左右大图对比</span>
-          <strong>{row.displayStem}</strong>
-        </div>
-        <div className="preview-overlay__tools">
+    <ViewerDialog className="preview-overlay" title={`左右大图对比 · ${row.displayStem}`} closeLabel="关闭大图对比" onClose={onClose} toolbar={
+        <div ref={overlayRef} className="preview-overlay__tools">
           <Button
             tone={synchronized ? 'primary' : 'quiet'}
+            aria-pressed={synchronized}
             onClick={() =>
               setSynchronized((value) => {
                 if (!value) {
@@ -468,43 +465,42 @@ function ComparePreview({
             <Link2 size={16} />
             {synchronized ? '缩放已同步' : '独立查看'}
           </Button>
-          <Button tone="quiet" onClick={() => resetViews('fit')} title="快捷键 0">
-            <Maximize2 size={16} />
-            适应窗口
+          <Button
+            tone="quiet"
+            aria-pressed={views.A.mode === 'actual' && views.B.mode === 'actual'}
+            onClick={() => resetViews(views.A.mode === 'actual' || views.B.mode === 'actual' || Math.abs(views.A.scale - 1) > 0.001 || Math.abs(views.B.scale - 1) > 0.001 ? 'fit' : 'actual')}
+            title={views.A.mode === 'actual' || views.B.mode === 'actual' ? '适应窗口（快捷键 0 / 双击）' : '100% 原图（快捷键 1 / 双击）'}
+          >
+            {views.A.mode === 'actual' || views.B.mode === 'actual' || Math.abs(views.A.scale - 1) > 0.001 || Math.abs(views.B.scale - 1) > 0.001 ? '适应窗口' : '100%'}
           </Button>
-          <Button tone="quiet" onClick={() => resetViews('actual')} title="快捷键 1">
-            100%
-          </Button>
-          <IconButton label={showInspector ? '收起元数据' : '显示元数据'} aria-expanded={showInspector} onClick={() => setShowInspector((value) => !value)}><PanelRightOpen size={18} /></IconButton>
-          <IconButton label="关闭大图对比" onClick={onClose}>
-            <X size={20} />
-          </IconButton>
+          <IconButton className="reconcile-preview__metadata-toggle" label={showInspector ? '收起元数据' : '显示元数据'} aria-expanded={showInspector} onClick={() => setShowInspector((value) => !value)}><PanelRightOpen size={18} /></IconButton>
         </div>
-      </header>
+      }>
       <div className={`compare-preview ${showInspector ? 'has-inspector' : ''}`}>
         <PreviewPanel
-          externalInspector
           label="A"
           file={fileA}
-          metadata={metadataA}
+          metadata={metadataA.metadata}
           view={views.A}
           onViewChange={(updater) => updateView('A', updater)}
         />
         <PreviewPanel
-          externalInspector
           label="B"
           file={fileB}
-          metadata={metadataB}
+          metadata={metadataB.metadata}
           view={views.B}
           onViewChange={(updater) => updateView('B', updater)}
         />
-        {showInspector ? <MetadataInspector file={inspectorSide === 'A' ? fileA : fileB} metadata={inspectorSide === 'A' ? metadataA : metadataB} onClose={() => setShowInspector(false)}>
-          <div className="preview-inspector__sides" aria-label="查看哪侧元数据">
+        {showInspector ? <MetadataInspector file={inspectorSide === 'A' ? fileA : fileB}
+          metadata={inspectorMetadata.metadata}
+          loading={inspectorMetadata.loading}
+          onRetry={inspectorMetadata.retry}>
+          <div className="preview-inspector__sides" role="group" aria-label="查看哪侧元数据">
             {(['A', 'B'] as const).map((side) => <button key={side} aria-pressed={inspectorSide === side} disabled={side === 'A' ? !fileA : !fileB} onClick={() => setInspectorSide(side)}>目录 {side}</button>)}
           </div>
         </MetadataInspector> : null}
       </div>
-    </div>
+    </ViewerDialog>
   );
 }
 
@@ -512,6 +508,7 @@ interface PendingDeletion {
   headline: string;
   targetLabel: string;
   files: FileDescriptor[];
+  hiddenCount?: number;
 }
 
 function sideOnlyFiles(result: ReconcileResult, side: 'A' | 'B'): FileDescriptor[] {
@@ -567,6 +564,10 @@ export function ReconcileWorkspace({
   const [setupExpanded, setSetupExpanded] = useState(true);
   const [extensionBusy, setExtensionBusy] = useState({ A: false, B: false });
   const [search, setSearch] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  useFindField(searchRef);
+  const [reviewChecks, setReviewChecks] = useState(false);
+  const checkedToggle = useRef<HTMLButtonElement>(null);
   const [sort, setSort] = useState<'name' | 'modified'>('name');
   const [selectedKey, setSelectedKey] = useState('');
   const [checkedPaths, setCheckedPaths] = useState<Set<string>>(new Set());
@@ -586,16 +587,61 @@ export function ReconcileWorkspace({
   } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const reconcileGeneration = useRef(0);
+  const preparation = usePreparationTask();
+  const cleanup = useCleanupTask();
+  const [cleanupFailures, setCleanupFailures] = useState<ReconcileDeleteResult['failures']>([]);
+  const [cleanupReport, setCleanupReport] = useState<{ reportId?: string; reportError?: string }>({});
 
-  async function choose(side: 'A' | 'B') {
-    const current = side === 'A' ? directoryA : directoryB;
-    const choice = await window.photography.chooseDirectory(`选择目录 ${side}`, current || undefined);
-    if (!choice) return;
-    if (side === 'A') setDirectoryA(choice.path);
-    else setDirectoryB(choice.path);
+  function invalidateReconcile() {
+    reconcileGeneration.current += 1;
+    void preparation.cancel().catch(() => undefined);
+    void window.photography.invalidateReconcile?.().catch(() => undefined);
     setResult(null);
     setCheckedPaths(new Set());
+    setReviewChecks(false);
+    setPreviewRow(null);
+    setPendingDeletion(null);
     setDeletionNotice(null);
+    setCleanupFailures([]);
+    setCleanupReport({});
+    setLoading(false);
+    setError('');
+  }
+
+  useEffect(() => {
+    invalidateReconcile();
+    return () => {
+      reconcileGeneration.current += 1;
+      void window.photography.invalidateReconcile?.().catch(() => undefined);
+    };
+  }, [JSON.stringify(preferences.sidecarExtensions)]);
+
+  function assign(side: 'A' | 'B', path: string) {
+    if (deleting) return;
+    if (side === 'A') setDirectoryA(path);
+    else setDirectoryB(path);
+    invalidateReconcile();
+  }
+
+  function swapDirectories() {
+    setDirectoryA(directoryB);
+    setDirectoryB(directoryA);
+    setExtensionsA(extensionsB);
+    setExtensionsB(extensionsA);
+    invalidateReconcile();
+  }
+
+  async function choose(side: 'A' | 'B') {
+    if (deleting) return;
+    const current = side === 'A' ? directoryA : directoryB;
+    try {
+      const choice = await window.photography.chooseDirectory(`选择目录 ${side}`, current || undefined);
+      if (!choice) return;
+      assign(side, choice.path);
+    } catch (caught) {
+      setError(`选择目录 ${side} 失败：${errorMessage(caught)}`);
+    }
   }
 
   const requestRowDeletion = useCallback((row: ReconcileRow, side: 'A' | 'B') => {
@@ -630,13 +676,13 @@ export function ReconcileWorkspace({
     });
   }, [deleting, loading]);
 
-  function requestSelectedDeletion(side: 'A' | 'B', files: FileDescriptor[]) {
+  function requestSelectedDeletion(side: 'A' | 'B', files: FileDescriptor[], hiddenCount: number) {
     if (files.length === 0 || deleting || loading) return;
     setDeletionMode(lastConfirmedDeletionMode.current);
     setPendingDeletion({
       headline: `删除目录 ${side} 已选的 ${files.length} 个文件`,
       targetLabel: `目录 ${side} · ${side === 'A' ? directoryA : directoryB}`,
-      files,
+      files, hiddenCount,
     });
   }
 
@@ -648,17 +694,22 @@ export function ReconcileWorkspace({
     setPendingDeletion({
       headline: `清理目录 ${side} 全部单侧素材`,
       targetLabel: `目录 ${side} · ${side === 'A' ? directoryA : directoryB}`,
-      files,
+      files, hiddenCount: files.length - visibleRows.filter(row => row.status === (side === 'A' ? 'only-a' : 'only-b')).length,
     });
   }
 
   async function executeDeletion() {
     if (!pendingDeletion || !result || deleting) return;
     lastConfirmedDeletionMode.current = deletionMode;
+    const taskId = cleanup.start();
+    if (!taskId) return;
     setDeleting(true);
     setError('');
+    setCleanupFailures([]);
+    setCleanupReport({});
     try {
       const request: ReconcileDeleteRequest = {
+        taskId,
         planId: result.planId,
         paths: pendingDeletion.files.map((file) => file.path),
         mode: deletionMode,
@@ -675,13 +726,15 @@ export function ReconcileWorkspace({
       setSelectedKey('');
       setPreviewRow(null);
       setPendingDeletion(null);
+      setCleanupFailures(response.failures);
+      setCleanupReport({ reportId: response.reportId, reportError: response.reportError });
+      const deleted = new Set(response.deletedPaths);
+      const remaining = pendingDeletion.files.filter(file => !deleted.has(file.path)).length;
       setDeletionNotice(
-        response.failures.length > 0
+        response.stopped ? { tone: response.failures.length ? 'danger' : 'success', text: `清理已停止。已处理 ${response.deletedPaths.length} 个文件，${response.failures.length} 个失败；剩余 ${remaining} 个素材未完成清理，可重新检查后继续。` } : response.failures.length > 0
           ? {
               tone: 'danger',
-              text: `${response.deletedPaths.length} 个文件已${deletionMode === 'permanent' ? '永久删除' : '移入回收站'}，${response.failures.length} 个失败：${response.failures
-                .map((failure) => `${failure.path}（${failure.reason}）`)
-                .join('；')}`,
+              text: `${response.deletedPaths.length} 个文件已${deletionMode === 'permanent' ? '永久删除' : '移入回收站'}，${response.failures.length} 个失败，详情如下。`,
             }
           : {
               tone: 'success',
@@ -693,60 +746,80 @@ export function ReconcileWorkspace({
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
-      setDeleting(false);
+      setDeleting(false); cleanup.finish(taskId);
     }
   }
 
   async function runReconcile() {
+    if (deleting || loading) return;
     const nextA = parseExtensionInput(extensionsA);
     const nextB = parseExtensionInput(extensionsB);
     if (!directoryA || !directoryB || nextA.length === 0 || nextB.length === 0) {
       setError('请选择两个目录，并为两侧各填写至少一个参与后缀');
       return;
     }
+    const generation = ++reconcileGeneration.current;
+    const taskId = preparation.start();
     setLoading(true);
+    setResult(null);
     setCheckedPaths(new Set());
+    setReviewChecks(false);
+    setPreviewRow(null);
     setError('');
+    setCleanupFailures([]);
     setDeletionNotice(null);
+    setCleanupReport({});
     try {
-      const [scan, saved] = await Promise.allSettled([
-        window.photography.reconcile({
-          directoryA,
-          directoryB,
-          extensionsA: nextA,
-          extensionsB: nextB,
-          sidecarExtensions: preferences.sidecarExtensions,
-        }),
-        window.photography.updatePreferences({
-          reconcile: {
-            directoryA,
-            directoryB,
-            extensionsA: nextA,
-            extensionsB: nextB,
-          },
-        }),
-      ]);
-      if (scan.status === 'rejected') throw scan.reason;
-      const nextResult = scan.value;
-      if (saved.status === 'fulfilled') setPreferences(saved.value);
-      else setError(`对账完成，但目录设置保存失败：${errorMessage(saved.reason)}`);
+      const nextResult = await window.photography.reconcile({
+        taskId,
+        directoryA,
+        directoryB,
+        extensionsA: nextA,
+        extensionsB: nextB,
+        sidecarExtensions: preferences.sidecarExtensions,
+      });
+      if (generation !== reconcileGeneration.current || !preparation.isCurrent(taskId)) return;
       setResult(nextResult);
       setSetupExpanded(false);
       const firstDifference = nextResult.rows.find((row) => row.status !== 'matched');
       setSelectedKey(firstDifference?.key ?? nextResult.rows[0]?.key ?? '');
-    } catch (caught) {
-      setError(errorMessage(caught));
-    } finally {
       setLoading(false);
+      try {
+        const saved = await window.photography.updatePreferences({
+          reconcile: { directoryA, directoryB, extensionsA: nextA, extensionsB: nextB },
+        });
+        if (generation === reconcileGeneration.current) {
+          setPreferences((current) => current
+            ? { ...current, reconcile: { ...current.reconcile, directoryA, directoryB, extensionsA: nextA, extensionsB: nextB } }
+            : saved);
+        }
+      } catch (caught) {
+        if (generation === reconcileGeneration.current) {
+          setError(`对账完成，但目录设置保存失败：${errorMessage(caught)}`);
+        }
+      }
+    } catch (caught) {
+      if (generation === reconcileGeneration.current) setError(errorMessage(caught));
+    } finally {
+      if (generation === reconcileGeneration.current) setLoading(false);
+      preparation.finish(taskId);
     }
   }
 
+  // A review row can disappear when the last check in it is cleared.
+  useLayoutEffect(() => {
+    if (reviewChecks && document.activeElement === document.body && !document.querySelector('[aria-modal="true"]')) {
+      checkedToggle.current?.focus({ preventScroll: true });
+    }
+  }, [reviewChecks, checkedPaths]);
+  const reviewedPaths = reviewChecks ? checkedPaths : null;
   const visibleRows = useMemo(() => {
     if (!result) return [];
     const normalizedSearch = search.trim().toLocaleLowerCase('zh-CN');
     const rows = result.rows.filter(
-      (row) =>
-        (statusFilter === 'all' || (statusFilter === 'differences' ? row.status !== 'matched' : row.status === statusFilter)) &&
+      (row) => reviewedPaths
+        ? row.filesA.some(file => reviewedPaths.has(file.path)) || row.filesB.some(file => reviewedPaths.has(file.path))
+        : (statusFilter === 'all' || (statusFilter === 'differences' ? row.status !== 'matched' : row.status === statusFilter)) &&
         (!normalizedSearch ||
           row.displayStem.toLocaleLowerCase('zh-CN').includes(normalizedSearch) ||
           [...row.filesA, ...row.filesB].some((file) =>
@@ -767,7 +840,13 @@ export function ReconcileWorkspace({
       }
       return naturalCollator.compare(left.displayStem, right.displayStem);
     });
-  }, [result, search, statusFilter, sort]);
+  }, [result, search, statusFilter, sort, reviewedPaths]);
+
+  const totals = useMemo(() => result?.rows.reduce((counts, row) => {
+    counts.A += row.filesA.length;
+    counts.B += row.filesB.length;
+    return counts;
+  }, { A: 0, B: 0 }), [result]);
 
   const sideSelections = useMemo(() => (['A', 'B'] as const).map((side) => {
     const filesOnSide = (rows: ReconcileRow[]) => rows
@@ -783,110 +862,222 @@ export function ReconcileWorkspace({
     };
   }), [visibleRows, result, checkedPaths]);
 
+  let setupHint = '';
+  if (!directoryA && !directoryB) setupHint = '选择两个目录后，可分别勾选参与后缀。';
+  else if (!directoryA || !directoryB) setupHint = `请选择目录 ${directoryA ? 'B' : 'A'}。`;
+  else if (extensionBusy.A || extensionBusy.B) setupHint = '正在统计两侧的文件后缀…';
+  else if (!parseExtensionInput(extensionsA).length || !parseExtensionInput(extensionsB).length) {
+    setupHint = '两侧各需选择至少一种参与后缀。';
+  }
+  // Include only companions already observed by main. The request still contains only subject paths.
+  const deletionDetails = useMemo(() => {
+    const attached: Array<{ path: string; size: number; owner: string }> = [];
+    const retained = new Set<string>();
+    let bytes = 0;
+    for (const file of pendingDeletion?.files ?? []) {
+      bytes += file.size;
+      const group = result?.cleanupCompanions?.[file.path];
+      if (!group) continue;
+      for (const sidecar of group.attached) {
+        attached.push({ ...sidecar, owner: file.name });
+        bytes += sidecar.size;
+      }
+      for (const path of group.ambiguous) retained.add(path);
+    }
+    return { attached, retained: [...retained], bytes };
+  }, [result, pendingDeletion]);
+  const allMatched = result && result.rows.length > 0 && result.summary.matched === result.rows.length;
+  const canReset = result && result.rows.length > 0 && (reviewChecks || statusFilter !== 'all' || search.trim());
+
+  const picking = !result && !loading && setupExpanded;
+  const scopeControls = (
+    <div className="reconcile-setup-summary matching-controls">
+      {setupExpanded ? (
+        <span className="matching-controls__hint" aria-live="polite">
+          {setupHint || (result ? '更改目录或参与后缀会清空当前结果和勾选。' : '对账只读，不保存历史。清理文件需另行确认。')}
+        </span>
+      ) : (
+        <div className="reconcile-setup-summary__paths" role="group" aria-label="对账目录">
+          <div className="reconcile-setup-summary__path"><strong>A</strong><PathDetails label="对账目录 A" path={directoryA} /></div>
+          <div className="reconcile-setup-summary__path"><strong>B</strong><PathDetails label="对账目录 B" path={directoryB} /></div>
+        </div>
+      )}
+      {result || loading || !setupExpanded ? (
+        <Button tone="quiet" aria-controls="reconcile-scope" aria-expanded={setupExpanded} onClick={() => setSetupExpanded((value) => !value)}>
+          {setupExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          {setupExpanded ? '收起目录设置' : '展开目录设置'}
+        </Button>
+      ) : null}
+      <Button tone="primary" disabled={Boolean(setupHint) || loading || deleting} onClick={() => void runReconcile()}>
+        {loading ? <Spinner label="正在读取目录" /> : <>{result ? <RefreshCw size={16} /> : <Columns2 size={16} />}开始对账</>}
+      </Button>
+    </div>
+  );
+
   return (
     <>
-      <div className="reconcile-setup-summary">
-        <div className="reconcile-setup-summary__paths" aria-label="对账目录">
-          <div className="reconcile-setup-summary__path"><strong>A</strong><code>{directoryA || '未选择目录'}</code></div>
-          <div className="reconcile-setup-summary__path"><strong>B</strong><code>{directoryB || '未选择目录'}</code></div>
-        </div>
-        <Button tone="quiet" aria-expanded={setupExpanded} onClick={() => setSetupExpanded((value) => !value)}>{setupExpanded ? '收起目录设置' : '展开目录设置'}</Button>
-        <Button tone="primary" disabled={loading || deleting || extensionBusy.A || extensionBusy.B} onClick={() => void runReconcile()}>
-          {loading ? <Spinner label="正在读取目录" /> : <><RefreshCw size={17} />开始对账</>}
-        </Button>
-      </div>
-      <div className="reconcile-setup" hidden={!setupExpanded}>
-        <div className="reconcile-side reconcile-side--a">
-          <PathPicker label="目录 A" path={directoryA} onChoose={() => void choose('A')} />
-          <DirectoryExtensions directory={directoryA} side="A" value={extensionsA} sidecarExtensions={preferences.sidecarExtensions}
-            onChange={(value) => { setExtensionsA(value); setResult(null); setCheckedPaths(new Set()); }}
-            onBusy={(busy) => setExtensionBusy((current) => ({ ...current, A: busy }))} />
-        </div>
-        <div className="reconcile-side reconcile-side--b">
-          <PathPicker label="目录 B" path={directoryB} onChoose={() => void choose('B')} />
-          <DirectoryExtensions directory={directoryB} side="B" value={extensionsB} sidecarExtensions={preferences.sidecarExtensions}
-            onChange={(value) => { setExtensionsB(value); setResult(null); setCheckedPaths(new Set()); }}
-            onBusy={(busy) => setExtensionBusy((current) => ({ ...current, B: busy }))} />
-        </div>
-      </div>
+      {!picking && scopeControls}
+      <FolderWorkbench active={picking} preferences={preferences} title="对账范围" footer={scopeControls}
+        initialDirectory={directoryA || directoryB}
+        description="先预览，再指定两侧目录。也可以直接在右侧选择。"
+        tools={<IconButton label="交换两侧目录和后缀" disabled={!directoryA || !directoryB || extensionBusy.A || extensionBusy.B}
+          onClick={swapDirectories}><ArrowLeftRight size={16}/></IconButton>}
+        targets={[
+          { label: '目录 A', mark: 'A', path: directoryA, assign: path => assign('A', path) },
+          { label: '目录 B', mark: 'B', path: directoryB, assign: path => assign('B', path) },
+        ]}>
+        <section className="reconcile-setup matching-setup" id="reconcile-scope" hidden={!setupExpanded} aria-label="目录设置">
+          <div className="reconcile-side reconcile-side--a">
+            <PathPicker inTray={picking} label="目录 A" path={directoryA} disabled={deleting} onChoose={() => void choose('A')} />
+            <DirectoryExtensions directory={directoryA} side="A" value={extensionsA} sidecarExtensions={preferences.sidecarExtensions}
+              onChange={(value) => { setExtensionsA(value); invalidateReconcile(); }}
+              onBusy={(busy) => setExtensionBusy((current) => ({ ...current, A: busy }))} />
+          </div>
+          <div className="reconcile-side reconcile-side--b">
+            <PathPicker inTray={picking} label="目录 B" path={directoryB} disabled={deleting} onChoose={() => void choose('B')} />
+            <DirectoryExtensions directory={directoryB} side="B" value={extensionsB} sidecarExtensions={preferences.sidecarExtensions}
+              onChange={(value) => { setExtensionsB(value); invalidateReconcile(); }}
+              onBusy={(busy) => setExtensionBusy((current) => ({ ...current, B: busy }))} />
+          </div>
+          {picking && <details className="entry-method">
+            <summary>如何配对文件？</summary>
+            <p>只比较当前层同名文件，忽略后缀和大小写。单侧有多个同名文件时标为冲突。</p>
+            <div className="matching-example" role="group" aria-label="配对示例">
+              <code>DSC_0012<span>.JPG</span></code><Link2 size={16} /><code>DSC_0012<span>.RW2</span></code>
+            </div>
+          </details>}
+        </section>
+      </FolderWorkbench>
 
+      {loading ? <PreparationStatus label="正在对账" progress={preparation.progress} cancelLabel="取消对账" onCancel={invalidateReconcile} /> : null}
+
+      <div className="matching-feedback">
       {error ? <Notice tone="danger">{error}</Notice> : null}
       {deletionNotice && !error ? (
         <Notice tone={deletionNotice.tone}>{deletionNotice.text}</Notice>
       ) : null}
 
-      {!result ? (
-        <EmptyState
-          icon={<Columns2 />}
-          title="把两份素材放上对账台"
-        >
-          在上方选择两个地位相同的目录并设置参与后缀，然后开始对账。应用只比较当前文件名主体，不保存历史；在二次确认前不会改动任何文件。
-        </EmptyState>
-      ) : (
+      <TaskReportAction {...cleanupReport} />
+      {cleanupFailures.length ? <PaginatedList items={cleanupFailures} label="对账清理失败">{failures => failures.map(failure => <Notice key={failure.path} tone="warning">{failure.path}（{failure.reason}）</Notice>)}</PaginatedList> : null}
+
+      </div>
+      {result ? (
         <div className="reconcile-results">
           <div className="results-toolbar">
-            <details className="reconcile-cleanup-menu">
-            <summary>整侧清理</summary>
-            <div className="cleanup-actions">
-              <button
-                className="segmented-action segmented-action--danger"
-                disabled={deleting || loading || result.summary.onlyA === 0}
-                title={`选择删除目录 A 中 ${result.summary.onlyA} 个单侧文件的方式`}
-                onClick={() => requestSideCleanup('A')}
-              >
-                <Trash2 size={15} />
-                清理 A 侧 {result.summary.onlyA}
-              </button>
-              <button
-                className="segmented-action segmented-action--danger"
-                disabled={deleting || loading || result.summary.onlyB === 0}
-                title={`选择删除目录 B 中 ${result.summary.onlyB} 个单侧文件的方式`}
-                onClick={() => requestSideCleanup('B')}
-              >
-                <Trash2 size={15} />
-                清理 B 侧 {result.summary.onlyB}
-              </button>
+            <div className="reconcile-status-filter" role="group" aria-label="对账状态筛选">
+              {([
+                ['differences', '全部差异', result.rows.length - result.summary.matched],
+                ['only-a', '仅 A', result.summary.onlyA],
+                ['only-b', '仅 B', result.summary.onlyB],
+                ['conflict', '冲突', result.summary.conflicts],
+                ['matched', '已配对', result.summary.matched],
+                ['all', '全部', result.rows.length],
+              ] as const).map(([value, label, count]) => (
+                <button className="segmented-action" key={value} aria-label={label} data-count={count}
+                  aria-description={`${count} 项`} aria-pressed={!reviewChecks && statusFilter === value}
+                  onClick={() => { setReviewChecks(false); setStatusFilter(value); }}
+                  title={value === 'conflict' ? '同一文件名主体在任意一侧有多个文件，无法唯一配对' : undefined}
+                >{label}</button>
+              ))}
             </div>
-            </details>
             <label className="search-field">
               <Search size={16} />
               <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                ref={searchRef}
+                type="search"
+                value={reviewChecks ? '' : search}
+                title="Ctrl+F 搜索文件名 · Esc 清空"
+                aria-keyshortcuts="Control+f"
+                onKeyDown={event => {
+                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+                  if (reviewChecks) setReviewChecks(false);
+                  else setSearch('');
+                }}
+                onChange={(event) => { setReviewChecks(false); setSearch(event.target.value); }}
                 placeholder="搜索文件名"
+                aria-label="搜索对账文件名"
               />
             </label>
-            <button className="segmented-action" onClick={() => setSort((value) => value === 'name' ? 'modified' : 'name')}>
+            <button className="segmented-action" title={sort === 'name' ? '按修改时间排序，较新优先' : '按文件名排序'} onClick={() => setSort((value) => value === 'name' ? 'modified' : 'name')}>
               {sort === 'name' ? <ArrowDownAZ size={16} /> : <ArrowDownWideNarrow size={16} />}
               {sort === 'name' ? '文件名' : '修改时间'}
             </button>
-            <div className="reconcile-status-filter" role="group" aria-label="对账状态筛选">
-              {([
-                ['differences', '全部差异'], ['only-a', '仅 A'], ['only-b', '仅 B'],
-                ['conflict', '冲突'], ['matched', '已配对'], ['all', '全部'],
-              ] as const).map(([value, label]) => (
-                <button className="segmented-action" key={value} aria-label={label}
-                  data-count={value === 'only-a' ? result.summary.onlyA : value === 'only-b' ? result.summary.onlyB : value === 'matched' ? result.summary.matched : value === 'conflict' ? result.summary.conflicts : value === 'all' ? result.rows.length : result.rows.length - result.summary.matched}
-                  aria-pressed={statusFilter === value} onClick={() => setStatusFilter(value)} title={value === 'conflict' ? '同一文件名主体在任意一侧有多个文件，无法唯一配对' : undefined}>{label}</button>
-              ))}
-            </div>
+            <details className="reconcile-cleanup-menu" onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+            }} onKeyDown={(event) => {
+              if (event.key !== 'Escape' || !event.currentTarget.open) return;
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }}>
+              <summary>整侧清理<ChevronDown size={16} /></summary>
+              <div className="cleanup-actions">
+                <span>包含筛选外的单侧文件，不含冲突和已配对项。</span>
+                {(['A', 'B'] as const).map(side => {
+                  const count = side === 'A' ? result.summary.onlyA : result.summary.onlyB;
+                  return (
+                    <button key={side}
+                      className="segmented-action segmented-action--danger"
+                      disabled={deleting || loading || count === 0}
+                      title={`选择删除目录 ${side} 中 ${count} 个单侧文件的方式`}
+                      onClick={event => {
+                        const menu = event.currentTarget.closest('details');
+                        if (menu?.open) {
+                          menu.open = false;
+                          menu.querySelector('summary')?.focus();
+                        }
+                        requestSideCleanup(side);
+                      }}
+                    >
+                      <Trash2 size={15} />
+                      清理 {side} 侧 {count}
+                    </button>
+                  );
+                })}
+              </div>
+            </details>
           </div>
 
           <div className="diff-column-headings">
             <div>
               <span className="directory-letter">A</span>
               <strong>{directoryA.split('/').filter(Boolean).at(-1)}</strong>
-              <small>{parseExtensionInput(extensionsA).join(' / ')}</small>
+              <small title={extensionsA}>{parseExtensionInput(extensionsA).join(' / ')}</small>
+              <span>{totals?.A} 个文件</span>
             </div>
-            <span>配对轨道</span>
+            <div className="diff-result-count">
+              <span aria-live="polite">{visibleRows.length} / {result.rows.length} 项</span>
+              {checkedPaths.size || reviewChecks ? <button ref={checkedToggle} type="button" aria-pressed={reviewChecks}
+                title={reviewChecks ? '恢复之前的搜索与筛选' : '核对全部已选行，包括筛选外的选择'}
+                onClick={() => setReviewChecks(value => !value)}>
+                {reviewChecks ? '返回筛选' : '只看已选行'}
+              </button> : null}
+            </div>
             <div>
               <span className="directory-letter">B</span>
               <strong>{directoryB.split('/').filter(Boolean).at(-1)}</strong>
-              <small>{parseExtensionInput(extensionsB).join(' / ')}</small>
+              <small title={extensionsB}>{parseExtensionInput(extensionsB).join(' / ')}</small>
+              <span>{totals?.B} 个文件</span>
             </div>
           </div>
 
-          <div className="reconcile-selection" aria-label="批量选择文件">
+          <VirtualReconcileRows key={result.planId} rows={visibleRows}
+            emptyContent={<>
+              {!result.rows.length ? '当前范围内没有参与对账的文件' :
+                reviewChecks ? '已清空勾选，可返回原筛选' :
+                allMatched && !search.trim() ? <><Check size={18} />{result.summary.matched} 项均已配对</> :
+                <><Search size={18} />当前筛选下没有素材项</>}
+              {canReset ? <Button onClick={() => {
+                setReviewChecks(false);
+                setSearch('');
+                setStatusFilter('all');
+                searchRef.current?.focus();
+              }}>查看全部结果</Button> : null}
+            </>}
+            resetKey={`${reviewChecks}\0${result.planId}\0${statusFilter}\0${sort}\0${search}`}
+            selectedKey={selectedKey} onSelect={setSelectedKey} onOpen={openPreview}
+            onDeleteSide={requestRowDeletion} deleteDisabled={deleting || loading}
+            checkedPaths={checkedPaths} onToggleFile={toggleFile} />
+          <div className="stage-actions reconcile-selection" role="group" aria-label="批量选择文件">
             {sideSelections.map(({ side, visibleFiles, selectedFiles, visibleSelectedCount, allChecked, hiddenSelectedCount }) => {
               return (
                 <div className="reconcile-selection__side" key={side}>
@@ -899,18 +1090,20 @@ export function ReconcileWorkspace({
                       disabled={deleting || loading || visibleFiles.length === 0}
                       onChange={(event) => toggleFiles(visibleFiles, event.target.checked)}
                     />
-                    全选 {side} 侧当前筛选
+                    全选 {side} 侧当前筛选（{visibleFiles.length}）
                   </label>
                   <button
                     className="segmented-action segmented-action--danger"
+                    hidden={selectedFiles.length === 0}
                     disabled={deleting || loading || selectedFiles.length === 0}
-                    onClick={() => requestSelectedDeletion(side, selectedFiles)}
+                    onClick={() => requestSelectedDeletion(side, selectedFiles, hiddenSelectedCount)}
                   >
                     <Trash2 size={15} />
                     删除 {side} 侧已选 {selectedFiles.length}
                   </button>
                   <button
-                    className="segmented-action"
+                    className="button button--quiet"
+                    hidden={selectedFiles.length === 0}
                     disabled={deleting || loading || selectedFiles.length === 0}
                     onClick={() => toggleFiles(selectedFiles, false)}
                   >
@@ -922,77 +1115,98 @@ export function ReconcileWorkspace({
             })}
           </div>
 
-          <VirtualReconcileRows key={result.planId} rows={visibleRows}
-            resetKey={`${result.planId}\0${statusFilter}\0${sort}\0${search}`}
-            selectedKey={selectedKey} onSelect={setSelectedKey} onOpen={openPreview}
-            onDeleteSide={requestRowDeletion} deleteDisabled={deleting || loading}
-            checkedPaths={checkedPaths} onToggleFile={toggleFile} />
+          <footer className="reconcile-help">
+            <span>单击或空格勾选文件，双击或 Enter 查看大图</span>
+            <span>单侧存在仅代表当前差异，无法判断历史删除。命名冲突不代表内容重复。</span>
+          </footer>
         </div>
-      )}
+      ) : null}
 
       {previewRow ? (
         <ComparePreview row={previewRow} initialPath={previewPath} onClose={() => setPreviewRow(null)} />
       ) : null}
 
       {pendingDeletion ? (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reconcile-delete-title">
+        <ConfirmationModal labelledBy="reconcile-delete-title" busy={deleting} onCancel={() => setPendingDeletion(null)}>
           <div className="confirmation-dialog">
-            <div className="confirmation-dialog__mark">
-              <Trash2 size={25} />
+            <div className="confirmation-body reconcile-confirmation">
+              <ConfirmationHeading id="reconcile-delete-title" icon={<Trash2 size={25} />} label="删除确认">
+                {pendingDeletion.headline}
+              </ConfirmationHeading>
+              <ConfirmationHint />
+              <fieldset hidden={deleting} className="deletion-modes" disabled={deleting}>
+                <legend>删除方式</legend>
+                <label>
+                  <input type="radio" name="deletion-mode" value="trash" checked={deletionMode === 'trash'} disabled={deleting} onChange={() => setDeletionMode('trash')} />
+                  移入回收站
+                </label>
+                <label>
+                  <input type="radio" name="deletion-mode" value="permanent" checked={deletionMode === 'permanent'} disabled={deleting} onChange={() => setDeletionMode('permanent')} />
+                  永久删除
+                </label>
+              </fieldset>
+              <p hidden={deleting} aria-live="polite">
+                {deletionMode === 'permanent'
+                  ? '直接删除文件，无法从回收站恢复。'
+                  : '文件将移入系统回收站，清空回收站前可以找回。'}
+              </p>
+              <p hidden={deleting}>本次进入目录对账期间，将沿用上次确认的删除方式。</p>
+              <p hidden={deleting}>
+                能够唯一归属的附属文件（例如 XMP）会按所选方式一并处理；归属不明确的附属文件保持原位。
+              </p>
+              {pendingDeletion.hiddenCount && !deleting ? (
+                <Notice tone="warning">本次删除包含当前筛选外的 {pendingDeletion.hiddenCount} 个素材文件，请核对下方路径。</Notice>
+              ) : null}
+              <dl hidden={deleting}>
+                <div>
+                  <dt>位置</dt>
+                  <dd>{pendingDeletion.targetLabel}</dd>
+                </div>
+                <div>
+                  <dt>素材文件</dt>
+                  <dd>{pendingDeletion.files.length} 个</dd>
+                </div>
+                <div>
+                  <dt>合计大小</dt>
+                  <dd>{formatBytes(deletionDetails.bytes)} · 含 {deletionDetails.attached.length} 个随行附属文件</dd>
+                </div>
+              </dl>
+              {!deleting && deletionDetails.attached.length > 0 && <details className="deletion-companions" open>
+                <summary>随主体一起处理的附属文件（{deletionDetails.attached.length} 个）</summary>
+                <PaginatedList items={deletionDetails.attached} label="对账随行附属">{page => <ul>
+                  {page.map(file => <li key={file.path}><code>{file.path}</code><small>所属素材 {file.owner} · {formatBytes(file.size)}</small></li>)}
+                </ul>}</PaginatedList>
+              </details>}
+              {!deleting && deletionDetails.retained.length > 0 && <details className="deletion-companions is-retained" open>
+                <summary>归属待确认，保留原位（{deletionDetails.retained.length} 个）</summary>
+                <PaginatedList items={deletionDetails.retained} label="对账保留附属">{page => <ul>
+                  {page.map(path => <li key={path}><code>{path}</code></li>)}
+                </ul>}</PaginatedList>
+              </details>}
+              <details hidden={deleting} className="deletion-file-list" open>
+                <summary>本次删除的素材文件（{pendingDeletion.files.length} 个）</summary>
+                <PaginatedList items={pendingDeletion.files} label="对账清理明细" disabled={deleting}>{files => <ul tabIndex={0} aria-label="本页对账清理路径">
+                  {files.map((file) => <li key={file.path}>{file.path}</li>)}
+                </ul>}</PaginatedList>
+              </details>
+              {error && !deleting ? <Notice tone="danger">{error}</Notice> : null}
+              {deleting ? <>
+                {error ? <Notice tone="danger">{error}</Notice> : null}
+                <CleanupStatus progress={cleanup.progress} stopping={cleanup.stopping} permanent={deletionMode === 'permanent'} onStop={() => { setError(''); void cleanup.stop().catch(cause => setError(`停止清理失败：${errorMessage(cause)}`)); }} />
+              </> : null}
             </div>
-            <span className="eyebrow">删除确认</span>
-            <h2 id="reconcile-delete-title">{pendingDeletion.headline}</h2>
-            <fieldset className="deletion-modes" disabled={deleting}>
-              <legend>删除方式</legend>
-              <label>
-                <input type="radio" name="deletion-mode" value="trash" checked={deletionMode === 'trash'} disabled={deleting} onChange={() => setDeletionMode('trash')} />
-                移入回收站
-              </label>
-              <label>
-                <input type="radio" name="deletion-mode" value="permanent" checked={deletionMode === 'permanent'} disabled={deleting} onChange={() => setDeletionMode('permanent')} />
-                永久删除
-              </label>
-            </fieldset>
-            <p aria-live="polite">
-              {deletionMode === 'permanent'
-                ? '直接删除文件，无法从回收站恢复。'
-                : '文件将移入系统回收站，清空回收站前可以找回。'}
-            </p>
-            <p>本次进入目录对账期间，将沿用上次确认的删除方式。</p>
-            <p>
-              能够唯一归属的附属文件（例如 XMP）会按所选方式一并处理；归属不明确的附属文件保持原位。
-            </p>
-            <dl>
-              <div>
-                <dt>位置</dt>
-                <dd>{pendingDeletion.targetLabel}</dd>
-              </div>
-              <div>
-                <dt>素材文件</dt>
-                <dd>{pendingDeletion.files.length} 个</dd>
-              </div>
-              <div>
-                <dt>合计大小</dt>
-                <dd>
-                  {formatBytes(
-                    pendingDeletion.files.reduce((total, file) => total + file.size, 0),
-                  )}
-                </dd>
-              </div>
-            </dl>
-            <details className="deletion-file-list" open>
-              <summary>本次删除的素材文件（{pendingDeletion.files.length} 个）</summary>
-              <ul>
-                {pendingDeletion.files.map((file) => <li key={file.path}>{file.path}</li>)}
-              </ul>
-            </details>
             <div className="modal-actions">
-              <Button tone="quiet" disabled={deleting} onClick={() => setPendingDeletion(null)}>
+              <span className={`modal-actions__scope ${deletionMode === 'permanent' ? 'is-risk' : ''}`}>
+                {pendingDeletion.files.length} 个素材 · {deletionDetails.attached.length} 个附属 · {formatBytes(deletionDetails.bytes)}
+                {pendingDeletion.hiddenCount ? ` · 筛选外 ${pendingDeletion.hiddenCount} 个` : ''}
+                {deletionMode === 'permanent' ? ' · 永久删除，无法恢复' : ' · 系统回收站'}
+              </span>
+              <Button data-confirmation-cancel tone="quiet" disabled={deleting} onClick={() => setPendingDeletion(null)}>
                 取消
               </Button>
-              <Button tone="danger" disabled={deleting} onClick={() => void executeDeletion()}>
+              <Button data-confirmation-confirm tone="danger" disabled={deleting} onClick={() => void executeDeletion()}>
                 {deleting ? (
-                  <Spinner label={deletionMode === 'permanent' ? '正在永久删除' : '正在移入回收站'} />
+                  <Spinner label={cleanup.stopping ? '正在停止' : '清理执行中'} />
                 ) : (
                   <>
                     <Trash2 size={16} />
@@ -1002,7 +1216,7 @@ export function ReconcileWorkspace({
               </Button>
             </div>
           </div>
-        </div>
+        </ConfirmationModal>
       ) : null}
     </>
   );

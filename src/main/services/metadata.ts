@@ -1,10 +1,9 @@
 import { execFile } from 'node:child_process';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { MediaMetadata, MetadataField } from '../../shared/contracts';
 import { mediaKindForExtension, extensionOf } from '../../shared/media-formats';
-import { assertRealFile } from './filesystem';
+import { assertRealFile, identitiesEqual, identityFromStats } from './filesystem';
 
 const execFileAsync = promisify(execFile);
 
@@ -105,10 +104,10 @@ export function imageSummary(parsed: Array<{ key: string; value: string }>, base
     return [...summary, ...base];
 }
 
-async function imageMetadata(filePath: string, base: MetadataField[]): Promise<MediaMetadata> {
+async function imageMetadata(filePath: string, base: MetadataField[], signal?: AbortSignal): Promise<MediaMetadata> {
   try {
     const { stdout } = await execFileAsync('/usr/bin/exiv2', ['-pa', filePath], {
-      encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 20_000,
+      encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 20_000, signal,
     });
     const parsed = parseExiv2(stdout);
     const summary = imageSummary(parsed, base);
@@ -145,6 +144,7 @@ function displayValue(value: unknown): string {
 async function videoMetadata(
   filePath: string,
   base: MetadataField[],
+  signal?: AbortSignal,
 ): Promise<MediaMetadata> {
   try {
     const { stdout } = await execFileAsync(
@@ -162,12 +162,16 @@ async function videoMetadata(
         encoding: 'utf8',
         maxBuffer: 16 * 1024 * 1024,
         timeout: 20_000,
+        signal,
       },
     );
     const data = JSON.parse(stdout) as FfprobeResult;
     const video = data.streams?.find((stream) => stream.codec_type === 'video');
     const audio = data.streams?.find((stream) => stream.codec_type === 'audio');
     const summary: MetadataField[] = [...base];
+    const videoTags = video?.tags as Record<string, unknown> | undefined;
+    const creationTime = data.format?.tags?.creation_time ?? videoTags?.creation_time;
+    if (typeof creationTime === 'string') summary.push({ group: '视频', label: '拍摄时间', value: creationTime });
     if (video) {
       const dimensions =
         video.width && video.height ? `${video.width} × ${video.height}` : '';
@@ -230,15 +234,25 @@ async function videoMetadata(
   }
 }
 
-export async function getMediaMetadata(filePath: string): Promise<MediaMetadata> {
+export async function getMediaMetadata(filePath: string, signal?: AbortSignal): Promise<MediaMetadata> {
+  signal?.throwIfAborted();
   const stats = await assertRealFile(filePath);
   const base = baseFields(filePath, stats.size, stats.mtimeMs);
   const kind = mediaKindForExtension(extensionOf(path.basename(filePath)));
-  if (kind === 'video') {
-    return videoMetadata(filePath, base);
+  let metadata: MediaMetadata;
+  if (kind === 'video') metadata = await videoMetadata(filePath, base, signal);
+  else if (kind === 'image' || kind === 'raw') metadata = await imageMetadata(filePath, base, signal);
+  else metadata = { path: filePath, summary: base, fields: base, source: 'filesystem' };
+
+  signal?.throwIfAborted();
+  let current;
+  try { current = await assertRealFile(filePath); } catch (error) {
+    throw new Error(`文件在元数据读取期间已不可用，请重新读取：${error instanceof Error ? error.message : String(error)}`);
   }
-  if (kind === 'image' || kind === 'raw') {
-    return imageMetadata(filePath, base);
+  const fileInfo = { size: current.size, mtimeMs: current.mtimeMs, ctimeMs: current.ctimeMs, identity: identityFromStats(current) };
+  if (!identitiesEqual(identityFromStats(stats), fileInfo.identity) || stats.ctimeMs !== current.ctimeMs) {
+    const fields = baseFields(filePath, current.size, current.mtimeMs);
+    return { path: filePath, summary: fields, fields, source: 'filesystem', fileInfo, warning: '文件在元数据读取期间发生变化，请重试读取' };
   }
-  return { path: filePath, summary: base, fields: base, source: 'filesystem' };
+  return { ...metadata, fileInfo };
 }

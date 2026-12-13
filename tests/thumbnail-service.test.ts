@@ -112,3 +112,124 @@ test('large preview of a queued file bypasses the folder backlog', async () => {
   await Promise.all([blocker, small, large]);
   expect(sizes).toEqual([2048, 256]);
 });
+
+test('replacing a source while preserving mtime rebuilds its cached image', async () => {
+  const dir = await tmp(); const file = await writeImage(dir, 'replaced.png');
+  await fs.utimes(file, 1000, 1000);
+  const render = vi.fn(renderThumbnail); const svc = service(dir, render);
+  const before = await svc.getThumbnail(file, 256);
+  const replacement = await sharp({ create: { width: 900, height: 600, channels: 3, background: '#c8640a' } }).png().toBuffer();
+  const newer = path.join(dir, 'newer.png');
+  await fs.writeFile(newer, replacement); await fs.utimes(newer, 1000, 1000); await fs.rename(newer, file);
+  const after = await svc.getThumbnail(file, 256);
+  expect(after.dataUrl).not.toBe(before.dataUrl);
+  expect(render).toHaveBeenCalledTimes(2);
+  expect((await fs.stat(file)).mtimeMs).toBe(1000_000);
+  expect(await fs.readFile(file)).toEqual(replacement);
+});
+
+test('a file changing during generation cannot publish the obsolete preview', async () => {
+  const dir = await tmp(); const file = await writeImage(dir, 'changing.png');
+  let change = true;
+  const svc = service(dir, async (source, bucket) => {
+    const result = await renderThumbnail(source, bucket);
+    if (change) {
+      change = false;
+      await fs.writeFile(file, await sharp({ create: { width: 900, height: 600, channels: 3, background: '#c8640a' } }).png().toBuffer());
+    }
+    return result;
+  });
+  expect(await svc.getThumbnail(file, 256)).toMatchObject({ dataUrl: null, source: 'unavailable', message: expect.stringContaining('变化') });
+  expect((await svc.getThumbnail(file, 256)).dataUrl).toContain('base64');
+});
+
+test('explicit regeneration bypasses an unchanged source failure cache', async () => {
+  const dir = await tmp(); const file = await writeImage(dir, 'retry.png');
+  const render = vi.fn(renderThumbnail).mockRejectedValueOnce(new Error('decoder temporarily unavailable'));
+  const svc = service(dir, render);
+  expect((await svc.getThumbnail(file, 256)).dataUrl).toBeNull();
+  expect((await svc.getThumbnail(file, 256)).dataUrl).toBeNull();
+  expect(render).toHaveBeenCalledOnce();
+  expect((await svc.getThumbnail(file, 256, true)).dataUrl).toContain('base64');
+  expect((await svc.getThumbnail(file, 256)).dataUrl).toContain('base64');
+  expect(render).toHaveBeenCalledTimes(2);
+});
+
+test('regeneration waits for an existing read and concurrent retries share one new render', async () => {
+  const dir = await tmp(); const file = await writeImage(dir, 'queued-retry.png');
+  let release!: () => void;
+  const render = vi.fn(renderThumbnail).mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => { release = resolve; });
+    throw new Error('transient failure');
+  });
+  const svc = service(dir, render);
+  const ordinary = svc.getThumbnail(file, 256);
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  const retry = svc.getThumbnail(file, 256, true);
+  const anotherRetry = svc.getThumbnail(file, 256, true);
+  release();
+  const [old, fresh, shared] = await Promise.all([ordinary, retry, anotherRetry]);
+  expect(old.dataUrl).toBeNull();
+  expect(fresh.dataUrl).toContain('base64');
+  expect(shared.dataUrl).toBe(fresh.dataUrl);
+  expect(render).toHaveBeenCalledTimes(2);
+});
+
+test('one cancelled consumer cannot cancel a shared bucket still needed by another consumer', async () => {
+  const dir = await tmp(), file = await writeImage(dir, 'shared-cancel.png'), queue = createThumbnailQueue(1);
+  let release!: () => void;
+  const blocker = queue.run(() => new Promise<void>(resolve => { release = resolve; })); await Promise.resolve();
+  const render = vi.fn(renderThumbnail), svc = createThumbnailService({ queue, cache: createThumbnailCache(path.join(dir, 'cache')), render });
+  const first = new AbortController(), second = new AbortController();
+  const cancelled = svc.getThumbnail(file, 520, false, first.signal), live = svc.getThumbnail(file, 800, false, second.signal);
+  const rejected = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' }); first.abort(); await rejected;
+  release(); await blocker;
+  expect((await live).dataUrl).toContain('base64'); expect(render).toHaveBeenCalledOnce();
+});
+
+test('the last cancelled consumer removes an unused queued job and a new request can retry immediately', async () => {
+  const dir = await tmp(), file = await writeImage(dir, 'last-cancel.png'), queue = createThumbnailQueue(1);
+  let release!: () => void;
+  const blocker = queue.run(() => new Promise<void>(resolve => { release = resolve; })); await Promise.resolve();
+  const render = vi.fn(renderThumbnail), svc = createThumbnailService({ queue, cache: createThumbnailCache(path.join(dir, 'cache')), render });
+  const controller = new AbortController(), cancelled = svc.getThumbnail(file, 256, false, controller.signal);
+  const rejected = expect(cancelled).rejects.toMatchObject({ name: 'AbortError' }); controller.abort(); await rejected;
+  const retry = svc.getThumbnail(file, 256);
+  release(); await blocker;
+  expect((await retry).dataUrl).toContain('base64'); expect(render).toHaveBeenCalledOnce();
+  expect((await fs.readdir(path.join(dir, 'cache'))).some(name => name.endsWith('.fail'))).toBe(false);
+});
+
+test('a cancelled started consumer detaches while the shared decoder finishes and serves a new consumer', async () => {
+  const dir = await tmp(), file = await writeImage(dir, 'running-cancel.png'); let release!: () => void;
+  const render = vi.fn(async (...args: Parameters<typeof renderThumbnail>) => { await new Promise<void>(resolve => { release = resolve; }); return renderThumbnail(...args); });
+  const svc = service(dir, render), controller = new AbortController();
+  const old = svc.getThumbnail(file, 256, false, controller.signal), rejected = expect(old).rejects.toMatchObject({ name: 'AbortError' });
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  controller.abort(); await rejected;
+  const current = svc.getThumbnail(file, 256); release();
+  expect((await current).dataUrl).toContain('base64'); expect(render).toHaveBeenCalledOnce();
+});
+
+test('a cancelled rebuild waiting behind an ordinary read never starts a second decoder', async () => {
+  const dir = await tmp(), file = await writeImage(dir, 'waiting-rebuild.png'); let release!: () => void;
+  const render = vi.fn(renderThumbnail).mockImplementationOnce(async (...args) => {
+    await new Promise<void>(resolve => { release = resolve; }); return renderThumbnail(...args);
+  });
+  const svc = service(dir, render), ordinary = svc.getThumbnail(file, 256), controller = new AbortController();
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  const rebuild = svc.getThumbnail(file, 256, true, controller.signal), rejected = expect(rebuild).rejects.toMatchObject({ name: 'AbortError' });
+  controller.abort(); await rejected; release(); await ordinary;
+  expect((await svc.getThumbnail(file, 256, true)).dataUrl).toContain('base64');
+  expect(render).toHaveBeenCalledTimes(2);
+});
+
+test('smaller previews reuse an upright larger cache without applying EXIF twice', async () => {
+  const dir = await tmp(); const file = path.join(dir, 'portrait.jpg');
+  await sharp({ create: { width: 120, height: 80, channels: 3, background: '#c83232' } }).withMetadata({ orientation: 6 }).jpeg().toFile(file);
+  const render = vi.fn(renderThumbnail); const svc = service(dir, render);
+  expect(await svc.getThumbnail(file, 2048)).toMatchObject({ width: 80, height: 120 });
+  expect(await svc.getThumbnail(file, 256)).toMatchObject({ width: 80, height: 120 });
+  expect(render).toHaveBeenCalledTimes(2);
+  expect(Buffer.isBuffer(render.mock.calls[1][0])).toBe(true);
+});
