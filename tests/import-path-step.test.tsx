@@ -3,7 +3,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, test, vi } from 'vitest';
 import { ImportPathStep } from '../src/renderer/components/import/ImportPathStep';
-import type { AppPreferences, PhotographyApi } from '../src/shared/contracts';
+import { DEFAULT_PREFERENCES } from '../src/main/services/preferences';
+import type { PhotographyApi } from '../src/shared/contracts';
 
 test('导入路径选择框失败时说明原因并保留已选路径', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -16,7 +17,7 @@ test('导入路径选择框失败时说明原因并保留已选路径', async ()
   const onDestinationChange = vi.fn();
   try {
     await act(async () => root.render(<ImportPathStep
-      preferences={{ importer: { includeHidden: false } } as AppPreferences}
+      preferences={DEFAULT_PREFERENCES}
       sourceRoot="/source" destinationRoot="/destination"
       includeHidden={false} phase="paths" scannedBefore={false}
       onSourceChange={onSourceChange} onDestinationChange={onDestinationChange}

@@ -118,6 +118,10 @@ export interface DirectoryChoice {
   name: string;
 }
 
+export interface DirectoryPlace extends DirectoryChoice {
+  kind: 'home' | 'pictures' | 'mounts' | 'filesystem';
+}
+
 export interface DirectoryChild {
   path: string;
   name: string;
@@ -772,6 +776,7 @@ export interface PhotographyApi {
   resetCorruptedPreferences(): Promise<PreferencesResetResult>;
   updatePreferences(patch: PreferencesPatch): Promise<AppPreferences>;
   chooseDirectory(title: string, defaultPath?: string): Promise<DirectoryChoice | null>;
+  getDirectoryPlaces(): Promise<DirectoryPlace[]>;
   reconcile(request: ReconcileRequest): Promise<ReconcileResult>;
   invalidateReconcile(): Promise<void>;
   cancelCleanup(taskId: string): Promise<void>;

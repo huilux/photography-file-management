@@ -1,7 +1,8 @@
-import { WorkspaceHeading } from '../components/Ui';
+import { FolderWorkbench } from '../components/entry/FolderWorkbench';
 import { TaskReportAction } from '../components/TaskReportDialog';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowDownAZ,
   ArrowDownWideNarrow,
   Check,
@@ -616,15 +617,28 @@ export function ReconcileWorkspace({
     };
   }, [JSON.stringify(preferences.sidecarExtensions)]);
 
+  function assign(side: 'A' | 'B', path: string) {
+    if (deleting) return;
+    if (side === 'A') setDirectoryA(path);
+    else setDirectoryB(path);
+    invalidateReconcile();
+  }
+
+  function swapDirectories() {
+    setDirectoryA(directoryB);
+    setDirectoryB(directoryA);
+    setExtensionsA(extensionsB);
+    setExtensionsB(extensionsA);
+    invalidateReconcile();
+  }
+
   async function choose(side: 'A' | 'B') {
     if (deleting) return;
     const current = side === 'A' ? directoryA : directoryB;
     try {
       const choice = await window.photography.chooseDirectory(`选择目录 ${side}`, current || undefined);
       if (!choice) return;
-      if (side === 'A') setDirectoryA(choice.path);
-      else setDirectoryB(choice.path);
-      invalidateReconcile();
+      assign(side, choice.path);
     } catch (caught) {
       setError(`选择目录 ${side} 失败：${errorMessage(caught)}`);
     }
@@ -875,6 +889,7 @@ export function ReconcileWorkspace({
   const allMatched = result && result.rows.length > 0 && result.summary.matched === result.rows.length;
   const canReset = result && result.rows.length > 0 && (reviewChecks || statusFilter !== 'all' || search.trim());
 
+  const picking = !result && !loading && setupExpanded;
   const scopeControls = (
     <div className="reconcile-setup-summary matching-controls">
       {setupExpanded ? (
@@ -901,32 +916,38 @@ export function ReconcileWorkspace({
 
   return (
     <>
-      {result ? scopeControls : null}
-      <section className="reconcile-setup matching-setup" id="reconcile-scope" hidden={!setupExpanded} aria-label="目录设置">
-        {!result ? (
-          <WorkspaceHeading icon={<Columns2 />} title="对比两个目录"
-            description="按文件名主体配对，忽略后缀和大小写。只检查当前层，不包含子目录。">
+      {!picking && scopeControls}
+      <FolderWorkbench active={picking} preferences={preferences} title="对账范围" footer={scopeControls}
+        initialDirectory={directoryA || directoryB}
+        description="先预览，再指定两侧目录。也可以直接在右侧选择。"
+        tools={<IconButton label="交换两侧目录和后缀" disabled={!directoryA || !directoryB || extensionBusy.A || extensionBusy.B}
+          onClick={swapDirectories}><ArrowLeftRight size={16}/></IconButton>}
+        targets={[
+          { label: '目录 A', mark: 'A', path: directoryA, assign: path => assign('A', path) },
+          { label: '目录 B', mark: 'B', path: directoryB, assign: path => assign('B', path) },
+        ]}>
+        <section className="reconcile-setup matching-setup" id="reconcile-scope" hidden={!setupExpanded} aria-label="目录设置">
+          <div className="reconcile-side reconcile-side--a">
+            <PathPicker inTray={picking} label="目录 A" path={directoryA} disabled={deleting} onChoose={() => void choose('A')} />
+            <DirectoryExtensions directory={directoryA} side="A" value={extensionsA} sidecarExtensions={preferences.sidecarExtensions}
+              onChange={(value) => { setExtensionsA(value); invalidateReconcile(); }}
+              onBusy={(busy) => setExtensionBusy((current) => ({ ...current, A: busy }))} />
+          </div>
+          <div className="reconcile-side reconcile-side--b">
+            <PathPicker inTray={picking} label="目录 B" path={directoryB} disabled={deleting} onChoose={() => void choose('B')} />
+            <DirectoryExtensions directory={directoryB} side="B" value={extensionsB} sidecarExtensions={preferences.sidecarExtensions}
+              onChange={(value) => { setExtensionsB(value); invalidateReconcile(); }}
+              onBusy={(busy) => setExtensionBusy((current) => ({ ...current, B: busy }))} />
+          </div>
+          {picking && <details className="entry-method">
+            <summary>如何配对文件？</summary>
+            <p>只比较当前层同名文件，忽略后缀和大小写。单侧有多个同名文件时标为冲突。</p>
             <div className="matching-example" role="group" aria-label="配对示例">
-              <code>DSC_0012<span>.JPG</span></code>
-              <Link2 size={16} />
-              <code>DSC_0012<span>.RW2</span></code>
+              <code>DSC_0012<span>.JPG</span></code><Link2 size={16} /><code>DSC_0012<span>.RW2</span></code>
             </div>
-          </WorkspaceHeading>
-        ) : null}
-        <div className="reconcile-side reconcile-side--a">
-          <PathPicker label="目录 A" path={directoryA} disabled={deleting} onChoose={() => void choose('A')} />
-          <DirectoryExtensions directory={directoryA} side="A" value={extensionsA} sidecarExtensions={preferences.sidecarExtensions}
-            onChange={(value) => { setExtensionsA(value); invalidateReconcile(); }}
-            onBusy={(busy) => setExtensionBusy((current) => ({ ...current, A: busy }))} />
-        </div>
-        <div className="reconcile-side reconcile-side--b">
-          <PathPicker label="目录 B" path={directoryB} disabled={deleting} onChoose={() => void choose('B')} />
-          <DirectoryExtensions directory={directoryB} side="B" value={extensionsB} sidecarExtensions={preferences.sidecarExtensions}
-            onChange={(value) => { setExtensionsB(value); invalidateReconcile(); }}
-            onBusy={(busy) => setExtensionBusy((current) => ({ ...current, B: busy }))} />
-        </div>
-      </section>
-      {!result ? scopeControls : null}
+          </details>}
+        </section>
+      </FolderWorkbench>
 
       {loading ? <PreparationStatus label="正在对账" progress={preparation.progress} cancelLabel="取消对账" onCancel={invalidateReconcile} /> : null}
 

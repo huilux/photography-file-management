@@ -90,6 +90,8 @@ npm test
 
 ### 界面重排和范围核对
 
+- [位置列表](../tests/directory-places.test.ts)、[位置 IPC](../tests/directory-places-ipc.test.ts) 和 [目录导航](../tests/folder-workbench.test.tsx) 检查已知路径、主框架与参数、延迟读取、快速切换、恢复与取消、隐藏项、键盘及一万张胶片条的挂载上限。原生流程另验证先看再选、后缀与目录分离、F9、预览无清理、导入范围重叠和来源预览保留。
+
 - [主题对比度](../tests/theme-contrast.test.ts) 按渲染入口的实际导入顺序读取样式，对基础和最终令牌分别检查文本、风险色以及叠在黑白画面上的角标。实际控件仍需在原生窗口复核。
 - [浏览网格](../tests/virtual-media-grid-viewport.test.tsx)、[浏览导航](../tests/browser-navigation.test.tsx) 和 [导入图库](../tests/import-workspace.test.tsx) 复核行几何、锚点、卡片与复选框焦点、路径弹层和输入法边界。
 - [计划长列表](../tests/plan-pagination.test.tsx)、[归类工作区](../tests/classification-workspace.test.tsx) 和 [原生工作流](../tests/electron/check-workflows.py) 核对深滚动后首尾定位、路径搜索、明细展开、未挂载冲突及最终确认总数。[对账服务](../tests/reconcile-delete.test.ts) 与 [对账工作区](../tests/reconcile-workspace.test.tsx) 分别验证附属摘要和显示范围，执行仍只提交授权主体。

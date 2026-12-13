@@ -1,3 +1,4 @@
+import { FolderWorkbench } from '../components/entry/FolderWorkbench';
 import { WorkspaceHeading } from '../components/Ui';
 import { useFileActions } from '../lib/use-file-actions';
 import { FileLocator, type FileLocation } from '../components/FileLocator';
@@ -261,14 +262,18 @@ export function DuplicatesWorkspace({
     }
   }
 
+  async function assignRoot(path: string) {
+    preferenceSaveGeneration.current += 1;
+    setRoot(path);
+    clearResult();
+    await detect(path);
+  }
+
   async function chooseRoot() {
     try {
       const choice = await window.photography.chooseDirectory('选择重复文件扫描根目录', root || undefined);
       if (!choice) return;
-      preferenceSaveGeneration.current += 1;
-      setRoot(choice.path);
-      clearResult();
-      await detect(choice.path);
+      await assignRoot(choice.path);
     } catch (caught) {
       setError(`选择扫描目录失败：${errorMessage(caught)}`);
     }
@@ -544,6 +549,12 @@ export function DuplicatesWorkspace({
       : !selectedExtensions.length ? '请选择至少一种参与后缀。'
         : `已选 ${selectedExtensions.length} 种后缀 · ${fileCount} 个文件 · 包含子目录`;
 
+  const picking = !result && !scanning;
+  const method = <details className="duplicates-method entry-method">
+    <summary>如何判断重复？</summary>
+    <p>先按文件大小和开头 64 KiB 筛选。剩下两个候选时直接逐块比较；三个及以上候选计算完整 SHA-256。哈希在理论上可能碰撞。</p>
+  </details>;
+
   const scopeControls = (
     <div className="duplicates-actions matching-controls">
       {scopeExpanded ? (
@@ -574,66 +585,66 @@ export function DuplicatesWorkspace({
 
   return (
     <>
-      {result ? scopeControls : null}
-      <section className="duplicates-setup matching-setup" id="duplicate-scope" hidden={!scopeExpanded} aria-label="扫描范围">
-        <WorkspaceHeading icon={<ScanSearch />} title={result ? '扫描范围' : '查找重复文件'}
-          description={result ? '更改扫描范围或重新统计后缀会清空当前结果和勾选。' : '检查目录和子目录中内容完全相同的文件。清理副本需要另行确认。'}>
-          <details className="duplicates-method">
-            <summary>如何判断重复？</summary>
-            <p>先按文件大小和开头 64 KiB 筛选。剩下两个候选时直接逐块比较；三个及以上候选计算完整 SHA-256。哈希在理论上可能碰撞。</p>
-          </details>
-        </WorkspaceHeading>
-        <div className="duplicates-setup__primary">
-          <PathPicker label="扫描目录（包含子目录）" path={root} disabled={scanning || trashing} onChoose={() => void chooseRoot()} />
-        </div>
-        <div className="duplicates-options">
-          <div className="duplicates-scope">
-            <label className="switch-control" title="默认跳过以「.」开头的文件和目录">
-              <input type="checkbox" checked={includeHidden} disabled={scanning || detecting || trashing} onChange={(event) => void toggleHidden(event.target.checked)} />
-              <span />
-              包含隐藏项目
-            </label>
+      {!picking && scopeControls}
+      <FolderWorkbench active={picking} title="扫描范围" preferences={preferences} includeHidden={includeHidden} initialDirectory={root}
+        description="浏览时只查看当前层，指定扫描目录后会在所有子目录中查找内容相同的文件。"
+        targets={[{ label: '扫描目录', mark: '查重', path: root, assign: path => void assignRoot(path) }]}
+        footer={scopeControls}>
+        <section className="duplicates-setup matching-setup" id="duplicate-scope" hidden={!scopeExpanded} aria-label="扫描范围">
+          {result && <WorkspaceHeading icon={<ScanSearch />} title="扫描范围"
+            description="更改扫描范围或重新统计后缀会清空当前结果和勾选。">{method}</WorkspaceHeading>}
+          <div className="duplicates-setup__primary">
+            <PathPicker inTray={picking} label="扫描目录（包含子目录）" path={root} disabled={scanning || trashing} onChoose={() => void chooseRoot()} />
           </div>
-          {root ? <div className="duplicates-extensions">
-            <div className="duplicates-extensions__heading">
-              <span className="field-label">参与后缀</span>
-              {!detecting ? <Button tone="quiet" disabled={scanning || trashing} onClick={() => {
-                clearResult();
-                void detect(root, includeHidden, available.length > 0);
-              }}><RefreshCw size={14} />重新统计后缀</Button> : null}
-              {available.length > 1 ? <Button tone="quiet" disabled={scanning || detecting || trashing} onClick={() => {
-                setSelectedExtensions(allFormatsSelected ? [] : available.map(item => item.extension));
-                clearResult();
-              }}>{allFormatsSelected ? '清空后缀' : '全选后缀'}</Button> : null}
+          <div className="duplicates-options">
+            <div className="duplicates-scope">
+              <label className="switch-control" title="默认跳过以「.」开头的文件和目录">
+                <input type="checkbox" checked={includeHidden} disabled={scanning || detecting || trashing} onChange={(event) => void toggleHidden(event.target.checked)} />
+                <span />
+                包含隐藏项目
+              </label>
             </div>
-            {detecting ? (
-              <PreparationStatus label="后缀预扫描" progress={preparation.progress} onCancel={() => {
-                detectGeneration.current += 1; setDetecting(false);
-                setStatus('预扫描已取消，点击“重新统计后缀”重试。');
-                void preparation.cancel().catch(cause => setError(errorMessage(cause)));
-              }} />
-            ) : available.length > 0 ? (
-              <div className="extension-checks">
-                {available.map((item) => (
-                  <label key={item.extension} className={selectedFormats.has(item.extension) ? 'is-selected' : ''}>
-                    <input
-                      type="checkbox"
-                      disabled={scanning || trashing}
-                      checked={selectedFormats.has(item.extension)}
-                      onChange={() => toggleExtension(item.extension)}
-                    />
-                    <strong>{item.extension}</strong>
-                    <span>{item.count}</span>
-                  </label>
-                ))}
+            {root ? <div className="duplicates-extensions">
+              <div className="duplicates-extensions__heading">
+                <span className="field-label">参与后缀</span>
+                {!detecting ? <Button tone="quiet" disabled={scanning || trashing} aria-label="重新统计后缀" title="重新统计后缀" onClick={() => {
+                  clearResult();
+                  void detect(root, includeHidden, available.length > 0);
+                }}><RefreshCw size={14} /><span className="refresh-label">重新统计后缀</span></Button> : null}
+                {available.length > 1 ? <Button tone="quiet" disabled={scanning || detecting || trashing} onClick={() => {
+                  setSelectedExtensions(allFormatsSelected ? [] : available.map(item => item.extension));
+                  clearResult();
+                }}>{allFormatsSelected ? '清空后缀' : '全选后缀'}</Button> : null}
               </div>
-            ) : !status && !error ? (
-              <span className="muted-copy">当前范围没有可选择的后缀，请检查目录或隐藏项目设置</span>
-            ) : null}
-          </div> : null}
-        </div>
-      </section>
-      {!result ? scopeControls : null}
+              {detecting ? (
+                <PreparationStatus label="后缀预扫描" progress={preparation.progress} onCancel={() => {
+                  detectGeneration.current += 1; setDetecting(false);
+                  setStatus('预扫描已取消，点击“重新统计后缀”重试。');
+                  void preparation.cancel().catch(cause => setError(errorMessage(cause)));
+                }} />
+              ) : available.length > 0 ? (
+                <div className="extension-checks">
+                  {available.map((item) => (
+                    <label key={item.extension} className={selectedFormats.has(item.extension) ? 'is-selected' : ''}>
+                      <input
+                        type="checkbox"
+                        disabled={scanning || trashing}
+                        checked={selectedFormats.has(item.extension)}
+                        onChange={() => toggleExtension(item.extension)}
+                      />
+                      <strong>{item.extension}</strong>
+                      <span>{item.count}</span>
+                    </label>
+                  ))}
+                </div>
+              ) : !status && !error ? (
+                <span className="muted-copy">当前范围没有可选择的后缀，请检查目录或隐藏项目设置</span>
+              ) : null}
+            </div> : null}
+          </div>
+          {picking && method}
+        </section>
+      </FolderWorkbench>
 
       <div className="matching-feedback">
       {error ? <Notice tone="danger">{error}</Notice> : null}

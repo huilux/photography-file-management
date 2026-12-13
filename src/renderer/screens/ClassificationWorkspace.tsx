@@ -1,3 +1,4 @@
+import { useFolderSwitcher } from '../components/entry/FolderWorkbench';
 import { isIncompleteScanWarning } from '../../shared/scan-warnings';
 import { requestDirectoryListing } from '../lib/directory-request';
 import { createClassificationDraft, revalidateClassificationDraft, type ClassificationDraft } from '../lib/classification-draft';
@@ -294,6 +295,7 @@ export function ClassificationWorkspace({
   const [undoConfirming, setUndoConfirming] = useState(false);
   const [discardingUndo, setDiscardingUndo] = useState(false);
   const [error, setError] = useState('');
+  const switcher = useFolderSwitcher();
   const navigateFolders = useFolderNavigation();
   const canBrowse = step === 1 && sourceReady && !detecting && !executing;
   const panels = useBrowserPanels(root, canBrowse);
@@ -316,7 +318,7 @@ export function ClassificationWorkspace({
     panel?.scrollIntoView?.({ block: 'nearest' });
   }, [overview]);
   useEffect(() => { setOverview(false); }, [root, step]);
-  useSelectionShortcuts(canBrowse && !overview, panels, setMode);
+  useSelectionShortcuts(canBrowse && !overview && !switcher.visible, panels, setMode);
   const supportsViewPreferencesRef = useRef(true);
   const loadedInitialRootRef = useRef<string | undefined>(undefined);
   const rootScanGeneration = useRef(0);
@@ -431,10 +433,16 @@ export function ClassificationWorkspace({
     }
   }, [initialRoot, loadRoot, onInitialRootConsumed]);
 
+  function enterDirectory(path: string) {
+    switcher.close();
+    if (switcher.visible && sourceReady && path === root) return;
+    void loadRoot(path);
+  }
+
   async function chooseRoot() {
     try {
       const choice = await window.photography.chooseDirectory('选择素材目录', root || undefined);
-      if (choice) await loadRoot(choice.path);
+      if (choice) enterDirectory(choice.path);
     } catch (caught) {
       setError(`选择素材目录失败：${errorMessage(caught)}`);
     }
@@ -682,8 +690,15 @@ export function ClassificationWorkspace({
     </>;
   }
 
+  const startView = <ClassificationStart preferences={preferences} enter={enterDirectory}
+    choose={() => void chooseRoot()} retry={!sourceReady && root ? () => void loadRoot(root, draft) : undefined}
+    initialDirectory={switcher.visible ? root : undefined} onBack={switcher.visible ? switcher.close : undefined}
+    timeLapseTarget={purposeConfig.timeLapseTarget} proxyTarget={purposeConfig.proxyTarget} />;
   return (
     <>
+      {switcher.visible && error && <Notice tone="danger">{error}</Notice>}
+      {switcher.visible && startView}
+      <div className="entry-resumable" hidden={switcher.visible}>
       <ClassificationLocation root={step === 4 ? executionRoot : root}
         onChoose={step === 1 && (detecting || root) ? () => void chooseRoot() : undefined}>
         {canBrowse && !overview && <div className="classification-feedback-area" ref={setFeedbackArea} />}
@@ -736,6 +751,7 @@ export function ClassificationWorkspace({
               <div className="folder-rail source-selection" id="classification-source-folders">
                 <div className="folder-rail__toolbar">
                   <strong>参与目录</strong>
+                  {switcher.button}
                   {folderTree.length > 0 && <>
                     <Button tone="quiet" onClick={selectAllFolders} aria-label="全选子文件夹" title="全选子文件夹">全选<span className="visually-hidden">子文件夹</span></Button>
                     <Button tone="quiet" onClick={clearFolders} title="清空子目录勾选">清空</Button>
@@ -819,8 +835,7 @@ export function ClassificationWorkspace({
               </div>}
             </>
           ) : (
-            <ClassificationStart choose={() => void chooseRoot()} retry={root ? () => void loadRoot(root, draft) : undefined}
-              timeLapseTarget={purposeConfig.timeLapseTarget} proxyTarget={purposeConfig.proxyTarget} />
+            startView
           )}
         </div>
       ) : null}
@@ -878,6 +893,7 @@ export function ClassificationWorkspace({
           </div>
         </ConfirmationModal>
       ) : null}
+      </div>
     </>
   );
 }

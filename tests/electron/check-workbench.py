@@ -148,8 +148,10 @@ try:
     anchor = top()[0]; density(260)
     check('继续滚动后跟随新锚点', anchor in top())
     cli('press', 'Alt+3')
-    for fixture in ['import-source', 'import-destination']:
-        native('choose', fixture=fixture); click_text('选择'); time.sleep(.15)
+    for fixture, label in [('import-source', '素材来源 · 只读'), ('import-destination', '拍摄批次目录 · 电脑')]:
+        native('choose', fixture=fixture)
+        cli('click', f'.import-path-step [aria-label="选择{label}"]')
+        waitfor(f'document.querySelector(\'.import-path-step [aria-label="更换{label}"]\')!==null')
     click_text('开始扫描')
     waitfor('document.querySelector("[aria-label=\\"选择文件夹 来源根目录\\"]")!==null')
     cli('click', '[aria-label="选择文件夹 来源根目录"]'); click_text('检查复制计划')

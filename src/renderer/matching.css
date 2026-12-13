@@ -20,18 +20,18 @@
 .matching-controls { padding: 7px var(--edge); }
 .matching-controls__hint { margin-right: auto; color: var(--muted); }
 .matching-controls > .button--primary { min-width: 116px; }
-:is(.matching-setup, .import-path-step) .path-picker {
+:is(.entry-inactive .matching-setup, .import-path-step:not(.import-path-step--paths)) .path-picker {
   position: relative;
   border: 1px solid var(--line-strong);
   background: var(--input-bg);
   border-radius: var(--radius);
   min-height: 76px;
 }
-:is(.matching-setup, .import-path-step--paths) .path-picker__copy .eyebrow { font-size: 14px; }
-:is(.matching-setup, .import-path-step) .path-picker .button { color: var(--accent); border-color: var(--accent-border); }
-:is(.matching-setup, .import-path-step--paths) .path-picker:has(.is-empty) { border-style: dashed; }
-:is(.matching-setup, .import-path-step--paths) .path-picker:has(.is-empty):is(:hover, :focus-within) { border-color: var(--accent); background: var(--accent-soft); }
-:is(.matching-setup, .import-path-step--paths) .path-picker:has(.is-empty) .button::after { position: absolute; content: ""; inset: 0; }
+.matching-setup .path-picker__copy .eyebrow { font-size: 14px; }
+:is(.entry-inactive .matching-setup, .import-path-step:not(.import-path-step--paths)) .path-picker .button { color: var(--accent); border-color: var(--accent-border); }
+.entry-inactive .matching-setup .path-picker:has(.is-empty) { border-style: dashed; }
+.entry-inactive .matching-setup .path-picker:has(.is-empty):is(:hover, :focus-within) { border-color: var(--accent); background: var(--accent-soft); }
+.entry-inactive .matching-setup .path-picker:has(.is-empty) .button::after { position: absolute; content: ""; inset: 0; }
 .matching-feedback:empty { display: none; }
 .matching-feedback { flex: none; max-height: 20dvh; overflow: auto; }
 .matching-feedback .notice { margin: 4px 0; }
@@ -39,23 +39,6 @@
 .matching-feedback .paginated-list { flex-basis: 100%; }
 .matching-feedback:has(> .button) > .notice { flex: 1; }
 
-.workspace:is(.workspace--reconcile, .workspace--duplicates):has(> .matching-setup:not([hidden])):not(:has(.reconcile-results, .duplicates-results)) {
-  padding: var(--start-offset) max(16px, (100% - var(--scope-width)) / 2) 16px;
-}
-.workspace:not(:has(.reconcile-results, .duplicates-results)) > .matching-setup:not([hidden]) {
-  border: 1px solid var(--line);
-  border-radius: 6px 6px 0 0;
-  gap: 20px;
-  padding: 24px;
-}
-.workspace:not(:has(.reconcile-results, .duplicates-results)) > .matching-setup:not([hidden]) + .matching-controls {
-  border: 1px solid var(--line);
-  border-top: 0;
-  border-radius: 0 0 6px 6px;
-  padding: 12px 24px;
-  background: var(--surface-raised);
-}
-.workspace:not(:has(.reconcile-results, .duplicates-results)) .matching-setup .path-picker { min-height: 100px; }
 .workspace:has(.reconcile-results, .duplicates-results) .matching-setup { max-height: 34dvh; overflow: auto; }
 .workspace--reconcile > .preparation-status, .duplicates-pending {
   width: min(700px, 100%);

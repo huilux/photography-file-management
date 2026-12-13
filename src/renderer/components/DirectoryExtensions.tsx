@@ -4,13 +4,7 @@ import { PreparationStatus } from './PreparationStatus';
 import { useEffect, useRef, useState } from 'react';
 import type { ExtensionCount } from '../../shared/contracts';
 import { parseExtensionInput, errorMessage } from '../lib/format';
-
-function directoryReadMessage(reason: string): string {
-  if (/\b(?:ENOENT|ENOTDIR)\b/u.test(reason)) return '目录不存在或存储设备未连接，请重新选择目录。';
-  if (/\b(?:EACCES|EPERM)\b/u.test(reason)) return '没有权限读取目录，请检查权限或重新选择目录。';
-  if (reason.includes('符号链接或非目录')) return '所选路径不是可用的真实目录，请重新选择目录。';
-  return `无法读取目录，请检查目录或重新选择。${reason}`;
-}
+import { directoryReadMessage } from '../lib/directory-request';
 
 export function DirectoryExtensions({ directory, side, value, sidecarExtensions, onChange, onBusy }: {
   directory: string; side: 'A' | 'B'; value: string; sidecarExtensions: string[];
@@ -50,7 +44,7 @@ export function DirectoryExtensions({ directory, side, value, sidecarExtensions,
       if (rootWarning) setWarning(directoryReadMessage(rootWarning.reason));
       else if (result.warnings.length) setWarning(result.warnings.map((item) => `${item.path}：${item.reason}`).join('；'));
     }).catch((error) => {
-      if (active && preparation.isCurrent(taskId)) { setWarning(directoryReadMessage(errorMessage(error))); latest.current.onChange(''); }
+      if (active && preparation.isCurrent(taskId)) { setWarning(directoryReadMessage(error)); latest.current.onChange(''); }
     }).finally(() => {
       if (active && preparation.isCurrent(taskId)) { setBusy(false); latest.current.onBusy(false); }
       preparation.finish(taskId);
@@ -64,8 +58,8 @@ export function DirectoryExtensions({ directory, side, value, sidecarExtensions,
   return <div className="directory-extensions">
     <div className="directory-extensions__heading">
       <span>参与后缀 {extensions.length ? <small>已选 {selected.size} 种 · {fileCount} 个文件</small> : null}</span>
-      <button className="button button--quiet" disabled={busy} aria-label={`刷新后缀 · 目录 ${side}`} onClick={() => setRefresh((current) => current + 1)}>
-        <RefreshCw size={14} />刷新后缀
+      <button className="button button--quiet" disabled={busy} aria-label={`刷新后缀 · 目录 ${side}`} title="刷新后缀" onClick={() => setRefresh((current) => current + 1)}>
+        <RefreshCw size={14} /><span className="refresh-label">刷新后缀</span>
       </button>
       {extensions.length > 1 ? <button className="button button--quiet"
         aria-label={`${allSelected ? '清空' : '全选'}目录 ${side} 后缀`}

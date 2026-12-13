@@ -99,13 +99,13 @@ Linux 的菜单栏通过窗口可见性设置隐藏，保留原生菜单快捷�
 
 键位偏好由主进程验证并持久保存；渲染器通过 [keyboard-mode.ts](../src/renderer/lib/keyboard-mode.ts) 的上下文提供标准 / Vim 模式，在拥有焦点的导航区域解析按键并调用已有动作，不合成或转发 DOM 键盘事件。gg 前缀属于当前导航区域，失焦及模式变化后清除；预览沿用原有模态、输入控件和全屏边界，键位切换不参与文件计划授权。
 
-[main.tsx](../src/renderer/main.tsx) 依次加载 [styles.css](../src/renderer/styles.css) 的主题、字体与基础控件，[shell.css](../src/renderer/shell.css) 的导航、弹层、操作区和恢复框架，[workbench.css](../src/renderer/workbench.css) 的选片布局，以及 [viewer.css](../src/renderer/viewer.css) 的查看器。其后依次加载 [matching.css](../src/renderer/matching.css)、[ingest.css](../src/renderer/ingest.css)、[selection.css](../src/renderer/selection.css)、[classification.css](../src/renderer/classification.css)、[plans.css](../src/renderer/plans.css)、[execution.css](../src/renderer/execution.css) 和 [preferences.css](../src/renderer/preferences.css)。控件优先复用语义变量，深浅主题同时调整。危险、警告、成功与焦点各有文字或图形标识。
+[main.tsx](../src/renderer/main.tsx) 依次加载 [styles.css](../src/renderer/styles.css) 的主题、字体与基础控件，[shell.css](../src/renderer/shell.css) 的导航、弹层、操作区和恢复框架，[workbench.css](../src/renderer/workbench.css) 的选片布局，以及 [viewer.css](../src/renderer/viewer.css) 的查看器。其后依次加载 [matching.css](../src/renderer/matching.css)、[ingest.css](../src/renderer/ingest.css)、[selection.css](../src/renderer/selection.css)、[classification.css](../src/renderer/classification.css)、[plans.css](../src/renderer/plans.css)、[execution.css](../src/renderer/execution.css)、[entry.css](../src/renderer/entry.css) 和 [preferences.css](../src/renderer/preferences.css)。控件优先复用语义变量，深浅主题同时调整。危险、警告、成功与焦点各有文字或图形标识。
 
 ### 工作区布局约定
 
 | 层级 | 共用界面 | 工作区保留的差异 |
 | --- | --- | --- |
-| 进入与选目录 | [WorkspaceHeading 与 PathPicker](../src/renderer/components/Ui.tsx) 使用统一的起始位置、标题层级与路径控件，单目录入口可用 WorkspaceStart | 对账并列两端，导入标明只读来源与复制方向，归类标明同盘移动，查重显示递归范围 |
+| 进入与选目录 | [FolderWorkbench](../src/renderer/components/entry/FolderWorkbench.tsx) 保持目录树、当前目录大图、右侧任务面板和固定开始操作，单目录用 SingleFolderStart | 对账独立指定两端，导入标明只读来源与复制方向，归类标明同盘移动，查重显示递归范围 |
 | 选片 | 左侧目录、中间素材、右侧检查器。路径和面板开关在上，视图及密度在下，默认网格 | 浏览按本层查看和清理，导入逐文件独立挑选，归类先指定参与范围再应用用途 |
 | 核对 | 整批统计在上，连续明细在左，问题与处理方式在右，固定操作区在下 | 复制以动作筛选，移动以用途筛选，冲突和授权各由对应计划判断 |
 | 执行与结果 | 状态、真实进度、收尾说明、停止操作和报告在两条流程中位置一致 | 导入停止保留已发布副本，归类停止可回滚。只有真正可停止时提供相应操作 |
@@ -115,6 +115,8 @@ Linux 的菜单栏通过窗口可见性设置隐藏，保留原生菜单快捷�
 
 [WorkbenchHeader](../src/renderer/components/WorkbenchHeader.tsx) 将六个工作区、键位速查和主题开关放在同一行，工作区顺序对应 Alt+1 至 Alt+6。顶栏高 40px。浏览路径、搜索、体检和面板开关共用一行，高度由控件与间距决定。面板标题默认高 38px，网格密度、视图、挑选与范围共用底栏。单图的格式与排序移动到底栏。中栏按实际可用宽度调整视图切换、格式计数和单图参数的排列。正文使用 13px 中文无衬线字体和 1.5 倍行高，辅助文字为 12px，常规按钮最小高度 32px。
 
+- [位置服务](../src/main/services/directory-places.ts) 只检查系统已知的目录入口，按路径去重。无参数 IPC 限主窗口主框架。[useDirectoryPreview](../src/renderer/components/entry/use-directory-preview.ts) 在导航、刷新和离开时负责目录观察的替换与取消，记录当前根、路径和最近打开位置，不写入偏好。只有工作区传入的赋值回调能把当前路径交给相应业务。见 [ADR-0024](adr/0024-folder-navigation.md)。
+- [BrowserDirectoryTree](../src/renderer/components/BrowserDirectoryTree.tsx) 的目录选择模式保留键盘导航，用任务标记替代两列数量，并跳过可见子目录的后台计数。[DirectoryLoupe](../src/renderer/components/entry/DirectoryLoupe.tsx) 按目录隔离图片，复用 usePreviewFrame、VirtualFilmstrip 及 FilePreviewDialog。浏览与归类重新选择时暂时隐藏已有内容。返回恢复原工作区与触发按钮焦点。对账和查重在结果页保留原范围控件，卸载目录预览。
 - [MediaTools](../src/renderer/components/MediaTools.tsx) 统一面板开关、网格、单图、列表和密度。浏览、导入和归类共享 [InspectorMedia](../src/renderer/components/InspectorMedia.tsx) 的当前画面及文件标题。[SelectionViewer](../src/renderer/components/SelectionViewer.tsx) 复用导入与归类的定位、单图、胶片条、元数据、只读大图与焦点返回。浏览另有目录历史、对比和清理，保留自己的操作状态。
 - [useBrowserPanels](../src/renderer/lib/use-browser-panels.ts) 分开记录两侧面板的目标宽度和窗口可用宽度。F9 在当前工作区内恢复上次收起的面板组合。面板收起时保留目录树状态，宽度和显隐不写入偏好。
 - [VirtualMediaGrid.tsx](../src/renderer/components/VirtualMediaGrid.tsx) 的 `mediaGridLayout` 根据实测宽度和期望密度计算列数，用 3:2 照片框、边框、两行文字和间隔推导行高。短窗口会按视口高度约束行高并保持完整构图。暂时隐藏的网格不使用零尺寸重算锚点。几何常量通过 CSS 自定义属性传入网格。键盘翻页、顶部照片锚点和可见区使用同一几何模型。[BrowserThumbnail](../src/renderer/components/BrowserThumbnail.tsx) 仅呈现已有选择和文件观察。

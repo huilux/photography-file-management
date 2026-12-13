@@ -27,3 +27,4 @@ ADR 记录决策原因与代价，当前行为以[功能规格](../functional-sp
 | [0021](0021-continuous-review-and-preview.md) | 连续核对长列表与切换预览 | 已接受 |
 | [0022](0022-window-recovery.md) | 工作区渲染异常与窗口恢复 | 已接受 |
 | [0023](0023-import-session.md) | 素材导入的会话草稿与重新核对 | 已接受 |
+| [0024](0024-folder-navigation.md) | 目录导航与任务范围分离 | 已接受 |

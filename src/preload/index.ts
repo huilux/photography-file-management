@@ -43,6 +43,7 @@ const api: PhotographyApi = {
   updatePreferences: (patch) => ipcRenderer.invoke(IPC.preferencesUpdate, patch),
   chooseDirectory: (title, defaultPath) =>
     ipcRenderer.invoke(IPC.directoryChoose, { title, defaultPath }),
+  getDirectoryPlaces: () => ipcRenderer.invoke(IPC.directoryPlaces),
   reconcile: (request) => ipcRenderer.invoke(IPC.reconcileRun, request),
   invalidateReconcile: () => ipcRenderer.invoke(IPC.reconcileInvalidate),
   cancelCleanup: (taskId) => ipcRenderer.invoke(IPC.cleanupCancel, taskId),

@@ -8,6 +8,7 @@ import { IconButton } from './Ui';
 export type MediaView = 'grid' | 'single' | 'list';
 type Panels = ReturnType<typeof useBrowserPanels>;
 const labels = {
+  entry: ['目录预览面板', '文件夹栏', 'entry-folders', 'entry-task'],
   browse: ['浏览面板', '文件夹栏', 'browser-folder-rail', 'browser-inspector'],
   import: ['导入面板', '文件夹', 'import-folder-tree', 'import-inspector'],
   classify: ['归类面板', '目录', 'classification-source-folders', 'classification-inspector'],
@@ -17,7 +18,7 @@ export function MediaPanelTools({ panels, workspace }: { panels: Panels; workspa
   const { showFolders, setShowFolders, showInspector, setShowInspector, togglePanels } = panels;
   const [label, folders, treeId, inspectorId] = labels[workspace];
   const left = (showFolders ? '收起' : '展开') + folders;
-  const right = showInspector ? '收起检查器' : '展开检查器';
+  const right = (showInspector ? '收起' : '展开') + (workspace === 'entry' ? '任务面板' : '检查器');
   const hidden = !showFolders && !showInspector;
   const both = hidden ? '还原面板' : '隐藏两侧面板';
   return <div className="browser-panel-tools" role="group" aria-label={label}>

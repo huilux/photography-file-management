@@ -13,6 +13,7 @@ import './selection.css';
 import './classification.css';
 import './plans.css';
 import './execution.css';
+import './entry.css';
 import './preferences.css';
 
 const root = document.getElementById('root');

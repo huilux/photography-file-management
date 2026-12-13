@@ -8,6 +8,7 @@ export const IPC = {
   preferencesResetCorrupted: 'preferences:reset-corrupted',
   preferencesUpdate: 'preferences:update',
   directoryChoose: 'directory:choose',
+  directoryPlaces: 'directory:places',
   reconcileRun: 'reconcile:run',
   reconcileInvalidate: 'reconcile:invalidate',
   reconcileDelete: 'reconcile:delete',

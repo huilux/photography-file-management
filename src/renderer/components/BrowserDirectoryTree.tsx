@@ -1,4 +1,4 @@
-import { requestDirectoryListing } from '../lib/directory-request';
+import { requestDirectoryListing, withinDirectory, folderName, directoryReadMessage } from '../lib/directory-request';
 import {
   ChevronDown,
   ChevronRight,
@@ -10,15 +10,13 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { DirectoryListing } from '../../shared/contracts';
-import { errorMessage } from '../lib/format';
 import { useKeyboardMode, useNavigationKey } from '../lib/keyboard-mode';
 
 type Node = { directories: DirectoryListing['directories']; fileCount: number; sidecarCount: number; incomplete: boolean };
-const within = (path: string, root: string) => path === root || path.startsWith(root === '/' ? '/' : `${root}/`);
 function ancestors(path: string, root: string): string[] {
-  if (!within(path, root)) return [];
+  if (!withinDirectory(path, root)) return [];
   const result = [root];
   let current = root.replace(/\/$/u, '');
   for (const part of path.slice(root.length).split('/').filter(Boolean)) {
@@ -29,11 +27,14 @@ function ancestors(path: string, root: string): string[] {
 }
 
 /** Session-only, lazy directory observations; never crawls unexpanded descendants. */
-export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavigate }: {
+export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavigate, picker, navigation }: {
   root: string;
   listing: DirectoryListing | null;
   sidecarExtensions: string[];
   onNavigate: (path: string) => void;
+  navigation?: ReactNode;
+  /** A task picker never reads sibling directories just to display counts. */
+  picker?: { includeHidden: boolean; marks: ReadonlyMap<string, string>; places: ReactNode };
 }) {
   const keyboardMode = useKeyboardMode();
   const navigationKey = useNavigationKey();
@@ -44,7 +45,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterQuery, setFilterQuery] = useState('');
   const errorsRef = useRef(errors); errorsRef.current = errors;
-  const scope = `${root}\0${sidecarExtensions.join('\0')}`;
+  const scope = `${root}\0${sidecarExtensions.join('\0')}\0${picker?.includeHidden}`;
   const activeScope = useRef(scope);
   const observations = useRef(new Map<string, Node>());
   const requests = useRef(new Map<string, { promise: Promise<void>; cancel(): void }>());
@@ -59,8 +60,12 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   const backgroundReads = useRef(0);
 
   function observe(next: DirectoryListing) {
-    if (!within(next.directory, root)) return;
-    const node = { directories: next.directories.filter(child => within(child.path, root) && child.path !== next.directory), fileCount: next.files.length + next.sidecarCount, sidecarCount: next.sidecarCount, incomplete: next.warnings.length > 0 };
+    if (!withinDirectory(next.directory, root)) return;
+    const node = {
+      directories: next.directories.filter(child => withinDirectory(child.path, root) && child.path !== next.directory
+        && (!picker || picker.includeHidden || !child.name.startsWith('.'))),
+      fileCount: next.files.length + next.sidecarCount, sidecarCount: next.sidecarCount, incomplete: next.warnings.length > 0,
+    };
     observations.current.set(next.directory, node);
     // A newer authoritative observation supersedes the old loading state as well.
     requests.current.get(next.directory)?.cancel();
@@ -71,7 +76,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   }
 
   function read(path: string): Promise<void> {
-    if (!within(path, root)) return Promise.resolve();
+    if (!withinDirectory(path, root)) return Promise.resolve();
     const existing = requests.current.get(path);
     if (existing) return existing.promise;
     const requestGeneration = generation.current;
@@ -81,7 +86,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
     const request = operation.promise.then(next => {
       if (requestGeneration === generation.current && next.directory === path && observations.current.get(path) === previousObservation) observe(next);
     }).catch((error: unknown) => {
-      if (requestGeneration === generation.current && observations.current.get(path) === previousObservation) setErrors(current => new Map(current).set(path, errorMessage(error)));
+      if (requestGeneration === generation.current && observations.current.get(path) === previousObservation) setErrors(current => new Map(current).set(path, directoryReadMessage(error)));
     }).finally(() => {
       if (requestGeneration !== generation.current || requests.current.get(path)?.promise !== request) return;
       requests.current.delete(path);
@@ -118,7 +123,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
       setNodes(new Map()); setErrors(new Map()); setPending(new Set()); setExpanded(new Set([root]));
       setFilterQuery('');
     }
-    if (!listing || !within(listing.directory, root)) return;
+    if (!listing || !withinDirectory(listing.directory, root)) return;
     observe(listing);
     const parents = ancestors(listing.directory, root);
     setExpanded(current => new Set([...current, ...parents.slice(0, -1)]));
@@ -158,13 +163,13 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
       }
       return false;
     };
-    const rootName = root.split('/').filter(Boolean).at(-1) || '/';
+    const rootName = folderName(root);
     visit(root, rootName);
     return allowed;
   }, [needle, root, nodes]);
 
   useEffect(() => {
-    if (typeof IntersectionObserver === 'undefined') return;
+    if (picker || typeof IntersectionObserver === 'undefined') return;
     let active = true;
     const observer = new IntersectionObserver(entries => {
       if (!active || activeScope.current !== scope) return;
@@ -214,7 +219,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
   };
 
   function locateCurrent() {
-    if (!listing?.directory || !within(listing.directory, root)) return;
+    if (!listing?.directory || !withinDirectory(listing.directory, root)) return;
     if (filterQuery) setFilterQuery('');
     const parents = ancestors(listing.directory, root);
     setExpanded(current => new Set([...current, ...parents.slice(0, -1)]));
@@ -265,13 +270,14 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
     const visibleChildren = node ? (visibleByFilter ? node.directories.filter(child => visibleByFilter.has(child.path)) : node.directories) : [];
     const open = Boolean(visibleByFilter ? visibleChildren.length > 0 : expanded.has(path));
     const selected = listing?.directory === path;
+    const mark = picker?.marks.get(path);
     const mayExpand = !node || node.directories.length > 0;
     const status = errors.get(path) ?? (pending.has(path) ? '正在读取本层数量' : '可见时后台读取本层数量');
     const unknownCount = errors.has(path) ? '!' : pending.has(path) ? '…' : '—';
     const description = node ? `本层 ${node.directories.length} 个文件夹，${node.fileCount} 个文件（素材 ${node.fileCount - node.sidecarCount}、附属文件 ${node.sidecarCount}）${node.incomplete ? '；文件读取不完整，已知数量为下限' : ''}` : status;
     return <div key={path} className="browser-tree-node" role="treeitem" data-tree-path={path} data-tree-name={name}
       aria-label={name} aria-level={depth + 1} aria-posinset={position} aria-setsize={siblings}
-      aria-description={description}
+      aria-description={picker ? mark : description}
       aria-selected={selected} aria-expanded={mayExpand ? open : undefined}
       tabIndex={focusedPath === path ? 0 : -1} onFocus={event => { if (event.target === event.currentTarget) setFocusedPath(path); }}
       onKeyDown={event => onTreeKey(event, path)}>
@@ -286,8 +292,10 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
             {selected ? <FolderOpen size={15} /> : <Folder size={15} />}<span>{name}</span>
           </button>
         </div>
-        <small data-tree-count="folders" title={node ? `本层 ${node.directories.length} 个子文件夹，不含更深层目录；刷新该目录可更新` : status}>{node ? node.directories.length : unknownCount}</small>
-        <small data-tree-count="files" title={node ? `${description}；不含子文件夹内文件；刷新该目录可更新` : status}>{node ? `${node.fileCount}${node.incomplete ? '+' : ''}` : unknownCount}</small>
+        {picker ? mark && <span className="folder-mark">{mark}</span> : <>
+          <small data-tree-count="folders" title={node ? `本层 ${node.directories.length} 个子文件夹，不含更深层目录；刷新该目录可更新` : status}>{node ? node.directories.length : unknownCount}</small>
+          <small data-tree-count="files" title={node ? `${description}；不含子文件夹内文件；刷新该目录可更新` : status}>{node ? `${node.fileCount}${node.incomplete ? '+' : ''}` : unknownCount}</small>
+        </>}
       </div>
       {errors.has(path) ? <div className="browser-tree-error" role="alert"><span>{errors.get(path)}</span><button type="button" disabled={pending.has(path)} onClick={() => void read(path)}>重试读取文件夹 {name}</button></div> : null}
       {open && visibleChildren.length ? <div className="folder-rail__children" role="group">{visibleChildren.map((child, index) => renderNode(child.path, child.name, depth + 1, index + 1, visibleChildren.length))}</div> : null}
@@ -296,13 +304,15 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
 
   let countDigits = 3;
   for (const node of nodes.values()) countDigits = Math.max(countDigits, String(node.directories.length).length, String(node.fileCount).length + (node.incomplete ? 1 : 0));
-  const rootName = root.split('/').filter(Boolean).at(-1) || '/';
+  const rootName = folderName(root);
   const emptyFilterResult = Boolean(visibleByFilter && visibleByFilter.size === 0);
 
-  return <aside id="browser-folder-rail" className="folder-rail" style={{ '--browser-tree-count-width': `${Math.max(34, countDigits * 7)}px` } as CSSProperties}>
+  return <aside id={picker ? 'entry-folder-tree' : 'browser-folder-rail'} className="folder-rail" style={{ '--browser-tree-count-width': `${Math.max(34, countDigits * 7)}px` } as CSSProperties}>
     <div className="folder-rail__toolbar">
-      <strong title="单击查看素材 · 双击展开/收起 · 仅统计本层（文件含附属文件）">文件夹</strong>
+      {picker ? <h2 title="单击预览 · 双击展开或收起">文件夹</h2>
+        : <strong title="单击查看素材 · 双击展开/收起 · 仅统计本层（文件含附属文件）">文件夹</strong>}
       <div className="folder-rail__actions">
+        {navigation}
         <button
           type="button"
           className={`icon-button ${filterOpen || needle ? 'is-active' : ''}`}
@@ -325,7 +335,7 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
           className="icon-button"
           aria-label="定位当前文件夹"
           title="定位到当前浏览目录"
-          disabled={!listing?.directory || !within(listing.directory, root)}
+          disabled={!listing?.directory || !withinDirectory(listing.directory, root)}
           onClick={locateCurrent}
         >
           <Crosshair size={14} />
@@ -369,11 +379,11 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
       </div>
     ) : null}
     <div ref={scrollRef} className="browser-tree-scroll">
-      <div className="folder-rail__heading">
+      {picker ? <h3 className="entry-places-label">已打开的位置</h3> : <div className="folder-rail__heading">
         <strong>名称</strong>
         <span title="仅统计本层子文件夹数，不含更深层目录">文件夹</span>
         <span title="仅统计本层文件数，含附属文件；不完整显示 +">文件</span>
-      </div>
+      </div>}
       {emptyFilterResult ? (
         <div className="browser-tree-empty" role="status">
           <span>没有匹配的文件夹</span>
@@ -385,7 +395,8 @@ export function BrowserDirectoryTree({ root, listing, sidecarExtensions, onNavig
           onBlurCapture={event => { if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) focusInside.current = false; }}
         >{root ? renderNode(root, rootName, 0) : null}</div>
       )}
+      {!needle && picker?.places}
     </div>
-    <div className="folder-rail__scope">仅统计本层 · 文件含附属文件</div>
+    {!picker && <div className="folder-rail__scope">仅统计本层 · 文件含附属文件</div>}
   </aside>;
 }

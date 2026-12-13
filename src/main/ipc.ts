@@ -4,13 +4,14 @@ import { registerBrowserTrash } from './browser-trash-ipc';
 import type { BrowserTrashService } from './services/browser-trash';
 import { FileTask } from './file-task';
 import { createCleanupTasks } from './cleanup-ipc';
-import { clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import { unlink } from 'node:fs/promises';
 import { z } from 'zod';
 import { createPreparationTasks } from './preparation-ipc';
 import { IPC } from '../shared/ipc-channels';
 import type { ClassificationExecutionResult, PreferencesPatch } from '../shared/contracts';
 import { listDirectory } from './services/browser';
+import { directoryPlaces } from './services/directory-places';
 import { ClassificationService } from './services/classification';
 import { ImportService } from './services/import-service';
 import { DuplicateService } from './services/duplicate-service';
@@ -181,6 +182,11 @@ export function registerIpcHandlers(
       return await services.preferences.update(patch);
     }
     finally { if (affectsClassification) classificationSettingsSaves -= 1; finishBrowserSettings?.(); }
+  });
+
+  ipcMain.handle(IPC.directoryPlaces, (event, raw: unknown) => {
+    assertMaintenanceRequest(event, raw);
+    return directoryPlaces(app.getPath('home'), app.getPath('pictures'));
   });
 
   ipcMain.handle(IPC.directoryChoose, async (_event, raw: unknown) => {

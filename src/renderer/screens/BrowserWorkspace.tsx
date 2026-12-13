@@ -4,7 +4,7 @@ import { usePreviewFrame } from '../lib/use-preview-frame';
 import { InspectorSidecars } from '../components/InspectorSidecars';
 import { MetadataDetails } from '../components/MetadataInspector';
 import { compareCaptureTimes, metadataCaptureTime, type CaptureTime } from '../../shared/capture-time';
-import { requestDirectoryListing } from '../lib/directory-request';
+import { requestDirectoryListing, withinDirectory } from '../lib/directory-request';
 import { requestMetadata } from '../lib/metadata-request';
 import { shareRead, type SharedRead } from '../../shared/shared-read';
 import {
@@ -71,7 +71,8 @@ import { PhotoComparison } from '../components/PhotoComparison';
 import { MediaPreview } from '../components/MediaPreview';
 import { metadataReadFailure, retainMetadataOnFailure } from '../lib/metadata-read-failure';
 import { fileReadKey, fileWithMetadataInfo } from '../lib/metadata-file-info';
-import { Button, WorkspaceStart, IconButton, Notice, Spinner } from '../components/Ui';
+import { SingleFolderStart, useFolderSwitcher } from '../components/entry/FolderWorkbench';
+import { Button, IconButton, Notice, Spinner } from '../components/Ui';
 import {
   errorMessage,
   naturalCollator,
@@ -80,11 +81,8 @@ import {
 import { kindFilters, mediaKind, MediaKindFilter, type KindFilter } from '../components/MediaKindFilter';
 
 function isWithinBrowserRoot(directory: string, root: string): boolean {
-  if (!root) return true;
-  return directory === root || directory.startsWith(root === '/' ? '/' : `${root}/`);
+  return !root || withinDirectory(directory, root);
 }
-
-
 
 export function BrowserWorkspace({
   preferences,
@@ -95,6 +93,7 @@ export function BrowserWorkspace({
   setPreferences: Dispatch<SetStateAction<AppPreferences | null>>;
   onExecutionStateChange?: (busy: boolean) => void;
 }) {
+  const switcher = useFolderSwitcher();
   const [root, setRoot] = useState(preferences.browser.root ?? '');
   const [listing, setListing] = useState<DirectoryListing | null>(null);
   const [selectedPath, setSelectedPath] = useState('');
@@ -205,6 +204,7 @@ export function BrowserWorkspace({
     requestAnimationFrame(focusResults);
   }, [compareMode, multiMode, focusResults]);
   useEffect(() => {
+    if (switcher.visible) return;
     const key = (event: KeyboardEvent) => {
       if (!layoutRef.current || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey
         || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
@@ -232,7 +232,7 @@ export function BrowserWorkspace({
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [focusResults, keyboardMode, layoutRef, switchView, togglePanels]);
+  }, [focusResults, keyboardMode, layoutRef, switchView, togglePanels, switcher.visible]);
   const captureCache = useRef<{ listing: DirectoryListing | null; values: Record<string, CaptureTime | null>; errors: Record<string, string>; complete: boolean }>({ listing: null, values: {}, errors: {}, complete: false });
   const metadataRequests = useRef<{
     listing: DirectoryListing | null;
@@ -393,6 +393,7 @@ export function BrowserWorkspace({
   const parentDirectory = listing?.parent && listing.directory !== root && isWithinBrowserRoot(listing.parent, root)
     ? listing.parent : null;
   useEffect(() => {
+    if (switcher.visible) return;
     const handleHistoryShortcut = (event: KeyboardEvent) => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || event.isComposing
         || previewPath || ownsPreviewKeys(event.target) || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
@@ -410,7 +411,7 @@ export function BrowserWorkspace({
     };
     window.addEventListener('keydown', handleHistoryShortcut);
     return () => window.removeEventListener('keydown', handleHistoryShortcut);
-  }, [history, parentDirectory, previewPath]);
+  }, [history, parentDirectory, previewPath, switcher.visible]);
 
   useEffect(() => {
     if (listing && selectedPath) selectedByDirectory.current.set(listing.directory, selectedPath);
@@ -672,10 +673,15 @@ export function BrowserWorkspace({
     setMetadataFilterAttempt((current) => current + 1);
   }
 
+  async function enterRoot(directory: string) {
+    if (switcher.visible && directory === root) { switcher.close(); return; }
+    if (await loadDirectory(directory, { saveRoot: true })) switcher.close();
+  }
+
   async function chooseRoot() {
     try {
       const choice = await window.photography.chooseDirectory('选择素材浏览起点', root || undefined);
-      if (choice) await loadDirectory(choice.path, { saveRoot: true });
+      if (choice) await enterRoot(choice.path);
     } catch (caught) {
       setError(`选择浏览起点失败：${errorMessage(caught)}`);
     }
@@ -870,21 +876,24 @@ export function BrowserWorkspace({
   }
   const trashFeedback = trashResult ? <div className="browser-trash-result" role="status"><span>{trashResult.removedPaths.length ? `已移入回收站 ${trashResult.removedPaths.length} 个文件。` : '未移入任何文件。'}{trashResult.stopped ? '任务已停止。' : ''}{trashResult.failures.length ? `${trashResult.failures.length} 个文件未成功，请查看任务报告。` : ''}{trashResult.refreshError}</span><TaskReportAction reportId={trashResult.reportId} reportError={trashResult.reportError} /></div> : null;
 
-  if (!root && !listing) {
-    return (
-      <WorkspaceStart icon={<Images />} title="选择一处素材目录"
-        description="从一个本地文件夹开始，查看照片、RAW、视频和拍摄参数。"
-        hint="按目录读取，清理前单独核对回收范围。"
-        actions={<Button tone="primary" onClick={() => void chooseRoot()}><FolderOpen size={17} />选择浏览起点</Button>}>
+  const startView = (
+      <SingleFolderStart title="浏览起点" preferences={preferences} includeHidden
+        initialDirectory={switcher.visible ? listing?.directory ?? root : undefined}
+        onBack={switcher.visible ? switcher.close : undefined}
+        label="选择浏览起点" action="从这里开始浏览" busy={loading}
+        choose={() => void chooseRoot()} enter={directory => void enterRoot(directory)}
+        description="先查看照片和视频，再将当前目录设为浏览起点。"
+        hint="仅浏览当前层。移入回收站前须另行确认。">
         <dl className="scope-reference">
-          <div><dt>浏览照片</dt><dd>方向键选片，Enter 打开大图</dd></div>
-          <div><dt>调整视图</dt><dd>F9 收起或恢复两侧面板</dd></div>
-          <div><dt>检查细节</dt><dd>大图中按 1 查看 100%，按 0 适应窗口</dd></div>
+          <div><dt>切换照片</dt><dd>← / →</dd></div>
+          <div><dt>打开大图</dt><dd>Enter</dd></div>
+          <div><dt>切换面板</dt><dd>F9</dd></div>
+          <div><dt>大图缩放</dt><dd>1 查看 100% · 0 适应窗口</dd></div>
         </dl>
         {error && <Notice tone="danger">{error}</Notice>}
-      </WorkspaceStart>
-    );
-  }
+      </SingleFolderStart>
+  );
+  if (!root && !listing) return startView;
 
   const currentDirectory = listing?.directory ?? root;
   const currentSingleFile = sourceSelected;
@@ -928,6 +937,8 @@ export function BrowserWorkspace({
 
   return (
     <>
+      {switcher.visible && startView}
+      <div className="entry-resumable" hidden={switcher.visible}>
       <div className="browser-toolbar">
         <div className="browser-location-bar">
           <div className="browser-location-bar__actions">
@@ -1062,7 +1073,7 @@ export function BrowserWorkspace({
           }
           if (trashKey(event, selectionPending)) { if (multiMode) requestBatchTrash(); else if (sourceSelected) requestTrash([sourceSelected]); }
         }}>
-        <BrowserDirectoryTree root={root} listing={listing} sidecarExtensions={preferences.sidecarExtensions} onNavigate={directory => { if (directory !== listing?.directory) void loadDirectory(directory); }} />
+        <BrowserDirectoryTree navigation={switcher.button} root={root} listing={listing} sidecarExtensions={preferences.sidecarExtensions} onNavigate={directory => { if (directory !== listing?.directory) void loadDirectory(directory); }} />
 
         <BrowserPanelDivider side="left" {...tree} />
 
@@ -1083,7 +1094,7 @@ export function BrowserWorkspace({
           ) : singleViewActive && currentSingleFile ? (
             <div className="browser-single-view" tabIndex={-1} role="group" aria-label="单图浏览">
               <SingleFilePreview file={selected ?? currentSingleFile} compact externalInspector
-                covered={Boolean(previewPath)} suspended={trashExecuting}
+                covered={Boolean(previewPath) || switcher.visible} suspended={trashExecuting}
                 pending={switchingFile} progressName={showProgress ? currentSingleFile.name : undefined}
                 onRequestTrash={selected ? () => requestTrash([selected]) : undefined}
                 trashTitle={trashBlocked || (keyboardMode === 'vim' ? '移入回收站（Delete / dd）' : '移入回收站（Delete）')}
@@ -1223,6 +1234,7 @@ export function BrowserWorkspace({
         />
       ) : null}
       {trashTarget ? <BrowserTrashDialog root={root} files={trashTarget} hiddenCount={trashTarget.filter(file => !visiblePaths.has(file.path)).length} onClose={closeTrash} onResult={receiveTrashResult} onExecuting={busy => { setTrashExecuting(busy); onExecutionStateChange?.(busy); }} /> : null}
+      </div>
     </>
   );
 }

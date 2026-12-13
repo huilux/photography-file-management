@@ -38,29 +38,12 @@
 .copy-route .path-picker__path:hover { color: var(--accent); }
 .import-workspace > .notice, .workspace--classify > .notice { flex: none; max-height: 18vh; overflow: auto; }
 
-.import-path-step { flex: none; display: grid; align-content: start; gap: 8px; padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
-.import-path-step--paths {
-  width: min(var(--scope-width), calc(100% - 32px));
-  margin: var(--start-offset) auto 16px;
-  padding: 24px 24px 0;
-  gap: 16px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-}
+.import-path-step:not(.import-path-step--paths) { flex: none; display: grid; align-content: start; gap: 8px; padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .import-path-step__controls, .import-scan-line { display: flex; align-items: center; gap: 12px; }
 .import-path-step__transfer { color: var(--accent); }
-.import-path-step__hint, .import-path-step__controls p, .import-scan-line { color: var(--muted); font-size: var(--caption); }
+.import-path-step__controls p, .import-scan-line { color: var(--muted); font-size: var(--caption); }
 .import-path-step__bench { display: grid; grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr); gap: 16px; align-items: center; }
 .import-path-step:not(.import-path-step--paths) .path-picker { min-height: 48px; padding: 6px 12px; }
-.import-path-step--paths .path-picker { min-height: 100px; padding: 16px; }
-.import-path-step--paths .import-path-step__controls {
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 6px 6px;
-  margin-inline: -24px;
-  padding: 12px 24px;
-  background: var(--surface-raised);
-}
-.import-path-step--paths .button--primary { min-width: 116px; }
 .import-path-step__controls .button { margin-left: auto; }
 .import-path-step:not(.import-path-step--paths) .path-picker__copy { display: flex; align-items: center; gap: 8px; }
 .import-path-step:not(.import-path-step--paths) .eyebrow { flex: none; }
@@ -199,7 +182,6 @@
   .import-result footer { flex-wrap: wrap; gap: 6px; }
 }
 @media (max-height: 620px) {
-  .import-path-step--paths { gap: 10px; padding-top: 16px; }
   .import-workspace--selection .import-path-step { max-height: 22dvh; }
   .import-selection-summary small { max-width: 240px; }
   .import-extension-options { max-height: 80px; }

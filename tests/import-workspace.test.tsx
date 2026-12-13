@@ -758,7 +758,7 @@ describe('mounted-media import workspace', () => {
       startImportScan: ReturnType<typeof vi.fn>;
     };
     expect(document.querySelector('.workflow-stepper')).toBeNull();
-    expect(document.querySelector('.import-path-step h2')?.textContent).toContain('复制素材');
+    expect(document.querySelector('.import-path-step .entry-task h2')?.textContent).toContain('复制素材');
     await choosePathsAndScan(api);
 
     expect(api.startImportScan).toHaveBeenCalledWith({

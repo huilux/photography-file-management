@@ -1,6 +1,8 @@
 import { ChevronRight, FolderInput, FolderOpen, FolderTree } from 'lucide-react';
 import { PathDetails } from '../PathDetails';
-import { Button, WorkspaceStart } from '../Ui';
+import type { AppPreferences } from '../../../shared/contracts';
+import { SingleFolderStart } from '../entry/FolderWorkbench';
+import { Button } from '../Ui';
 
 export function ClassificationLocation({ root, onChoose, children }: {
   children?: React.ReactNode;
@@ -21,26 +23,28 @@ export function ClassificationLocation({ root, onChoose, children }: {
   </header>;
 }
 
-export function ClassificationStart({ retry, choose, timeLapseTarget, proxyTarget }: {
+export function ClassificationStart({ retry, choose, enter, preferences, timeLapseTarget, proxyTarget, initialDirectory, onBack }: {
+  initialDirectory?: string;
+  onBack?: () => void;
+  preferences: AppPreferences;
+  enter: (directory: string) => void;
   retry?: () => void;
   choose: () => void;
   timeLapseTarget: string;
   proxyTarget: string;
 }) {
-  return <WorkspaceStart className="class-start" icon={<FolderInput />}
-    title={retry ? '归类草稿尚未完成目录核对' : '选择需要归类的素材目录'}
-    description="整理电脑上的拍摄批次。先看图和设置用途，再核对每份文件的去向。"
-    hint="同盘移动，不生成备份。确认前不移动文件。"
-    actions={<>
-      {retry && <Button tone="primary" onClick={retry}>重新核对草稿目录</Button>}
-      <Button tone={retry ? 'secondary' : 'primary'} onClick={choose}><FolderOpen size={17} />选择素材目录</Button>
-    </>}>
+  return <SingleFolderStart className="class-start" preferences={preferences} initialDirectory={initialDirectory} onBack={onBack}
+    title={retry ? '归类草稿尚未完成目录核对' : '本地批次'}
+    description="预览本地拍摄批次，再选择参与归类的目录与用途。"
+    hint="仅同盘移动，不生成备份。确认前不移动文件。"
+    choose={choose} enter={enter} label="选择素材目录" action="用当前目录归类"
+    retry={retry && <Button tone="primary" onClick={retry}>重新核对草稿目录</Button>}>
     <dl className="scope-reference">
       <div><dt>普通素材</dt><dd>按文件后缀指定</dd></div>
       <div><dt>延时摄影</dt><dd><code>{timeLapseTarget}</code></dd></div>
       <div><dt>代理视频</dt><dd><code>{proxyTarget}</code></dd></div>
     </dl>
-  </WorkspaceStart>;
+  </SingleFolderStart>;
 }
 
 export function ScopeFolders({ folders, onInspect }: {
