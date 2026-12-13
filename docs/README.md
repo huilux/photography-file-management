@@ -1,6 +1,6 @@
 # 文档导航
 
-[项目首页与界面截图](../README.md) · [发行版下载](https://github.com/huilux/photography-file-management/releases)
+[项目首页与界面截图](../README.md) · [更新日志](../CHANGELOG.md) · [发行版下载](https://github.com/huilux/photography-file-management/releases)
 
 ## 安装与使用
 

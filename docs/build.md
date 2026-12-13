@@ -4,7 +4,7 @@
 
 ## 在 GitHub Actions 中构建
 
-[Linux packages](../.github/workflows/linux.yml) 在 Ubuntu x86_64 构建机上生成四种包和一份 `SHA256SUMS`。工作流只读仓库内容，普通分支提交和拉取请求不会触发打包。
+[Linux packages](../.github/workflows/linux.yml) 在 Ubuntu x86_64 构建机上生成四种包和一份 `SHA256SUMS`。普通分支提交和拉取请求不会触发打包。手动构建与专用分支验证只上传 Actions 产物。
 
 | 目的 | 操作 |
 | --- | --- |
@@ -15,7 +15,13 @@
 
 工作流按 [.nvmrc](../.nvmrc) 选择 Node.js，用 `npm ci` 安装锁定依赖，运行类型检查和单元测试，再调用 [Electron Forge 配置](../forge.config.ts) 打包。上传前会核对文件、安装 DEB，并在虚拟桌面中启动应用生成一张缩略图。
 
-**构建成功不会自动公开发布。** Actions 产物有保留期限。面向公众分发时，维护者可将四个文件和 `SHA256SUMS` 单独附到对应标签的 [GitHub Release](https://github.com/huilux/photography-file-management/releases)，在发布说明中列出实际验证过的发行版、已知限制和签名状态。不要把二进制包提交到源码仓库。
+## 发布版本
+
+1. 更新 `package.json` 与锁文件的版本，在[更新日志](../CHANGELOG.md)中添加对应的二级标题，例如 `## v0.1.0`。标题下的正文会用作发布说明，写明实际验证范围、已知限制和签名状态。
+2. 确认要发布的提交，推送与版本一致的标签。只有标签推送才会在检查成功后启动独立的草稿任务。仅该任务获得写入权限，下载同一次构建的四个软件包，再次校验后连同 `SHA256SUMS` 上传到预览版草稿。
+3. 打开 [GitHub Releases](https://github.com/huilux/photography-file-management/releases)，核对标签、说明和五个附件，确认预览版选项后再发布。打包本身不会对外发布，也不会替换同名草稿或已发布版本。
+
+如果上传中断，先查看已有草稿。可用同一次 Actions 运行的产物补齐缺失文件并核对整份校验和。不要混用不同运行生成的文件，或将二进制包提交到源码仓库。
 
 ## 本地调试与复现
 

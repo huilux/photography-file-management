@@ -1,0 +1,23 @@
+name: 功能建议
+description: 提出新的摄影工作流或改进现有操作
+title: "[建议] "
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: 你在什么场景下遇到了困难？
+      description: 请用示例文件名描述当前操作，避免透露私人目录或照片信息。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 希望如何改进？
+      description: 如果涉及文件移动、重命名或清理，哪些内容需要提前预览或确认？
+    validations:
+      required: true
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 目前如何解决？
+      description: 可补充替代方法和仍然不便的地方。

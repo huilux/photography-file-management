@@ -3,9 +3,16 @@
   <h1>摄影素材管理</h1>
   <p>在 Linux 上直接浏览、挑选和整理文件夹里的照片、RAW 与视频。</p>
   <p>
+    <a href="https://github.com/huilux/photography-file-management/actions/workflows/linux.yml"><img alt="Linux 构建状态" src="https://github.com/huilux/photography-file-management/actions/workflows/linux.yml/badge.svg?event=push"></a>
+    <a href="https://github.com/huilux/photography-file-management/releases"><img alt="最新版本（含预览版）" src="https://img.shields.io/github/v/release/huilux/photography-file-management?include_prereleases&amp;label=version"></a>
+    <a href="https://github.com/huilux/photography-file-management/releases"><img alt="发行版累计下载次数" src="https://img.shields.io/github/downloads/huilux/photography-file-management/total"></a>
+  </p>
+  <p>
     <a href="https://github.com/huilux/photography-file-management/releases">下载发行版</a> ·
     <a href="docs/linux.md">安装指南</a> ·
     <a href="docs/user-guide.md">使用指南</a> ·
+    <a href="CHANGELOG.md">更新日志</a> ·
+    <a href="https://github.com/huilux/photography-file-management/issues/new/choose">反馈问题</a> ·
     <a href="CONTRIBUTING.md">参与开发</a>
   </p>
 </div>
@@ -16,7 +23,7 @@
 
 ## 下载安装
 
-目前提供 **Linux x86_64** 构建。从 [GitHub Releases](https://github.com/huilux/photography-file-management/releases) 选择一个对应的包，下载同一版本的 `SHA256SUMS`。[安装指南](docs/linux.md)包含校验、安装和卸载命令。若尚无发行版，可[从源码运行](#从源码运行)。
+目前提供 **Linux x86_64 预览版**。从 [GitHub Releases](https://github.com/huilux/photography-file-management/releases) 选择一个对应的包，下载同一版本的 `SHA256SUMS`。[安装指南](docs/linux.md)包含校验、安装和卸载命令。也可[从源码运行](#从源码运行)。
 
 | 系统 | 选择的文件 |
 | --- | --- |
