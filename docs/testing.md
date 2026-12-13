@@ -13,6 +13,8 @@ npm test
 
 文件服务测试使用临时目录；界面测试多数使用 jsdom 和受控 IPC。断言应覆盖故障或边界带来的实际行为，不能仅检查内部函数被调用。修改恢复格式、文件身份或操作后端时，同时检查兼容路径及相邻流程。
 
+发行包另有[跨格式检查](../tests/electron/check-linux-packages.sh)和[启动检查](../tests/electron/check-package.py)。GitHub Actions 在 Ubuntu 上安装 DEB 并检查真实缩略图，其他格式核对包内容。操作步骤与证明范围见[构建与分发](build.md)。
+
 ## 媒体操作与恢复
 
 | 范围 | 回归约束 | 测试入口 |

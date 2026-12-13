@@ -92,6 +92,7 @@ function createWindow(importService: ImportService, classification: Classificati
     show: false,
     backgroundColor: '#202122',
     title: '摄影素材管理',
+    icon: path.join(__dirname, '../../assets/icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

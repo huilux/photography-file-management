@@ -1,15 +1,19 @@
 {
   "name": "photography-file-management",
   "productName": "摄影素材管理",
+  "desktopName": "photography-file-management.desktop",
   "version": "0.1.0",
   "description": "面向摄影素材的本地目录对账、浏览、归类与重复文件检查工具",
+  "homepage": "https://github.com/huilux/photography-file-management",
+  "repository": "github:huilux/photography-file-management",
   "author": "minghui",
   "main": ".vite/build/main.js",
   "private": true,
   "scripts": {
     "start": "electron-forge start",
     "package": "electron-forge package",
-    "make": "electron-forge make",
+    "make": "XDG_CONFIG_HOME=\"$PWD/packaging\" electron-forge make",
+    "release:linux": "npm run make && bash packaging/collect-linux.sh",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"

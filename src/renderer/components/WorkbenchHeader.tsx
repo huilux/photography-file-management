@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
-  Aperture, Files, FolderDown, FolderInput, Images, Keyboard, Moon,
+  Files, FolderDown, FolderInput, Images, Keyboard, Moon,
   PanelsTopLeft, Settings, ShieldCheck, Sun,
 } from 'lucide-react';
+import appIcon from '../../../assets/icon.svg';
 import type { AppTheme, WorkspaceId } from '../../shared/contracts';
 import { useKeyboardMode } from '../lib/keyboard-mode';
 import { modifiedShortcut } from '../lib/preview-shortcuts';
@@ -57,7 +58,7 @@ export function WorkbenchHeader({ workspace, theme, locked, onNavigate, onToggle
     <>
       <header className="sidebar workspace-heading">
         <div className="brand" title="摄影素材台 · 素材保留在本机">
-          <Aperture size={23} strokeWidth={1.8} aria-hidden="true" />
+          <img src={appIcon} alt="" width={23} height={23} draggable={false} />
           <strong>摄影素材台</strong>
         </div>
         <h1 className="visually-hidden">{current.label}</h1>

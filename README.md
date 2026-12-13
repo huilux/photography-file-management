@@ -1,55 +1,67 @@
-# 摄影素材管理
+<div align="center">
+  <img src="assets/icon.svg" width="88" height="88" alt="">
+  <h1>摄影素材管理</h1>
+  <p>在 Linux 上直接浏览、挑选和整理文件夹里的照片、RAW 与视频。</p>
+  <p>
+    <a href="https://github.com/huilux/photography-file-management/releases">下载发行版</a> ·
+    <a href="docs/linux.md">安装指南</a> ·
+    <a href="docs/user-guide.md">使用指南</a> ·
+    <a href="CONTRIBUTING.md">参与开发</a>
+  </p>
+</div>
 
-面向 Linux 的本地摄影素材工具，用于目录对账、浏览照片与 RAW、导入素材、归类和重复文件扫描。应用以当前文件系统为准，不建立持久素材库。
+![素材浏览的单图模式。在左侧切换文件夹，底部胶片条连续选片，右侧查看快门、光圈、焦距和 ISO](assets/screenshots/photo.webp)
 
-## 功能
+拍完一张卡，想先看照片，再决定哪些要复制？打开已挂载的存储卡，挑选要保留的文件，核对目标路径后再复制。已经存放在电脑里的素材可以直接打开，无需先导入图库。
 
-| 工作区 | 用途 |
+## 下载安装
+
+目前提供 **Linux x86_64** 构建。从 [GitHub Releases](https://github.com/huilux/photography-file-management/releases) 选择一个对应的包，下载同一版本的 `SHA256SUMS`。[安装指南](docs/linux.md)包含校验、安装和卸载命令。若尚无发行版，可[从源码运行](#从源码运行)。
+
+| 系统 | 选择的文件 |
 | --- | --- |
-| 目录对账 | 按文件名主体配对两个目录，查看差异、并排对比，确认后清理单侧文件 |
-| 素材浏览 | 目录树与缩略图浏览、元数据筛选、原图查看、2～4 张照片对比、多选与确认后批量移入回收站、延时素材体检 |
-| 素材导入 | 从已挂载目录挑选文件，保留相对路径和修改时间，无覆盖复制到拍摄批次目录，可选 SHA-256 完整校验 |
-| 导入归类 | 预览移动计划，按后缀或用途整理，支持延时连续编号、停止回滚和最近一次撤销 |
-| 重复文件扫描 | 按文件内容识别重复，核对保留副本后将选中项移入回收站 |
-| 设置 | 管理附属文件后缀、归类规则、延时和代理目录，查看与清理预览缓存，诊断媒体工具环境，查看和导出任务报告 |
+| Debian、Ubuntu、Linux Mint | `_amd64.deb` |
+| Fedora 等使用 DNF 的发行版 | `.x86_64.rpm` |
+| Arch Linux、Manjaro | `-x86_64.pkg.tar.zst` |
+| 其他使用 glibc 的 Linux 桌面 | `-linux-x64.zip`，解压后直接运行 |
 
-图片查看突出快门、光圈和 ISO；RAW 使用内嵌预览，视频按需播放。提供深浅主题和键盘操作。
+首次打开默认进入「目录对账」。想先看照片，按 **Alt+2** 进入「素材浏览」，选中一个文件夹，点击「从这里开始浏览」。标准键位下按 `E` 看单图，`G` 回到网格，`F9` 收起侧栏，`F1` 查看快捷键。
+
+## 看看实际界面
+
+| 从存储卡挑选 | 比较候选照片 | 核对交付目录 |
+| --- | --- | --- |
+| [![浅色主题下的导入图库，已勾选 17 张照片并开启 SHA-256 校验](assets/screenshots/import.webp)](assets/screenshots/import.webp) | [![四张照片同步对比，每张照片下方显示拍摄参数](assets/screenshots/comparison.webp)](assets/screenshots/comparison.webp) | [![对账结果分别显示已配对和仅存在于一侧的文件](assets/screenshots/reconcile.webp)](assets/screenshots/reconcile.webp) |
+| [素材导入](docs/user-guide.md#素材导入)保留相对路径和修改时间，可选 SHA-256 完整校验。 | [多张照片对比](docs/user-guide.md#多张照片对比)支持跨目录选 2～4 张，同步缩放和平移。 | [目录对账](docs/user-guide.md#目录对账)按文件名主体配对，列出缺少的文件和命名冲突。 |
+
+点击缩略图查看大图。界面来自实际运行的应用，风景样片由 AI 生成，拍摄参数和目录均为演示数据。
+
+## 按任务选择工具
+
+- **核对 JPG 和 RAW**。例如 `DSC_4101.JPG` 与 `DSC_4101.NEF` 会按 `DSC_4101` 配对。目录对账只看两侧第一层，配对成功不能证明文件内容相同。
+- **整理一批素材**。在[导入归类](docs/user-guide.md#导入归类)里按后缀或用途分目录，预览移动计划，核对 XMP 等附属文件。可撤销最近一次成功归类。
+- **找占空间的副本**。[重复文件扫描](docs/user-guide.md#重复文件扫描)递归查找内容相同的文件。两张构图相近的连拍照片不会仅凭画面相似被判为重复。
+- **检查延时序列**。[延时素材体检](docs/user-guide.md#延时素材体检)提示待核对的拍摄间隔和参数变化，保留原始文件名。
+- **检查媒体环境**。在[设置](docs/user-guide.md#设置与异常恢复)里检查 Exiv2、FFmpeg 和 FFprobe，管理缓存或导出任务报告。RAW 预览取自内嵌图，应用不做 RAW 显影。
+
+## 操作前须知
+
+**导入只读来源，归类会移动本地文件。** 两者执行前都会检查计划，遇到目标冲突不会覆盖。中途停止导入会保留已完成的副本，停止归类会尝试回滚。请保留独立备份。
+
+浏览和查重清理只移入回收站。目录对账还可选择**永久删除**。确认前请核对完整路径、附属文件和筛选外的勾选项。发生中断时按[恢复指引](docs/user-guide.md#设置与异常恢复)操作。
 
 ## 从源码运行
 
-目前正式支持 Linux。需要 Node.js（版本见 [.nvmrc](.nvmrc)）、npm 和图形桌面环境。
+需要 Linux 图形桌面、Git、npm 和 [.nvmrc](.nvmrc) 指定的 Node.js 版本。以下命令使用 nvm。
 
 ```bash
-nvm use
+git clone https://github.com/huilux/photography-file-management.git
+cd photography-file-management
+nvm install
 npm ci
 npm start
 ```
 
-不使用 nvm 时，安装 `.nvmrc` 指定的 Node.js 版本后执行后两条命令。
+## 文档与贡献
 
-媒体能力还会调用 `/usr/bin/exiv2`、`/usr/bin/ffprobe` 和 `/usr/bin/ffmpeg`。请通过系统包管理器安装；缺少这些程序时，相应 RAW 预览、视频海报或元数据会显示降级提示，文件对账和整理仍可使用。媒体解码能力取决于 Electron 及系统提供的支持。
-
-```bash
-npm run package   # 构建 Linux 解包应用，输出到 out/
-npm run make      # 生成 ZIP、DEB、RPM；需要相应系统打包工具
-```
-
-## 文件安全
-
-- **导入与归类是独立流程**：导入来源始终只读；归类只移动电脑本地素材。
-- **不覆盖文件**：执行前预览并校验计划，冲突会阻止执行。
-- **停止行为明确**：导入保留已完成副本，清理可确认的半成品；归类停止后回滚，异常退出通过恢复记录处理。
-- **清理需要确认**：重复文件清理只进回收站；目录对账还可明确选择永久删除。
-
-建议先用副本熟悉流程，并保留独立备份。应用的恢复记录不能替代备份；并发外部改动等限制见[功能规格](docs/functional-specification.md)。
-
-## 文档与参与贡献
-
-- [使用指南](docs/user-guide.md)：工作区流程、照片查看、快捷键和恢复处理。
-- [文档导航](docs/README.md)：功能规格、架构、术语与决策。
-- [贡献指南](CONTRIBUTING.md)：开发、测试和提交修改。
-- [安全报告](SECURITY.md)：安全问题及敏感信息处理。
-
-## 许可证
-
-[MIT](LICENSE) · Copyright © 2026 minghui
+[文档导航](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [自动构建](docs/build.md) · [报告安全问题](SECURITY.md) · [MIT 许可证](LICENSE)

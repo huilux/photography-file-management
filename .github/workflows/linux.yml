@@ -1,0 +1,60 @@
+name: Linux packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/verify-linux-packages']
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Check release version
+        id: release
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag must match package.json (v$version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            dpkg-dev fakeroot rpm makepkg pacman-package-manager libarchive-tools zstd zip \
+            desktop-file-utils xvfb xauth exiv2 ffmpeg
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Check types and run tests
+        run: |
+          npm run typecheck
+          npm test
+      - name: Build DEB, RPM, Arch and ZIP
+        run: npm run release:linux
+      - name: Check artifacts and launch the installed app
+        run: |
+          bash tests/electron/check-linux-packages.sh
+          sudo apt-get install -y ./out/release/*/*.deb
+          xvfb-run -a -s '-screen 0 1600x1024x24' python3 tests/electron/check-package.py /usr/bin/photography-file-management
+      - name: Upload packages and checksums
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: photography-file-management-${{ steps.release.outputs.version }}-linux-x64-bundle
+          path: out/release/${{ steps.release.outputs.version }}/
+          if-no-files-found: error
+          compression-level: 0

@@ -1,5 +1,7 @@
 # 原生 Electron 工作台回归
 
+要检查四种 Linux 发行包，可在 `npm run release:linux` 完成后运行 `bash tests/electron/check-linux-packages.sh`。此检查仅解包比对，无需桌面环境。工具清单见[构建与分发](../../docs/build.md)。
+
 这些脚本是手动发起的集成检查，不属于 Vitest 的 jsdom 测试。需要 Linux、Python 3、已安装的 `agent-browser` CLI，以及可用显示环境或 Xvfb。
 
 先执行 `npm run package` 生成生产资源。可直接验证 Linux x64 成品能否启动并生成缩略图。

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512" role="img" aria-label="复古旁轴">
+  <rect x="20" y="11" width="24" height="18" rx="5" fill="#FA5D36"/>
+  <rect x="6" y="20" width="116" height="93" rx="17" fill="#F1DFBE"/>
+  <path fill="#247966" d="M6 52h116v44a17 17 0 0 1-17 17H23A17 17 0 0 1 6 96Z"/>
+  <rect x="90" y="29" width="22" height="14" rx="3.5" fill="#102C34"/>
+  <circle cx="64" cy="69" r="35" fill="#F1DFBE"/>
+  <circle cx="64" cy="69" r="29" fill="#102C34"/>
+  <circle cx="64" cy="69" r="18" fill="#49C5AB"/>
+  <path fill="#247966" d="M76.728 56.272a18 18 0 0 1-25.456 25.456Z"/>
+  <circle cx="59" cy="64" r="5.5" fill="#FFF6E6"/>
+</svg>

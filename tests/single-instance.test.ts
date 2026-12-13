@@ -1,3 +1,5 @@
+import path from 'node:path';
+import sharp from 'sharp';
 import { beforeEach, expect, test, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
@@ -34,6 +36,13 @@ test('a secondary process quits before initializing storage, IPC handlers or a w
   expect(mocks.app.getPath).not.toHaveBeenCalled();
   expect(mocks.handle).not.toHaveBeenCalled();
   expect(mocks.BrowserWindow).not.toHaveBeenCalled();
+});
+
+test('the main window uses the transparent PNG shipped with the Linux launcher', async () => {
+  await import('../src/main/index');
+  const icon = path.resolve('assets/icon.png');
+  expect(mocks.BrowserWindow).toHaveBeenCalledWith(expect.objectContaining({ icon }));
+  expect(await sharp(icon).metadata()).toMatchObject({ format: 'png', width: 512, height: 512, hasAlpha: true });
 });
 
 test('a second launch restores and focuses the primary window without recreating services or a window', async () => {

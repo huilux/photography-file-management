@@ -1,0 +1,8 @@
+# electron-installer-redhat 3.4 stages usr/ directly in BUILD. Newer RPM
+# versions run %install from a package-specific directory inside BUILD.
+%__spec_install_pre %{___build_pre}\
+cd "%{_topdir}/BUILD"
+
+# Keep prebuilt Electron and sharp binaries intact and support RPM 4 readers.
+%__strip /bin/true
+%_rpmformat 4
